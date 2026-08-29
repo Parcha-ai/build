@@ -11,6 +11,7 @@ interface NewSessionDialogProps {
   onClose: () => void;
   initialPath?: string; // Optional: for creating a new session in an existing folder
   initialName?: string; // Optional: initial session name
+  initialStep?: 'source' | 'openclaw-config';
 }
 
 type GitHubRepoCandidate = Partial<GitHubRepo> & { id?: number | string };
@@ -100,7 +101,7 @@ function normalizeManualRepoInput(input: string): GitHubRepo | null {
   };
 }
 
-export default function NewSessionDialog({ isOpen, onClose, initialPath, initialName }: NewSessionDialogProps) {
+export default function NewSessionDialog({ isOpen, onClose, initialPath, initialName, initialStep = 'source' }: NewSessionDialogProps) {
   const { repos, loadRepos } = useAuthStore();
   const { createSession, setActiveSession, addSession } = useSessionStore();
 
@@ -137,6 +138,10 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
   const [openclawGatewayUrl, setOpenclawGatewayUrl] = useState('');
   const [openclawGatewayPassword, setOpenclawGatewayPassword] = useState('');
   const [openclawError, setOpenclawError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen && !initialPath) setStep(initialStep);
+  }, [initialPath, initialStep, isOpen]);
 
   // Subscribe to setup progress (both SSH and dev) while creating.
   // Live updates like "Connecting...", "Embedding documents...", etc.

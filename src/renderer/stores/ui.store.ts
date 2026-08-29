@@ -165,7 +165,8 @@ interface UIState {
 
   // New Session Dialog — global so it can be triggered from keyboard shortcuts
   isNewSessionDialogOpen: boolean;
-  setNewSessionDialogOpen: (open: boolean) => void;
+  newSessionDialogInitialStep: 'source' | 'openclaw-config';
+  setNewSessionDialogOpen: (open: boolean, initialStep?: 'source' | 'openclaw-config') => void;
   openNewSessionDialog: () => void;
   closeNewSessionDialog: () => void;
 
@@ -180,6 +181,11 @@ interface UIState {
   toggleAgentView: () => void;
   setAgentViewSelectedSession: (id: string | null) => void;
   setAgentViewTimeFilterHours: (hours: number) => void;
+
+  // Tasks workspace — OpenClaw conversation + full Linear task list
+  isTasksViewActive: boolean;
+  toggleTasksView: () => void;
+  openTasksView: () => void;
 
   // Multi-session browser support: track which sessions have browsers enabled
   sessionBrowsersEnabled: Record<string, boolean>;
@@ -286,9 +292,10 @@ export const useUIStore = create<UIState>((set, get) => ({
 
   // New Session Dialog state
   isNewSessionDialogOpen: false,
-  setNewSessionDialogOpen: (open: boolean) => set({ isNewSessionDialogOpen: open }),
-  openNewSessionDialog: () => set({ isNewSessionDialogOpen: true }),
-  closeNewSessionDialog: () => set({ isNewSessionDialogOpen: false }),
+  newSessionDialogInitialStep: 'source',
+  setNewSessionDialogOpen: (open: boolean, initialStep = 'source') => set({ isNewSessionDialogOpen: open, newSessionDialogInitialStep: open ? initialStep : 'source' }),
+  openNewSessionDialog: () => set({ isNewSessionDialogOpen: true, newSessionDialogInitialStep: 'source' }),
+  closeNewSessionDialog: () => set({ isNewSessionDialogOpen: false, newSessionDialogInitialStep: 'source' }),
 
   // Command Center state — persisted via localStorage
   isCommandCenterActive: (() => {
@@ -318,6 +325,11 @@ export const useUIStore = create<UIState>((set, get) => ({
       const stored = localStorage.getItem('grep-agent-view-filter-hours');
       return stored ? parseInt(stored, 10) : 24;
     } catch (e) { return 24; }
+  })(),
+  isTasksViewActive: (() => {
+    try {
+      return localStorage.getItem('grep-tasks-view-active') === 'true';
+    } catch (e) { return false; }
   })(),
 
   // Multi-session browser state
@@ -613,6 +625,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     const newFocused = newActive ? state.commandCenterFocusedSessionId : null;
     try {
       localStorage.setItem('grep-command-center-active', String(newActive));
+      if (newActive) localStorage.setItem('grep-tasks-view-active', 'false');
       if (newFocused) localStorage.setItem('grep-command-center-focused', newFocused);
       else localStorage.removeItem('grep-command-center-focused');
     } catch (e) { /* ignore */ }
@@ -620,7 +633,7 @@ export const useUIStore = create<UIState>((set, get) => ({
       isCommandCenterActive: newActive,
       commandCenterFocusedSessionId: newFocused,
       // Mutually exclusive with Agent View
-      ...(newActive ? { isAgentViewActive: false } : {}),
+      ...(newActive ? { isAgentViewActive: false, isTasksViewActive: false } : {}),
     };
   }),
 
@@ -637,11 +650,12 @@ export const useUIStore = create<UIState>((set, get) => ({
     const newActive = !state.isAgentViewActive;
     try {
       localStorage.setItem('grep-agent-view-active', String(newActive));
+      if (newActive) localStorage.setItem('grep-tasks-view-active', 'false');
     } catch (e) { /* ignore */ }
     return {
       isAgentViewActive: newActive,
       // Mutually exclusive with Command Center
-      ...(newActive ? { isCommandCenterActive: false } : {}),
+      ...(newActive ? { isCommandCenterActive: false, isTasksViewActive: false } : {}),
     };
   }),
 
@@ -659,6 +673,30 @@ export const useUIStore = create<UIState>((set, get) => ({
     } catch (e) { /* ignore */ }
     set({ agentViewTimeFilterHours: hours });
   },
+
+  toggleTasksView: () => set((state) => {
+    const newActive = !state.isTasksViewActive;
+    try {
+      localStorage.setItem('grep-tasks-view-active', String(newActive));
+      if (newActive) {
+        localStorage.setItem('grep-command-center-active', 'false');
+        localStorage.setItem('grep-agent-view-active', 'false');
+      }
+    } catch (e) { /* ignore */ }
+    return {
+      isTasksViewActive: newActive,
+      ...(newActive ? { isCommandCenterActive: false, isAgentViewActive: false } : {}),
+    };
+  }),
+
+  openTasksView: () => set(() => {
+    try {
+      localStorage.setItem('grep-tasks-view-active', 'true');
+      localStorage.setItem('grep-command-center-active', 'false');
+      localStorage.setItem('grep-agent-view-active', 'false');
+    } catch (e) { /* ignore */ }
+    return { isTasksViewActive: true, isCommandCenterActive: false, isAgentViewActive: false };
+  }),
 
   // Multi-session browser methods
   enableSessionBrowser: (sessionId: string) => set((state) => ({

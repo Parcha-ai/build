@@ -288,6 +288,32 @@ export const IPC_CHANNELS = {
   // OpenClaw channels
   OPENCLAW_CREATE_SESSION: 'openclaw:create-session',
 
+  // Shared remote task backend (Linear is canonical)
+  TASKS_CONFIGURE: 'tasks:configure',
+  TASKS_DISCONNECT: 'tasks:disconnect',
+  TASKS_LIST: 'tasks:list',
+  TASKS_CREATE: 'tasks:create',
+  TASKS_UPDATE: 'tasks:update',
+  TASKS_REORDER: 'tasks:reorder',
+  TASKS_ARCHIVE: 'tasks:archive',
+  TASKS_CREATE_STEP: 'tasks:create-step',
+  TASKS_TOGGLE_STEP: 'tasks:toggle-step',
+  TASKS_DELETE_STEP: 'tasks:delete-step',
+  TASKS_CHANGED: 'tasks:changed',
+
+  CALENDAR_CONNECT: 'calendar:connect',
+  CALENDAR_DISCONNECT: 'calendar:disconnect',
+  CALENDAR_STATUS: 'calendar:status',
+  CALENDAR_LIST_EVENTS: 'calendar:list-events',
+  CALENDAR_CREATE_EVENT: 'calendar:create-event',
+  CALENDAR_UPDATE_EVENT: 'calendar:update-event',
+  CALENDAR_CHANGED: 'calendar:changed',
+  POMODORO_STATE: 'pomodoro:state',
+  POMODORO_STOP: 'pomodoro:stop',
+  POMODORO_SUBMIT_PLAN: 'pomodoro:submit-plan',
+  POMODORO_PREVIEW: 'pomodoro:preview',
+  POMODORO_CHANGED: 'pomodoro:changed',
+
   // Codex channels (second opinion / direct invocation)
   CODEX_RUN: 'codex:run',
   CODEX_STREAM_CHUNK: 'codex:stream-chunk',

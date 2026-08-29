@@ -521,12 +521,62 @@ export interface FocusTask {
   createdAt: string;
   completedAt?: string;
   subtasks?: FocusSubtask[];
+  remoteVersion?: number;
+  responsibility?: 'mine' | 'delegated' | 'shared' | 'unknown';
+  dueAt?: string;
+  manuallyPinned?: boolean;
+  externalIdentifier?: string;
+  externalUrl?: string;
+  externalTeamId?: string;
+  externalTeamKey?: string;
+  externalTeamName?: string;
+  externalProjectId?: string;
+  externalProjectName?: string;
+  externalPriority?: number;
+  externalPriorityLabel?: string;
+  externalLabels?: Array<{ id: string; name: string; color?: string }>;
+  externalCycleId?: string;
+  externalCycleName?: string;
+  externalCycleNumber?: number;
+  externalCycleStartsAt?: string;
+  externalCycleEndsAt?: string;
 }
 
 export interface FocusSubtask {
   id: string;
   title: string;
   done: boolean;
+}
+
+export interface GoogleCalendarEvent {
+  id: string;
+  calendarId: string;
+  calendarName: string;
+  title: string;
+  start: string;
+  end: string;
+  colorId?: string;
+  calendarColor?: string;
+  isRed: boolean;
+  taskId?: string;
+  taskIdentifier?: string;
+  sessionId?: string;
+  htmlLink?: string;
+}
+
+export interface PomodoroState {
+  active: boolean;
+  awaitingPlan?: boolean;
+  eventId?: string;
+  taskId?: string;
+  taskIdentifier?: string;
+  sessionId?: string;
+  title?: string;
+  startedAt?: string;
+  endsAt?: string;
+  requiredChunks?: number;
+  chunks?: string[];
+  currentChunk?: number;
 }
 
 export interface AppSettings {
@@ -573,6 +623,14 @@ export interface AppSettings {
   dailyReviewEnabled?: boolean;
   dailyReviewTime?: string;
   bedtimeTaskReviewEnabled?: boolean;
+  // Linear-backed shared task list. OAuth is the production path; a personal
+  // API key is supported for this single-user development slice.
+  linearTasksEnabled?: boolean;
+  linearApiKey?: string;
+  linearTeam?: string;
+  googleCalendarEnabled?: boolean;
+  googleCalendarClientId?: string;
+  googleCalendarClientSecret?: string;
   showClearContextOnPlanAccept?: boolean;
   autoRouterConfig?: AutoRouterConfig;
   parableConfig?: ParableConfig;

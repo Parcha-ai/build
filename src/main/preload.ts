@@ -22,6 +22,9 @@ import type {
   InstalledPlugin,
   MarketplacePlugin,
   OpenClawConfig,
+  FocusTask,
+  GoogleCalendarEvent,
+  PomodoroState,
   PullRequestStatusResult,
   BrowserChatInsertPayload
 } from '../shared/types';
@@ -1196,6 +1199,41 @@ const electronAPI = {
   openclaw: {
     createSession: (data: { name: string; openclawConfig: OpenClawConfig }): Promise<Session> =>
       ipcRenderer.invoke(IPC_CHANNELS.OPENCLAW_CREATE_SESSION, data),
+  },
+
+  tasks: {
+    configure: (apiKey: string, team: string): Promise<{ teamId: string; teamKey: string; teamName: string }> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_CONFIGURE, apiKey, team),
+    disconnect: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_DISCONNECT),
+    list: (): Promise<FocusTask[]> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_LIST),
+    create: (title: string): Promise<FocusTask> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_CREATE, title),
+    update: (task: FocusTask, updates: Partial<FocusTask>): Promise<FocusTask> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_UPDATE, task, updates),
+    reorder: (tasks: FocusTask[]): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_REORDER, tasks),
+    archive: (task: FocusTask): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_ARCHIVE, task),
+    createStep: (taskId: string, title: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_CREATE_STEP, taskId, title),
+    toggleStep: (taskId: string, stepId: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_TOGGLE_STEP, taskId, stepId),
+    deleteStep: (taskId: string, stepId: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_DELETE_STEP, taskId, stepId),
+    onChanged: (callback: () => void) => {
+      const handler = () => callback();
+      ipcRenderer.on(IPC_CHANNELS.TASKS_CHANGED, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.TASKS_CHANGED, handler);
+    },
+  },
+
+  calendar: {
+    connect: (clientId: string, clientSecret: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.CALENDAR_CONNECT, clientId, clientSecret),
+    disconnect: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.CALENDAR_DISCONNECT),
+    status: (): Promise<{ connected: boolean; pomodoro: PomodoroState }> => ipcRenderer.invoke(IPC_CHANNELS.CALENDAR_STATUS),
+    listEvents: (): Promise<GoogleCalendarEvent[]> => ipcRenderer.invoke(IPC_CHANNELS.CALENDAR_LIST_EVENTS),
+    createEvent: (event: Partial<GoogleCalendarEvent>): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.CALENDAR_CREATE_EVENT, event),
+    updateEvent: (event: GoogleCalendarEvent, updates: Partial<GoogleCalendarEvent>): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.CALENDAR_UPDATE_EVENT, event, updates),
+    stopPomodoro: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.POMODORO_STOP),
+    submitPomodoroPlan: (chunks: string[]): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.POMODORO_SUBMIT_PLAN, chunks),
+    previewPomodoro: (event: GoogleCalendarEvent): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.POMODORO_PREVIEW, event),
+    onPomodoroChanged: (callback: (state: PomodoroState) => void) => {
+      const handler = (_: IpcRendererEvent, state: PomodoroState) => callback(state);
+      ipcRenderer.on(IPC_CHANNELS.POMODORO_CHANGED, handler);
+      return () => { ipcRenderer.removeListener(IPC_CHANNELS.POMODORO_CHANGED, handler); };
+    },
   },
 
   // Update notifications (GitHub release check)

@@ -44,6 +44,12 @@ export NODE_ENV=development
   dailyReviewTime: '09:00',
   // Bedtime task review - enabled by default
   bedtimeTaskReviewEnabled: true,
+  linearTasksEnabled: false,
+  linearApiKey: '',
+  linearTeam: '',
+  googleCalendarEnabled: false,
+  googleCalendarClientId: '',
+  googleCalendarClientSecret: '',
 };
 
 export class SettingsService {

@@ -8,6 +8,8 @@ import type { ParableCheckConfig, ParableConfig, ParableExecutorConfig, ParableT
 import { cloneDefaultParableConfig, PARABLE_MODE_ID, PARABLE_TASK_CLASSES } from '../../../shared/config/parable';
 import { CASCADE_MODE_ID } from '../../../shared/config/cascade';
 import { getKnownModelPricing } from '../../../shared/config/model-pricing';
+import { linearTaskService } from '../../services/linear-task.service';
+import { useTaskStore } from '../../stores/task.store';
 
 type TabId = 'general' | 'autoBuild' | 'parable' | 'agents' | 'releases';
 
@@ -351,6 +353,16 @@ export default function SettingsDialog() {
   const [dailyReviewEnabled, setDailyReviewEnabled] = useState(false);
   const [dailyReviewTime, setDailyReviewTime] = useState('09:00');
   const [bedtimeTaskReviewEnabled, setBedtimeTaskReviewEnabled] = useState(true);
+  const [linearTasksEnabled, setLinearTasksEnabled] = useState(false);
+  const [linearApiKey, setLinearApiKey] = useState('');
+  const [linearTeam, setLinearTeam] = useState('');
+  const [showLinearKey, setShowLinearKey] = useState(false);
+  const [linearTestState, setLinearTestState] = useState<'idle' | 'testing' | 'connected' | 'error'>('idle');
+  const [linearTestMessage, setLinearTestMessage] = useState('');
+  const [googleCalendarEnabled, setGoogleCalendarEnabled] = useState(false);
+  const [googleCalendarClientId, setGoogleCalendarClientId] = useState('');
+  const [googleCalendarClientSecret, setGoogleCalendarClientSecret] = useState('');
+  const [googleCalendarMessage, setGoogleCalendarMessage] = useState('');
 
   // Foundry settings
   const [foundryEnabled, setFoundryEnabled] = useState(false);
@@ -404,7 +416,7 @@ export default function SettingsDialog() {
   }, []);
 
   // Auto-save app settings (toggles and time picker)
-  const autoSaveAppSettings = useCallback(async (updates: { qmdEnabled?: boolean; ultraPlanMode?: boolean; showClearContextOnPlanAccept?: boolean; lunchReminderEnabled?: boolean; lunchReminderTime?: string; bedtimeReminderEnabled?: boolean; bedtimeReminderTime?: string; dailyReviewEnabled?: boolean; dailyReviewTime?: string; bedtimeTaskReviewEnabled?: boolean; foundryEnabled?: boolean; foundryBaseUrl?: string; foundryApiKey?: string; foundryDefaultSonnetModel?: string; foundryDefaultHaikuModel?: string; foundryDefaultOpusModel?: string; customModels?: typeof customModels; cursorApiKey?: string; deepseekApiKey?: string; geminiApiKey?: string; zaiApiKey?: string; xaiApiKey?: string; cerebrasApiKey?: string; autoRouterConfig?: any; parableConfig?: ParableConfig }) => {
+  const autoSaveAppSettings = useCallback(async (updates: { googleCalendarEnabled?: boolean; googleCalendarClientId?: string; googleCalendarClientSecret?: string; qmdEnabled?: boolean; ultraPlanMode?: boolean; showClearContextOnPlanAccept?: boolean; lunchReminderEnabled?: boolean; lunchReminderTime?: string; bedtimeReminderEnabled?: boolean; bedtimeReminderTime?: string; dailyReviewEnabled?: boolean; dailyReviewTime?: string; bedtimeTaskReviewEnabled?: boolean; linearTasksEnabled?: boolean; linearApiKey?: string; linearTeam?: string; foundryEnabled?: boolean; foundryBaseUrl?: string; foundryApiKey?: string; foundryDefaultSonnetModel?: string; foundryDefaultHaikuModel?: string; foundryDefaultOpusModel?: string; customModels?: typeof customModels; cursorApiKey?: string; deepseekApiKey?: string; geminiApiKey?: string; zaiApiKey?: string; xaiApiKey?: string; cerebrasApiKey?: string; autoRouterConfig?: any; parableConfig?: ParableConfig }) => {
     showSaveIndicator();
     try {
       await window.electronAPI.settings.set(updates);
@@ -516,6 +528,12 @@ export default function SettingsDialog() {
           setDailyReviewEnabled((appSettings as any).dailyReviewEnabled ?? false);
           setDailyReviewTime((appSettings as any).dailyReviewTime || '09:00');
           setBedtimeTaskReviewEnabled((appSettings as any).bedtimeTaskReviewEnabled ?? true);
+          setLinearTasksEnabled(appSettings.linearTasksEnabled ?? false);
+          setLinearApiKey(appSettings.linearApiKey || '');
+          setLinearTeam(appSettings.linearTeam || '');
+          setGoogleCalendarEnabled(appSettings.googleCalendarEnabled || false);
+          setGoogleCalendarClientId(appSettings.googleCalendarClientId || '');
+          setGoogleCalendarClientSecret(appSettings.googleCalendarClientSecret || '');
           setFoundryEnabled(appSettings.foundryEnabled || false);
           setFoundryBaseUrl(appSettings.foundryBaseUrl || '');
           setFoundryApiKey(appSettings.foundryApiKey || '');
@@ -705,6 +723,119 @@ export default function SettingsDialog() {
   // Render General Tab
   const renderGeneralTab = () => (
     <div className="space-y-6">
+      {/* Shared remote task list */}
+      <div className="space-y-4">
+        <div className="flex items-center gap-2">
+          <Key size={14} className="text-emerald-400" />
+          <h3 className="text-xs font-mono text-claude-text uppercase tracking-wider">
+            Shared Task Backend
+          </h3>
+        </div>
+        <div className="flex items-center justify-between">
+          <div>
+            <label className="block text-xs font-mono text-claude-text-secondary uppercase tracking-wider">
+              Linear Tasks
+            </label>
+            <p className="text-[10px] font-mono text-claude-text-secondary mt-1">
+              Use the same remote task list from Build and OpenClaw
+            </p>
+          </div>
+          <Toggle
+            enabled={linearTasksEnabled}
+            onChange={(value) => {
+              setLinearTasksEnabled(value);
+              setLinearTestState('idle');
+              autoSaveAppSettings({ linearTasksEnabled: value });
+            }}
+            disabled={isLoading}
+            color="bg-emerald-500"
+          />
+        </div>
+        {linearTasksEnabled && (
+          <div className="space-y-3 pl-2 border-l-2 border-emerald-500/30">
+            <div>
+              <label className="block text-[10px] font-mono text-claude-text-secondary mb-1">Default team for new tasks</label>
+              <input
+                type="text"
+                value={linearTeam}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setLinearTeam(value);
+                  setLinearTestState('idle');
+                  handleDebouncedChange(value, v => autoSaveAppSettings({ linearTeam: v }));
+                }}
+                placeholder="PERSONAL (blank uses your first team)"
+                className="w-full px-3 py-2 bg-claude-bg border border-claude-border text-claude-text font-mono text-sm placeholder:text-claude-text-secondary focus:outline-none focus:border-emerald-500"
+                style={{ borderRadius: 0 }}
+              />
+              <p className="mt-1 text-[9px] font-mono text-claude-text-secondary">
+                Use your personal Linear team key or name. This only controls where new tasks are created; Build still shows every open issue assigned to you across all teams. Legacy comma-separated values are accepted, with the first team used as the default.
+              </p>
+            </div>
+            <div>
+              <label className="block text-[10px] font-mono text-claude-text-secondary mb-1">Personal API key</label>
+              <ApiKeyInput
+                value={linearApiKey}
+                onChange={(value) => { setLinearApiKey(value); setLinearTestState('idle'); }}
+                show={showLinearKey}
+                onToggleShow={() => setShowLinearKey(!showLinearKey)}
+                placeholder="lin_api_..."
+                onSave={value => autoSaveAppSettings({ linearApiKey: value })}
+                isLoading={isLoading}
+                handleDebouncedChange={handleDebouncedChange}
+              />
+            </div>
+            <button
+              type="button"
+              disabled={!linearApiKey.trim() || linearTestState === 'testing'}
+              onClick={async () => {
+                setLinearTestState('testing');
+                setLinearTestMessage('Connecting…');
+                try {
+                  const connectedTeam = await linearTaskService.configure(linearApiKey, linearTeam);
+                  await autoSaveAppSettings({ linearTasksEnabled: true, linearApiKey, linearTeam: connectedTeam.teamKey });
+                  setLinearTeam(connectedTeam.teamKey);
+                  const tasks = await linearTaskService.listTasks();
+                  await useTaskStore.getState().loadTasks();
+                  setLinearTestState('connected');
+                  setLinearTestMessage(`Connected — new tasks go to ${connectedTeam.teamKey}; showing ${tasks.length} open assigned task${tasks.length === 1 ? '' : 's'} across all teams`);
+                } catch (error) {
+                  setLinearTestState('error');
+                  setLinearTestMessage(error instanceof Error ? error.message : 'Connection failed');
+                }
+              }}
+              className="flex items-center gap-2 px-3 py-2 border border-emerald-500/50 text-xs font-mono text-emerald-400 hover:bg-emerald-500/10 disabled:opacity-50"
+              style={{ borderRadius: 0 }}
+            >
+              {linearTestState === 'testing' ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+              Test and connect
+            </button>
+            {linearTestMessage && (
+              <p className={`text-[10px] font-mono ${linearTestState === 'error' ? 'text-red-400' : linearTestState === 'connected' ? 'text-green-400' : 'text-claude-text-secondary'}`}>
+                {linearTestMessage}
+              </p>
+            )}
+            <p className="text-[10px] font-mono text-amber-400/80">
+              Development connection. Production builds should use Linear OAuth; never send this key to OpenClaw through chat.
+            </p>
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-3 border-t border-claude-border pt-4">
+        <div className="flex items-center justify-between">
+          <div><label className="block text-xs font-mono text-claude-text uppercase">Google Calendar</label><p className="text-[10px] font-mono text-claude-text-secondary">Edit events in Build; red events automatically start a 25-minute Pomodoro.</p></div>
+          <Toggle enabled={googleCalendarEnabled} onChange={value => { setGoogleCalendarEnabled(value); void autoSaveAppSettings({ googleCalendarEnabled: value }); }} />
+        </div>
+        {googleCalendarEnabled && <div className="space-y-2 pl-2 border-l-2 border-red-500/30">
+          <input value={googleCalendarClientId} onChange={e => setGoogleCalendarClientId(e.target.value)} placeholder="Google OAuth desktop client ID" className="w-full px-3 py-2 bg-claude-bg border border-claude-border text-xs font-mono" />
+          <input type="password" value={googleCalendarClientSecret} onChange={e => setGoogleCalendarClientSecret(e.target.value)} placeholder="Google OAuth client secret" className="w-full px-3 py-2 bg-claude-bg border border-claude-border text-xs font-mono" />
+          <button type="button" onClick={async () => { setGoogleCalendarMessage('Opening Google sign-in…'); try { await autoSaveAppSettings({ googleCalendarEnabled: true, googleCalendarClientId, googleCalendarClientSecret }); await window.electronAPI.calendar.connect(googleCalendarClientId, googleCalendarClientSecret); setGoogleCalendarMessage('Connected with calendar edit access.'); } catch (error) { setGoogleCalendarMessage(error instanceof Error ? error.message : String(error)); } }} className="px-3 py-2 border border-red-500/50 text-red-300 text-xs font-mono hover:bg-red-500/10">Connect Google Calendar</button>
+          {googleCalendarMessage && <p className="text-[10px] font-mono text-claude-text-secondary">{googleCalendarMessage}</p>}
+          <p className="text-[9px] font-mono text-claude-text-secondary">Create a Desktop OAuth client in Google Cloud and enable the Google Calendar API. Tokens remain local to this Build profile.</p>
+        </div>}
+      </div>
+
       {/* QMD Semantic Search */}
       <div className="space-y-4">
         <div className="flex items-center gap-2">

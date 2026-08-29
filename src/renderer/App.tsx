@@ -17,8 +17,11 @@ import QMDPrompt from './components/qmd/QMDPrompt';
 import LunchLockModal from './components/layout/LunchLockModal';
 import BedtimeLockModal from './components/layout/BedtimeLockModal';
 import DailyReviewModal from './components/tasks/DailyReviewModal';
+import CalendarPanel from './components/calendar/CalendarPanel';
+import PomodoroPlanModal from './components/calendar/PomodoroPlanModal';
 import BedtimeTaskReviewModal from './components/tasks/BedtimeTaskReviewModal';
-import { Terminal, Globe, PanelRight, Settings, PanelLeftClose, Monitor, AlertTriangle, Package, FileText, FileCode, ClipboardList, GitBranch, Plus } from 'lucide-react';
+import { Terminal, Globe, PanelRight, Settings, PanelLeftClose, Monitor, AlertTriangle, Package, FileText, FileCode, ClipboardList, GitBranch, Plus, ListTodo, CalendarDays, Timer } from 'lucide-react';
+import type { PomodoroState } from '../shared/types';
 import OpenDesignIcon from './components/design/OpenDesignIcon';
 import { getBrowserPartitionId } from '../shared/utils/browser-partition';
 import BrowserSessionTab from './components/preview/BrowserSessionTab';
@@ -297,6 +300,8 @@ function ElectronApp() {
   const toggleGitPanel = useUIStore((s) => s.toggleGitPanel);
   const cycleSplitRatio = useUIStore((s) => s.cycleSplitRatio);
   const openSettings = useUIStore((s) => s.openSettings);
+  const isTasksViewActive = useUIStore((s) => s.isTasksViewActive);
+  const toggleTasksView = useUIStore((s) => s.toggleTasksView);
   const hasApiKey = useUIStore((s) => s.hasApiKey);
   const isEditorOpen = useEditorStore((s) => s.isEditorOpen);
   const openEditor = useEditorStore((s) => s.openEditor);
@@ -321,9 +326,20 @@ function ElectronApp() {
   const [bedtimeTime, setBedtimeTime] = useState('23:00');
   const [showDailyReviewModal, setShowDailyReviewModal] = useState(false);
   const [showBedtimeTaskReviewModal, setShowBedtimeTaskReviewModal] = useState(false);
+  const [showCalendarPanel, setShowCalendarPanel] = useState(false);
+  const [pomodoro, setPomodoro] = useState<PomodoroState>({ active: false });
   const dailyReviewWindowId = useMemo(() => getDailyReviewWindowId(), []);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId);
+
+  useEffect(() => {
+    const applyPomodoro = (state: PomodoroState) => {
+      setPomodoro(state);
+      if ((state.active || state.awaitingPlan) && state.sessionId) void useSessionStore.getState().setActiveSession(state.sessionId);
+    };
+    void window.electronAPI.calendar.status().then(status => applyPomodoro(status.pomodoro)).catch(() => undefined);
+    return window.electronAPI.calendar.onPomodoroChanged(applyPomodoro);
+  }, []);
 
   // Load lunch + bedtime settings
   useEffect(() => {
@@ -951,6 +967,22 @@ function ElectronApp() {
             <PanelRight size={14} />
           </button>
           <button
+            onClick={() => setShowCalendarPanel(true)}
+            className="p-1 text-claude-text-secondary hover:text-red-400 transition-colors"
+            title="Google Calendar"
+          >
+            <CalendarDays size={14} />
+          </button>
+          <button
+            onClick={toggleTasksView}
+            className={`p-1 transition-colors hover:text-emerald-400 ${
+              isTasksViewActive ? 'text-emerald-400' : 'text-claude-text-secondary'
+            }`}
+            title="Toggle Tasks workspace"
+          >
+            <ListTodo size={14} />
+          </button>
+          <button
             onClick={openSettings}
             className="p-1 text-claude-text-secondary hover:text-claude-text transition-colors"
             title="Settings"
@@ -961,6 +993,7 @@ function ElectronApp() {
       </div>
 
       {/* Main layout */}
+      {pomodoro.active && <div className="h-8 px-3 flex items-center justify-center gap-2 bg-red-500/20 border-y border-red-500/40 text-red-200 text-xs font-mono"><Timer size={13}/><b>POMODORO {((pomodoro.currentChunk || 0) + 1)}/{pomodoro.chunks?.length || 1}</b><span>{pomodoro.chunks?.[pomodoro.currentChunk || 0] || pomodoro.title}</span><span className="text-red-300/70">until {pomodoro.endsAt ? new Date(pomodoro.endsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</span><button onClick={() => void window.electronAPI.calendar.stopPomodoro()} className="ml-2 underline">Stop</button></div>}
       <div className="flex-1 flex overflow-hidden">
         {/* Sidebar */}
         {isSidebarOpen && <Sidebar />}
@@ -971,6 +1004,8 @@ function ElectronApp() {
 
       {/* Status bar */}
       <StatusBar />
+      {showCalendarPanel && <CalendarPanel onClose={() => setShowCalendarPanel(false)} />}
+      {pomodoro.awaitingPlan && <PomodoroPlanModal pomodoro={pomodoro} />}
 
       {/* Settings Dialog */}
       <SettingsDialog />

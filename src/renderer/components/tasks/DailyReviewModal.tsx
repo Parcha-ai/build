@@ -5,7 +5,6 @@ import {
   ArrowUp,
   CalendarDays,
   Check,
-  CheckSquare,
   ClipboardList,
   GripVertical,
   Plus,
@@ -45,7 +44,6 @@ const cleanBrainDumpLine = (line: string) => {
 export default function DailyReviewModal({ onDismiss }: DailyReviewModalProps) {
   const {
     tasks,
-    isLoaded,
     loadTasks,
     addTask,
     updateTask,
@@ -63,14 +61,13 @@ export default function DailyReviewModal({ onDismiss }: DailyReviewModalProps) {
   const [dragOverTaskId, setDragOverTaskId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isLoaded) {
-      loadTasks();
-    }
-  }, [isLoaded, loadTasks]);
+    // Always refresh at the start of the morning review so the picker includes
+    // every currently open Linear issue, not yesterday's local cache.
+    void loadTasks();
+  }, [loadTasks]);
 
   const sortedTasks = useMemo(() => [...tasks].sort((a, b) => a.order - b.order), [tasks]);
   const openTasks = useMemo(() => sortedTasks.filter((task) => task.status !== 'done'), [sortedTasks]);
-  const completedTasks = useMemo(() => sortedTasks.filter((task) => task.status === 'done'), [sortedTasks]);
   const currentStep = steps[stepIndex].id;
   const topTask = openTasks[0];
 
@@ -87,11 +84,6 @@ export default function DailyReviewModal({ onDismiss }: DailyReviewModalProps) {
   const canContinue =
     currentStep === 'plan' ? hasOpenTasks || hasDraftTasks :
     hasOpenTasks;
-
-  const clearCompletedTasks = useCallback(async () => {
-    const remaining = sortedTasks.filter((task) => task.status !== 'done');
-    await setTasks(remaining);
-  }, [setTasks, sortedTasks]);
 
   const handleMarkDone = useCallback(async (taskId: string) => {
     await updateTask(taskId, { status: 'done', completedAt: new Date().toISOString() });
@@ -422,53 +414,14 @@ export default function DailyReviewModal({ onDismiss }: DailyReviewModalProps) {
                   </div>
                 </section>
 
-                <section>
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <CheckSquare size={15} className="text-emerald-400" />
-                    <h3 className="text-xs font-mono uppercase text-claude-text">Close</h3>
-                  </div>
-                  {completedTasks.length > 0 && (
-                    <button
-                      onClick={clearCompletedTasks}
-                      className="px-2 py-1 text-[10px] font-mono uppercase text-red-300 hover:text-red-200 border border-red-500/30 hover:bg-red-500/10"
-                    >
-                      Clear completed
-                    </button>
-                  )}
-                </div>
-                <div className="border border-claude-border bg-claude-bg/50 max-h-44 overflow-y-auto">
-                  {completedTasks.length === 0 ? (
-                    <p className="px-3 py-4 text-xs text-claude-text-secondary font-mono">
-                      No completed tasks to clear.
-                    </p>
-                  ) : (
-                    completedTasks.map((task) => (
-                      <div key={task.id} className="flex items-center gap-2 px-3 py-2 border-b border-claude-border last:border-b-0">
-                        <CheckSquare size={13} className="text-emerald-500 flex-shrink-0" />
-                        <div className="flex-1 min-w-0">
-                          {renderTaskTitleInput(task, 'text-xs font-mono text-claude-text-secondary line-through')}
-                        </div>
-                        <button
-                          onClick={() => deleteTask(task.id)}
-                          className="text-claude-text-secondary hover:text-red-400"
-                          title="Clear completed task"
-                        >
-                          <X size={13} />
-                        </button>
-                      </div>
-                    ))
-                  )}
-                </div>
-                </section>
               </div>
 
               <section>
                 <div className="flex items-center gap-2 mb-2">
                   <AlertTriangle size={15} className="text-amber-400" />
-                  <h3 className="text-xs font-mono uppercase text-claude-text">Restack</h3>
+                    <h3 className="text-xs font-mono uppercase text-claude-text">Pick & prioritize</h3>
                   <span className="text-[10px] font-mono text-claude-text-secondary">
-                    drag, edit, done, or drop only if needed
+                    all open assigned Linear tasks · drag your choices to the top
                   </span>
                 </div>
                 <div className="border border-claude-border bg-claude-bg/50 max-h-[52vh] overflow-y-auto">
@@ -510,6 +463,7 @@ export default function DailyReviewModal({ onDismiss }: DailyReviewModalProps) {
                           <div className="flex-1 min-w-[220px]">
                             {renderTaskTitleInput(task, 'text-xs font-mono text-claude-text')}
                             <div className={`text-[10px] font-mono mt-1 ${isStale ? 'text-amber-300' : 'text-claude-text-secondary'}`}>
+                              {task.externalIdentifier ? `${task.externalIdentifier}${task.externalTeamKey ? ` · ${task.externalTeamKey}` : ''} · ` : ''}
                               {ageDays === 0 ? 'created today' : `${ageDays} day${ageDays === 1 ? '' : 's'} old`}
                               {isStale ? ' - stale' : ''}
                               {index === 0 ? ' - start here' : ''}
