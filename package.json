@@ -26,6 +26,8 @@
     "verify:parable-mode": "npx ts-node scripts/verify-parable-mode.ts",
     "verify:cascade-mode": "npx ts-node scripts/verify-cascade-mode.ts",
     "verify:adhd-output-default": "npx ts-node scripts/verify-adhd-output-default.ts",
+    "verify:linear-tasks": "npx ts-node scripts/verify-linear-tasks.ts",
+    "verify:calendar-pomodoro": "npx ts-node scripts/verify-calendar-pomodoro.ts",
     "verify:fast-stack": "npx ts-node scripts/verify-fast-stack.ts",
     "smoke:fast-stack-live": "node scripts/cdp/fast-stack-live-smoke.js",
     "smoke:parable-live": "node scripts/cdp/parable-live-smoke.js",

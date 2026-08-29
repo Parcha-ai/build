@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { GripVertical, X, Square, CheckSquare, Link2, Unlink, Plus, ChevronDown, ChevronRight } from 'lucide-react';
+import { GripVertical, X, Square, CheckSquare, Link2, Unlink, Plus, ChevronDown, ChevronRight, AlertCircle } from 'lucide-react';
 import { useSessionStore } from '../../stores/session.store';
 import type { FocusTask } from '../../../shared/types';
 
@@ -20,6 +20,18 @@ interface TaskItemProps {
   onDragEnter: (id: string) => void;
   onDragLeave: () => void;
   onDrop: (e: React.DragEvent, id: string) => void;
+}
+
+export function PriorityIcon({ priority }: { priority: number }) {
+  if (priority === 1) return <AlertCircle size={13} className="text-orange-400" strokeWidth={2.4} />;
+  const activeBars = priority === 2 ? 3 : priority === 3 ? 2 : priority === 4 ? 1 : 0;
+  return (
+    <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true" className={activeBars ? 'text-claude-text-secondary' : 'text-claude-text-secondary/40'}>
+      {[4, 7, 10].map((height, index) => (
+        <rect key={height} x={1 + index * 4} y={13 - height} width="2.5" height={height} rx="1" fill="currentColor" opacity={index < activeBars ? 1 : 0.25} />
+      ))}
+    </svg>
+  );
 }
 
 export default function TaskItem({
@@ -105,38 +117,55 @@ export default function TaskItem({
       onDragEnter={() => onDragEnter(task.id)}
       onDragLeave={onDragLeave}
       onDrop={(e) => onDrop(e, task.id)}
-      className={`group flex items-center gap-1.5 px-2 py-1 transition-colors ${
+      className={`group flex h-8 min-w-0 items-center gap-1 px-2 transition-colors border-b border-claude-border/20 ${
         isDragging ? 'opacity-30' : 'hover:bg-claude-surface-hover'
       } ${isDragOver ? 'border-t-2 border-emerald-400' : ''} ${
         isActive ? 'border-l-2 border-green-500 bg-green-500/5' : 'border-l-2 border-transparent'
       }`}
     >
-      {/* Drag handle */}
-      <div className="cursor-grab opacity-0 group-hover:opacity-40 transition-opacity flex-shrink-0">
-        <GripVertical size={10} className="text-claude-text-secondary" />
+      {/* Linear-style first column: disclosure when nested, drag affordance otherwise. */}
+      <div className="flex h-5 w-3 flex-shrink-0 items-center justify-center">
+        {(task.subtasks?.length || 0) > 0 ? (
+          <button
+            onClick={(e) => { e.stopPropagation(); setShowSubtasks(!showSubtasks); }}
+            className="flex h-5 w-3 items-center justify-center text-claude-text-secondary/70 hover:text-claude-text"
+            aria-label={showSubtasks ? 'Collapse subissues' : 'Expand subissues'}
+          >
+            {showSubtasks ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+          </button>
+        ) : (
+          <GripVertical size={10} className="cursor-grab text-claude-text-secondary opacity-0 transition-opacity group-hover:opacity-40" />
+        )}
       </div>
+
+      {/* Linear-style priority glyph. The native select remains the compact editor. */}
+      {task.externalIdentifier && (
+        <label className="relative flex h-5 w-5 flex-shrink-0 items-center justify-center" title={`Priority: ${task.externalPriorityLabel || 'None'}`}>
+          <PriorityIcon priority={task.externalPriority ?? 0} />
+          <select
+            aria-label={`Priority for ${task.externalIdentifier}`}
+            value={task.externalPriority ?? 0}
+            onChange={(event) => onUpdate(task.id, { externalPriority: Number(event.target.value) })}
+            onClick={(event) => event.stopPropagation()}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          >
+            <option value={0}>No priority</option><option value={1}>Urgent</option><option value={2}>High</option><option value={3}>Normal</option><option value={4}>Low</option>
+          </select>
+        </label>
+      )}
 
       {/* Checkbox */}
       <button
         onClick={() => onToggleDone(task.id)}
-        className="flex-shrink-0 text-claude-text-secondary hover:text-claude-text transition-colors"
+        className="w-4 flex items-center justify-center flex-shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 text-claude-text-secondary hover:text-emerald-400 transition-opacity"
+        title="Mark complete"
       >
         {isDone ? (
-          <CheckSquare size={14} className="text-green-500" />
+          <CheckSquare size={13} className="text-green-500" />
         ) : (
-          <Square size={14} />
+          <Square size={13} />
         )}
       </button>
-
-      {/* Subtask expand toggle */}
-      {(task.subtasks?.length || 0) > 0 && (
-        <button
-          onClick={(e) => { e.stopPropagation(); setShowSubtasks(!showSubtasks); }}
-          className="flex-shrink-0 text-claude-text-secondary hover:text-claude-text"
-        >
-          {showSubtasks ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
-        </button>
-      )}
 
       {/* Title */}
       {isEditing ? (
@@ -152,18 +181,21 @@ export default function TaskItem({
       ) : (
         <span
           onClick={() => setIsEditing(true)}
-          className={`flex-1 min-w-0 text-xs font-mono break-words cursor-text ${
+          title="Click to edit task title"
+          className={`flex-1 min-w-0 truncate whitespace-nowrap text-[11px] font-mono cursor-text ${
             isDone
               ? 'line-through text-claude-text-secondary/50'
               : 'text-claude-text'
           }`}
         >
           {task.title}
-          {(task.subtasks?.length || 0) > 0 && (
-            <span className="ml-1 text-[9px] text-claude-text-secondary">
-              {task.subtasks!.filter(st => st.done).length}/{task.subtasks!.length}
-            </span>
-          )}
+        </span>
+      )}
+
+      {/* Keep issue IDs in task metadata; only compact subissue progress is visible. */}
+      {(task.subtasks?.length || 0) > 0 && (
+        <span className="flex-shrink-0 rounded-full border border-claude-border/60 px-1.5 py-px text-[9px] leading-3 text-claude-text-secondary">
+          {task.subtasks!.filter(st => st.done).length}/{task.subtasks!.length}
         </span>
       )}
 

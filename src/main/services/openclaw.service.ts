@@ -7,10 +7,49 @@
  * pipeline StreamEvent format so the renderer needs zero special handling.
  */
 import type { ChatMessage } from '../../shared/types';
+import { linearTaskService } from './linear-task.service';
 
-interface OpenClawMessage {
-  role: 'system' | 'user' | 'assistant';
-  content: string;
+type OpenClawMessage =
+  | { role: 'system' | 'user'; content: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: OpenClawToolCall[] }
+  | { role: 'tool'; content: string; tool_call_id: string };
+
+interface OpenClawToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+
+const TASK_TOOLS = [
+  { type: 'function', function: { name: 'list_tasks', description: 'List the shared tasks visible in Build.', parameters: { type: 'object', properties: {}, additionalProperties: false } } },
+  { type: 'function', function: { name: 'create_task', description: 'Create a task in the shared Build task list.', parameters: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'], additionalProperties: false } } },
+  { type: 'function', function: { name: 'update_task', description: 'Update a shared task. Use list_tasks first to get its id.', parameters: { type: 'object', properties: { task_id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['pending', 'active', 'done'] }, responsibility: { type: 'string', enum: ['mine', 'delegated', 'shared', 'unknown'] }, due_at: { type: ['string', 'null'], description: 'ISO-8601 date/time or null.' }, manually_pinned: { type: 'boolean' } }, required: ['task_id'], additionalProperties: false } } },
+  { type: 'function', function: { name: 'archive_task', description: 'Archive/remove a task from the shared Build task list.', parameters: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'], additionalProperties: false } } },
+  { type: 'function', function: { name: 'add_task_step', description: 'Add a step/subtask to a shared task.', parameters: { type: 'object', properties: { task_id: { type: 'string' }, title: { type: 'string' } }, required: ['task_id', 'title'], additionalProperties: false } } },
+] as const;
+
+async function executeTaskTool(name: string, input: Record<string, unknown>): Promise<unknown> {
+  if (!linearTaskService.isConfigured()) throw new Error('Linear tasks are not connected in Build settings');
+  if (name === 'list_tasks') return linearTaskService.listTasks();
+  if (name === 'create_task') return linearTaskService.createTask(String(input.title || ''), 'Created by OpenClaw');
+  if (name === 'update_task') {
+    const updates: Record<string, unknown> = {};
+    if ('title' in input) updates.title = input.title;
+    if ('status' in input) updates.status = input.status;
+    if ('responsibility' in input) updates.responsibility = input.responsibility;
+    if ('due_at' in input) updates.dueAt = input.due_at;
+    if ('manually_pinned' in input) updates.manuallyPinned = input.manually_pinned;
+    return linearTaskService.updateTaskById(String(input.task_id), updates, 'Updated by OpenClaw');
+  }
+  if (name === 'archive_task') {
+    await linearTaskService.archiveTaskById(String(input.task_id), 'Archived by OpenClaw');
+    return { success: true };
+  }
+  if (name === 'add_task_step') {
+    await linearTaskService.createStep(String(input.task_id), String(input.title || ''));
+    return { success: true };
+  }
+  throw new Error(`Unknown task tool: ${name}`);
 }
 
 class OpenClawService {
@@ -45,7 +84,7 @@ class OpenClawService {
     // Emit system info event at the start so the UI shows the model badge
     yield {
       type: 'system',
-      systemInfo: { tools: [], model: 'openclaw' },
+      systemInfo: { tools: linearTaskService.isConfigured() ? TASK_TOOLS.map(tool => tool.function.name) : [], model: 'openclaw' },
     };
 
     // Build conversation history
@@ -66,6 +105,7 @@ class OpenClawService {
       const baseUrl = gatewayUrl.replace(/\/+$/, '');
       const url = `${baseUrl}/v1/chat/completions`;
 
+      for (let toolRound = 0; toolRound < 8; toolRound += 1) {
       const response = await fetch(url, {
         method: 'POST',
         headers: {
@@ -74,8 +114,10 @@ class OpenClawService {
         },
         body: JSON.stringify({
           model: 'openclaw',
-          messages: history.map(m => ({ role: m.role, content: m.content })),
+          messages: history,
           stream: true,
+          tools: linearTaskService.isConfigured() ? TASK_TOOLS : undefined,
+          tool_choice: linearTaskService.isConfigured() ? 'auto' : undefined,
         }),
         signal: abortController.signal,
       });
@@ -100,6 +142,23 @@ class OpenClawService {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      const pendingToolCalls = new Map<number, OpenClawToolCall>();
+
+      const consumeData = (data: string) => {
+        if (data === '[DONE]') return;
+        const parsed = JSON.parse(data);
+        const delta = parsed?.choices?.[0]?.delta;
+        if (delta?.content) fullResponse += delta.content;
+        for (const fragment of delta?.tool_calls || []) {
+          const index = Number(fragment.index || 0);
+          const current = pendingToolCalls.get(index) || { id: '', type: 'function' as const, function: { name: '', arguments: '' } };
+          if (fragment.id) current.id = fragment.id;
+          if (fragment.function?.name) current.function.name += fragment.function.name;
+          if (fragment.function?.arguments) current.function.arguments += fragment.function.arguments;
+          pendingToolCalls.set(index, current);
+        }
+        return delta?.content as string | undefined;
+      };
 
       while (true) {
         const { done, value } = await reader.read();
@@ -128,13 +187,8 @@ class OpenClawService {
             }
 
             try {
-              const parsed = JSON.parse(data);
-              const delta = parsed?.choices?.[0]?.delta;
-
-              if (delta?.content) {
-                fullResponse += delta.content;
-                yield { type: 'text_delta', content: delta.content };
-              }
+              const content = consumeData(data);
+              if (content) yield { type: 'text_delta', content };
             } catch {
               // Malformed JSON in SSE – skip this chunk
               console.warn('[OpenClaw] Failed to parse SSE data:', data);
@@ -150,12 +204,8 @@ class OpenClawService {
           const data = trimmed.slice(6);
           if (data !== '[DONE]') {
             try {
-              const parsed = JSON.parse(data);
-              const delta = parsed?.choices?.[0]?.delta;
-              if (delta?.content) {
-                fullResponse += delta.content;
-                yield { type: 'text_delta', content: delta.content };
-              }
+              const content = consumeData(data);
+              if (content) yield { type: 'text_delta', content };
             } catch {
               // Ignore
             }
@@ -163,10 +213,27 @@ class OpenClawService {
         }
       }
 
-      // Append assistant response to conversation history
-      if (fullResponse) {
-        history.push({ role: 'assistant', content: fullResponse });
+      if (pendingToolCalls.size > 0) {
+        const toolCalls = [...pendingToolCalls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call);
+        history.push({ role: 'assistant', content: null, tool_calls: toolCalls });
+        for (const call of toolCalls) {
+          let input: Record<string, unknown> = {};
+          let result: unknown;
+          try {
+            input = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+            yield { type: 'tool_call', toolCall: { id: call.id, name: call.function.name, input, status: 'running' } };
+            result = await executeTaskTool(call.function.name, input);
+          } catch (error) {
+            result = { error: error instanceof Error ? error.message : String(error) };
+          }
+          const content = JSON.stringify(result);
+          history.push({ role: 'tool', tool_call_id: call.id, content });
+          yield { type: 'tool_call', toolCall: { id: call.id, name: call.function.name, input, status: 'completed', result: content } };
+        }
+        continue;
       }
+
+      if (fullResponse) history.push({ role: 'assistant', content: fullResponse });
 
       yield {
         type: 'message_complete',
@@ -179,6 +246,9 @@ class OpenClawService {
         } : undefined,
         resolvedModel: 'custom:openclaw',
       };
+      return;
+      }
+      yield { type: 'error', error: 'OpenClaw exceeded the maximum task tool rounds' };
     } catch (err: unknown) {
       if (err instanceof Error && err.name === 'AbortError') {
         // User cancelled – still record partial response if any

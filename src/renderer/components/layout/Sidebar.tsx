@@ -5,11 +5,11 @@ import SessionList from '../session/SessionList';
 import AgentSidebarContent from '../agent-view/AgentSidebarContent';
 import TaskList from '../tasks/TaskList';
 import NewSessionDialog from '../session/NewSessionDialog';
-import { Plus, LogOut, GripVertical, LayoutGrid, Users, BarChart3 } from 'lucide-react';
+import { Plus, LogOut, GripVertical, LayoutGrid, Users, BarChart3, ListTodo } from 'lucide-react';
 
 export default function Sidebar() {
   const { logout } = useAuthStore();
-  const { sidebarWidth, setSidebarWidth, isCommandCenterActive, toggleCommandCenter, isAgentViewActive, toggleAgentView, isAnalyticsPanelOpen, toggleAnalyticsPanel, isNewSessionDialogOpen, setNewSessionDialogOpen } = useUIStore();
+  const { sidebarWidth, setSidebarWidth, isCommandCenterActive, toggleCommandCenter, isAgentViewActive, toggleAgentView, isTasksViewActive, toggleTasksView, isAnalyticsPanelOpen, toggleAnalyticsPanel, isNewSessionDialogOpen, newSessionDialogInitialStep, setNewSessionDialogOpen } = useUIStore();
   const [isResizing, setIsResizing] = useState(false);
 
   const handleResizeMouseDown = useCallback((e: React.MouseEvent) => {
@@ -42,7 +42,7 @@ export default function Sidebar() {
         style={{ width: sidebarWidth }}
       >
       {/* Task List — above everything */}
-      <TaskList />
+      <TaskList mode="snapshot" />
 
       {/* Header — switches between SESSIONS and AGENT VIEW */}
       <div className="px-3 py-2 flex items-center justify-between border-b border-claude-border">
@@ -50,9 +50,21 @@ export default function Sidebar() {
           className="text-[10px] font-bold text-claude-text-secondary"
           style={{ letterSpacing: '0.1em' }}
         >
-          {isAgentViewActive ? 'AGENT VIEW' : 'SESSIONS'}
+          {isTasksViewActive ? 'TASKS' : isAgentViewActive ? 'AGENT VIEW' : 'SESSIONS'}
         </h3>
         <div className="flex items-center gap-0.5">
+          <button
+            onClick={toggleTasksView}
+            className={`p-1 transition-colors ${
+              isTasksViewActive
+                ? 'bg-emerald-500/20 text-emerald-400'
+                : 'hover:bg-claude-bg text-claude-text-secondary'
+            }`}
+            style={{ borderRadius: 0 }}
+            title="Tasks workspace"
+          >
+            <ListTodo size={14} />
+          </button>
           <button
             onClick={toggleCommandCenter}
             className={`p-1 transition-colors ${
@@ -126,6 +138,7 @@ export default function Sidebar() {
       {/* New Session Dialog */}
       <NewSessionDialog
         isOpen={isNewSessionDialogOpen}
+        initialStep={newSessionDialogInitialStep}
         onClose={() => setNewSessionDialogOpen(false)}
       />
       </div>

@@ -1,12 +1,15 @@
 import { create } from 'zustand';
 import { v4 as uuid } from 'uuid';
 import type { FocusTask, FocusSubtask } from '../../shared/types';
+import { linearTaskService } from '../services/linear-task.service';
 
 interface TaskState {
   tasks: FocusTask[];
   focusModeEnabled: boolean;
   activeTaskId: string | null;
   isLoaded: boolean;
+  remoteEnabled: boolean;
+  remoteError: string | null;
 
   loadTasks: () => Promise<void>;
   addTask: (title: string) => Promise<void>;
@@ -33,19 +36,61 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   focusModeEnabled: false,
   activeTaskId: null,
   isLoaded: false,
+  remoteEnabled: false,
+  remoteError: null,
 
   loadTasks: async () => {
     const settings = await window.electronAPI.settings.get();
+    const localTasks = (settings as any).focusTasks || [];
     set({
-      tasks: (settings as any).focusTasks || [],
+      tasks: localTasks,
       focusModeEnabled: (settings as any).focusModeEnabled || false,
       activeTaskId: (settings as any).focusModeActiveTaskId || null,
       isLoaded: true,
     });
+
+    if (settings.linearTasksEnabled && settings.linearApiKey) {
+      try {
+        await linearTaskService.configure(settings.linearApiKey, settings.linearTeam || '');
+        let remoteTasks = await linearTaskService.listTasks();
+        // One-time, non-destructive migration for existing local task lists.
+        if (remoteTasks.length === 0 && localTasks.length > 0) {
+          for (const localTask of [...localTasks].sort((a: FocusTask, b: FocusTask) => a.order - b.order)) {
+            const created = await linearTaskService.createTask(localTask.title);
+            const updates: Partial<FocusTask> = {};
+            if (localTask.status !== 'pending') updates.status = localTask.status;
+            if (localTask.sessionId) updates.sessionId = localTask.sessionId;
+            if (Object.keys(updates).length) await linearTaskService.updateTask(created, updates);
+          }
+          remoteTasks = await linearTaskService.listTasks();
+        }
+        set({ tasks: remoteTasks, remoteEnabled: true, remoteError: null });
+        await persistTasks(remoteTasks);
+        linearTaskService.subscribe(() => {
+          void linearTaskService.listTasks().then(tasks => {
+            set({ tasks, remoteError: null });
+            return persistTasks(tasks);
+          }).catch(error => set({ remoteError: error instanceof Error ? error.message : String(error) }));
+        });
+      } catch (error) {
+        console.error('[TaskStore] Linear task connection failed; using local cache:', error);
+        set({
+          remoteEnabled: false,
+          remoteError: error instanceof Error ? error.message : 'Linear task connection failed',
+        });
+      }
+    }
   },
 
   addTask: async (title) => {
     const tasks = [...get().tasks];
+    if (get().remoteEnabled) {
+      const created = await linearTaskService.createTask(title);
+      const updated = [...tasks, created].sort((a, b) => a.order - b.order);
+      set({ tasks: updated });
+      await persistTasks(updated);
+      return;
+    }
     const newTask: FocusTask = {
       id: uuid(),
       title,
@@ -59,12 +104,19 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   },
 
   updateTask: async (id, updates) => {
-    const tasks = get().tasks.map(t => t.id === id ? { ...t, ...updates } : t);
+    const current = get().tasks.find(t => t.id === id);
+    if (!current) return;
+    const remote = get().remoteEnabled ? await linearTaskService.updateTask(current, updates) : null;
+    const tasks = get().tasks.map(t => t.id === id ? (remote || { ...t, ...updates }) : t);
     set({ tasks });
     await persistTasks(tasks);
   },
 
   deleteTask: async (id) => {
+    if (get().remoteEnabled) {
+      const current = get().tasks.find(t => t.id === id);
+      if (current) await linearTaskService.archiveTask(current);
+    }
     const tasks = get().tasks.filter(t => t.id !== id);
     // Recompute order
     tasks.forEach((t, i) => t.order = i);
@@ -73,13 +125,17 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   },
 
   reorderTasks: async (reordered) => {
-    reordered.forEach((t, i) => t.order = i);
-    set({ tasks: reordered });
-    await persistTasks(reordered);
+    const previousOrder = new Map(get().tasks.map(task => [task.id, task.order]));
+    const normalized = reordered.map((task, index) => ({ ...task, order: index }));
+    const changed = normalized.filter(task => previousOrder.get(task.id) !== task.order);
+    if (get().remoteEnabled && changed.length) await linearTaskService.reorderTasks(changed);
+    set({ tasks: normalized });
+    await persistTasks(normalized);
   },
 
   setTasks: async (tasks) => {
     tasks.forEach((t, i) => t.order = i);
+    if (get().remoteEnabled) await linearTaskService.reorderTasks(tasks);
     set({ tasks });
     await persistTasks(tasks);
   },
@@ -119,9 +175,16 @@ export const useTaskStore = create<TaskState>((set, get) => ({
 
   markTaskDone: async (id) => {
     const { tasks, focusModeEnabled } = get();
-    const updated = tasks.map(t =>
+    let updated = tasks.map(t =>
       t.id === id ? { ...t, status: 'done' as const, completedAt: new Date().toISOString() } : t
     );
+    if (get().remoteEnabled) {
+      const current = tasks.find(t => t.id === id);
+      if (current) {
+        const remote = await linearTaskService.updateTask(current, { status: 'done' });
+        updated = updated.map(t => t.id === id ? remote : t);
+      }
+    }
 
     // Find next pending task with a session
     let nextActiveId: string | null = null;
@@ -147,6 +210,13 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   },
 
   addSubtask: async (taskId, title) => {
+    if (get().remoteEnabled) {
+      await linearTaskService.createStep(taskId, title);
+      const tasks = await linearTaskService.listTasks();
+      set({ tasks });
+      await persistTasks(tasks);
+      return;
+    }
     const tasks = get().tasks.map(t => {
       if (t.id !== taskId) return t;
       const subtask: FocusSubtask = { id: uuid(), title, done: false };
@@ -157,6 +227,13 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   },
 
   toggleSubtask: async (taskId, subtaskId) => {
+    if (get().remoteEnabled) {
+      await linearTaskService.toggleStep(taskId, subtaskId);
+      const tasks = await linearTaskService.listTasks();
+      set({ tasks });
+      await persistTasks(tasks);
+      return;
+    }
     const tasks = get().tasks.map(t => {
       if (t.id !== taskId) return t;
       return {
@@ -171,6 +248,13 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   },
 
   deleteSubtask: async (taskId, subtaskId) => {
+    if (get().remoteEnabled) {
+      await linearTaskService.deleteStep(taskId, subtaskId);
+      const tasks = await linearTaskService.listTasks();
+      set({ tasks });
+      await persistTasks(tasks);
+      return;
+    }
     const tasks = get().tasks.map(t => {
       if (t.id !== taskId) return t;
       return { ...t, subtasks: (t.subtasks || []).filter(st => st.id !== subtaskId) };

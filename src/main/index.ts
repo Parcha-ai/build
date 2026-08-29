@@ -95,6 +95,9 @@ import { registerPluginHandlers } from './ipc/plugin.ipc';
 import { registerCodexHandlers } from './ipc/codex.ipc';
 import { registerDesignHandlers } from './ipc/design.ipc';
 import { registerOpenClawHandlers } from './ipc/openclaw.ipc';
+import { registerTaskHandlers } from './ipc/tasks.ipc';
+import { registerCalendarHandlers } from './ipc/calendar.ipc';
+import { googleCalendarService } from './services/google-calendar.service';
 import { registerAnalyticsHandlers } from './ipc/analytics.ipc';
 import { registerQueueHandlers } from './ipc/queue.ipc';
 import { getGStackModes, isGStackInstalled, installGStack, upgradeGStack } from './services/gstack.service';
@@ -281,6 +284,7 @@ const createWindow = (): void => {
   // Set the main window reference IMMEDIATELY after creation
   // This ensures Claude service can send permission requests at any time
   claudeService.setMainWindow(mainWindow);
+  googleCalendarService.setMainWindow(mainWindow);
   console.log('[Main] Main window reference set for Claude service');
 
   const sendAppShortcutToFocusedWindow = (action: string) => {
@@ -472,7 +476,7 @@ const createWindow = (): void => {
           "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: monaco-asset:",
           "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data: monaco-asset:",
           "style-src 'self' 'unsafe-inline' monaco-asset: https://fonts.googleapis.com",
-          "connect-src 'self' https://api.anthropic.com https://api.github.com https://api.elevenlabs.io https://*.elevenlabs.io https://api.openai.com wss://*.livekit.cloud wss://*.elevenlabs.io ws://localhost:* wss://localhost:* http://localhost:* https://localhost:* monaco-asset:",
+          "connect-src 'self' https://api.anthropic.com https://api.github.com https://api.elevenlabs.io https://*.elevenlabs.io https://api.openai.com https://api.linear.app https://*.supabase.co wss://*.supabase.co wss://*.livekit.cloud wss://*.elevenlabs.io ws://localhost:* wss://localhost:* http://localhost:* https://localhost:* monaco-asset:",
           "img-src 'self' data: https: blob:",
           "font-src 'self' data: monaco-asset: https://fonts.gstatic.com",
           "worker-src 'self' blob: data: monaco-asset:",
@@ -618,6 +622,7 @@ const createWindow = (): void => {
 
   mainWindow.on('closed', () => {
     allWindows.delete(mainWindow!);
+    googleCalendarService.setMainWindow(null);
     mainWindow = null;
   });
 };
@@ -870,6 +875,8 @@ function registerIPCHandlers(): void {
   registerCodexHandlers(ipcMain);
   registerDesignHandlers(ipcMain);
   registerOpenClawHandlers(ipcMain);
+  registerTaskHandlers(ipcMain);
+  registerCalendarHandlers(ipcMain);
   registerAnalyticsHandlers(ipcMain);
   registerQueueHandlers(ipcMain);
 

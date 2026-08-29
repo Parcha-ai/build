@@ -18,6 +18,7 @@ import DesignPanel from '../design/DesignPanel';
 import SetupProgress from '../session/SetupProgress';
 import CommandCenterGrid from '../command-center/CommandCenterGrid';
 import AgentView from '../agent-view/AgentView';
+import TasksWorkspace from '../tasks/TasksWorkspace';
 import EmptyState from './EmptyState';
 import { X, GripVertical, GripHorizontal, Smartphone, Monitor, ArrowLeft, Plus } from 'lucide-react';
 import { getSessionDisplayName } from '../../utils/session-display';
@@ -65,6 +66,7 @@ export default function MainContent() {
   const commandCenterFocusedSessionId = useUIStore((s) => s.commandCenterFocusedSessionId);
   const setCommandCenterFocusedSession = useUIStore((s) => s.setCommandCenterFocusedSession);
   const isAgentViewActive = useUIStore((s) => s.isAgentViewActive);
+  const isTasksViewActive = useUIStore((s) => s.isTasksViewActive);
   const agentViewSelectedSessionId = useUIStore((s) => s.agentViewSelectedSessionId);
   const isEditorOpen = useEditorStore((s) => s.isEditorOpen);
   const closeEditor = useEditorStore((s) => s.closeEditor);
@@ -409,6 +411,10 @@ export default function MainContent() {
     document.addEventListener('mousemove', handleMouseMove);
     document.addEventListener('mouseup', handleMouseUp);
   }, [mobileBrowserHeight, setMobileBrowserHeight]);
+
+  if (isTasksViewActive) {
+    return <TasksWorkspace />;
+  }
 
   if (!activeSession) {
     return <EmptyState />;
