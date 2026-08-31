@@ -11,6 +11,11 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { terminateProcessTree } from '../utils/process-tree';
+import {
+  MCP_REMOTE_PACKAGE,
+  ensurePinnedMcpRemoteAuthDirectory,
+  hasCompletedMcpRemoteAuth,
+} from '../utils/mcp-remote-auth';
 import type {
   MCPServerInfo,
   MarketplaceMCPServer,
@@ -21,7 +26,6 @@ import type {
 
 // MCP Registry API endpoint
 const MCP_REGISTRY_API = 'https://registry.modelcontextprotocol.io/v0/servers';
-const MCP_REMOTE_PACKAGE = 'mcp-remote@0.1.38';
 const LINEAR_LEGACY_SSE_URL = 'https://mcp.linear.app/sse';
 const LINEAR_CURRENT_MCP_URL = 'https://mcp.linear.app/mcp';
 const OPEN_DESIGN_MCP_SERVER_ID = 'open-design';
@@ -595,6 +599,7 @@ interface MCPRegistryResponse {
 
 class MCPService {
   private authPrewarmInFlight = new Set<string>();
+  private remoteAuthReadiness = new Map<string, boolean>();
   private remoteAuthPrewarmListeners = new Set<(event: MCPRemoteAuthPrewarmEvent) => void>();
 
   onRemoteAuthPrewarmFinished(listener: (event: MCPRemoteAuthPrewarmEvent) => void): () => void {
@@ -746,8 +751,10 @@ class MCPService {
   getClaudeMcpServersConfig(options: ClaudeMcpOptions = {}): Record<string, MCPServerConfig> {
     const configs = this.getUserMcpServersConfig();
     const normalized: Record<string, MCPServerConfig> = {};
+    const unavailableAuth = this.getUnavailableRemoteAuthServerIds();
 
     for (const [name, config] of Object.entries(configs)) {
+      if (unavailableAuth.has(name)) continue;
       normalized[name] = normalizeMcpServerForClaude(config, options, name);
     }
 
@@ -768,8 +775,10 @@ class MCPService {
   getHarnessMcpServersConfig(): Record<string, MCPServerConfig> {
     const configs = this.getUserMcpServersConfig();
     const sanitized: Record<string, MCPServerConfig> = {};
+    const unavailableAuth = this.getUnavailableRemoteAuthServerIds();
 
     for (const [name, config] of Object.entries(configs)) {
+      if (unavailableAuth.has(name)) continue;
       const harnessConfig = sanitizeHarnessConfig(config, name);
       if (harnessConfig) {
         sanitized[name] = harnessConfig;
@@ -1051,8 +1060,35 @@ class MCPService {
     );
   }
 
+  async prepareConfiguredRemoteAuth(): Promise<Record<string, boolean>> {
+    await ensurePinnedMcpRemoteAuthDirectory();
+    const results = await Promise.all(Object.entries(this.getStoredMcpServersConfig()).map(async ([serverId, config]) => {
+      const wrapped = normalizeMcpServerForClaude(config, {}, serverId);
+      const remoteUrl = getMcpRemoteUrl(wrapped);
+      if (!remoteUrl?.startsWith('https://') || wrapped.command !== 'npx' || !wrapped.args?.some(isMcpRemotePackageArg)) return null;
+      const authenticated = await hasCompletedMcpRemoteAuth(remoteUrl);
+      this.remoteAuthReadiness.set(serverId, authenticated);
+      return [serverId, authenticated] as const;
+    }));
+    const readiness = Object.fromEntries(results.filter((result): result is readonly [string, boolean] => result !== null));
+    console.log('[MCP Service] Prepared remote MCP auth from cache without browser OAuth:', readiness);
+    return readiness;
+  }
+
+  getUnavailableRemoteAuthServerIds(): Set<string> {
+    const unavailable = new Set<string>();
+    for (const [serverId, config] of Object.entries(this.getStoredMcpServersConfig())) {
+      const wrapped = normalizeMcpServerForClaude(config, {}, serverId);
+      const remoteUrl = getMcpRemoteUrl(wrapped);
+      if (remoteUrl?.startsWith('https://') && wrapped.command === 'npx' && wrapped.args?.some(isMcpRemotePackageArg)
+        && this.remoteAuthReadiness.get(serverId) !== true) unavailable.add(serverId);
+    }
+    return unavailable;
+  }
+
   async syncLocalHarnessConfigs(openDesignDaemonUrl = OPEN_DESIGN_DEFAULT_DAEMON_URL): Promise<HarnessMcpSyncResult> {
     await this.ensureOpenDesignMcpServer(openDesignDaemonUrl);
+    await this.prepareConfiguredRemoteAuth();
 
     const { servers, serverIds, removeServerIds } = this.getHarnessMcpSyncData();
     const removeServerIdSet = new Set(removeServerIds);
@@ -1060,8 +1096,10 @@ class MCPService {
     const result: HarnessMcpSyncResult = { errors: {} };
 
     try {
-      await this.mergeMcpJsonFile(path.join(homeDir, '.cursor', 'mcp.json'), servers, removeServerIdSet);
-      result.cursor = 'synced';
+      // Cursor Desktop eagerly retries global MCP OAuth. Build injects its MCPs
+      // per session, so remove managed globals instead of spawning duplicates.
+      await this.mergeMcpJsonFile(path.join(homeDir, '.cursor', 'mcp.json'), {}, removeServerIdSet);
+      result.cursor = 'managed globals removed; injected per Build session';
     } catch (error) {
       result.errors.cursor = error instanceof Error ? error.message : String(error);
     }
