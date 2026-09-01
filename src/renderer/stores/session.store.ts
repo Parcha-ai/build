@@ -2947,6 +2947,24 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       state.addMessage(sessionId, userMessage);
     }
 
+    const previousStreamSnapshot = {
+      events: state.streamEvents[sessionId] || [],
+      content: state.currentStreamContent[sessionId] || '',
+      thinking: state.currentThinkingContent[sessionId] || '',
+      toolCalls: state.currentToolCalls[sessionId] || [],
+    };
+    const hasPreviousStreamSnapshot = Boolean(
+      previousStreamSnapshot.events.length
+      || previousStreamSnapshot.content.trim()
+      || previousStreamSnapshot.thinking.trim()
+      || previousStreamSnapshot.toolCalls.length
+    );
+
+    // Turn on the existing "Build is thinking..." row in the same optimistic
+    // update window as the user bubble. It stays visible until the first
+    // streamed content/tool event arrives and MessageList replaces it.
+    state.setStreaming(sessionId, true);
+
     let backendActiveQuery = false;
     let remoteActiveProcess = false;
     if (!fromQueueDrain && !state.isStreaming[sessionId] && !state.isProcessingQueue[sessionId]) {
@@ -3065,22 +3083,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }));
     window.electronAPI.sessions.update(sessionId, { updatedAt: now });
 
-    const previousStreamSnapshot = {
-      events: get().streamEvents[sessionId] || [],
-      content: get().currentStreamContent[sessionId] || '',
-      thinking: get().currentThinkingContent[sessionId] || '',
-      toolCalls: get().currentToolCalls[sessionId] || [],
-    };
-    const hasPreviousStreamSnapshot = Boolean(
-      previousStreamSnapshot.events.length
-      || previousStreamSnapshot.content.trim()
-      || previousStreamSnapshot.thinking.trim()
-      || previousStreamSnapshot.toolCalls.length
-    );
-
-    // Start streaming immediately so the input area moves into queued/send state
-    // before remote probes, key scanning, or transcript checks complete.
-    setStreaming(sessionId, true);
+    // Streaming was already started optimistically above so the existing
+    // thinking row appeared before backend/remote probes.
     set((state) => ({
       streamGeneration: {
         ...state.streamGeneration,

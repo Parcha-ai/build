@@ -16,6 +16,7 @@ assert.ok(sendMessageMethod, 'must find renderer sendMessage implementation');
 const normalSendStart = sendMessageMethod.indexOf('sendMessage: async (sessionId, message, attachments, opts) => {');
 const optimisticComment = sendMessageMethod.indexOf('pressing Enter must always produce a chat bubble');
 const addUserMessageIndex = sendMessageMethod.indexOf('state.addMessage(sessionId, userMessage);');
+const optimisticStreamingIndex = sendMessageMethod.indexOf('state.setStreaming(sessionId, true);');
 const preVisibleSendPath = sendMessageMethod.slice(normalSendStart, addUserMessageIndex);
 const postVisibleRemoteProbeIndex = sendMessageMethod.indexOf('window.electronAPI.ssh.hasActiveRemoteProcess(sessionId)', addUserMessageIndex);
 const setStreamingIndex = sendMessageMethod.indexOf('setStreaming(sessionId, true);');
@@ -33,9 +34,10 @@ assert.doesNotMatch(
   'renderer sendMessage must not block visible feedback on backend or remote active-process probes',
 );
 assert.ok(postVisibleRemoteProbeIndex > addUserMessageIndex, 'remote-active probe must run only after the user message is visible');
+assert.ok(optimisticStreamingIndex > addUserMessageIndex, 'working indicator must start after the optimistic user bubble');
+assert.ok(optimisticStreamingIndex < postVisibleRemoteProbeIndex, 'working indicator must start before backend/remote probes');
 assert.ok(addUserMessageIndex < secureScanIndex, 'user message must be shown before secure-key scanning');
-assert.ok(setStreamingIndex > addUserMessageIndex, 'streaming state must start after the user message is visible');
-assert.ok(setStreamingIndex < secureScanIndex, 'streaming state must start before secure-key scanning');
+assert.ok(setStreamingIndex === -1 || setStreamingIndex >= optimisticStreamingIndex, 'legacy streaming activation must not precede optimistic activation');
 assert.ok(sanitizedUpdateIndex > secureScanIndex, 'sanitized text must update the optimistic bubble after scanning');
 assert.ok(supplementalPersistIndex > sanitizedUpdateIndex, 'supplemental persistence must use the sanitized outbound user message');
 assert.ok(ipcSendIndex > supplementalPersistIndex, 'Claude IPC send must run after sanitized message preparation');
