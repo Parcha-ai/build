@@ -2927,6 +2927,26 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       return;
     }
 
+    // Optimistically render the submitted prompt before any backend or SSH
+    // ownership probes. Those checks can take seconds on a sleeping remote,
+    // but pressing Enter must always produce a chat bubble in the same frame.
+    const optimisticModel = state.selectedModel[sessionId] || 'auto';
+    const existingMessages = state.messages[sessionId] || [];
+    const alreadyInChat =
+      !!opts?.existingMessageId &&
+      existingMessages.some((existingMessage) => existingMessage.id === opts.existingMessageId);
+    const userMessage: ChatMessage = {
+      id: opts?.existingMessageId || `msg-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+      role: 'user',
+      content: message,
+      timestamp: new Date(),
+      harness: harnessFromModel(optimisticModel),
+      attachments: (attachments as ChatMessage['attachments'])?.length ? attachments as ChatMessage['attachments'] : undefined,
+    };
+    if (!suppressUserMessage && !alreadyInChat) {
+      state.addMessage(sessionId, userMessage);
+    }
+
     let backendActiveQuery = false;
     let remoteActiveProcess = false;
     if (!fromQueueDrain && !state.isStreaming[sessionId] && !state.isProcessingQueue[sessionId]) {
@@ -2961,7 +2981,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       }
 
       const queuedMsg = {
-        id: `msg-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+        id: userMessage.id,
         message,
         attachments,
         timestamp: Date.now(),
@@ -2971,20 +2991,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       // user knows their input was received. Without this, the input clears
       // but nothing visible happens — users think the send silently failed
       // and re-type the same message.
-      const userMessage: ChatMessage | undefined = suppressUserMessage ? undefined : {
-        id: queuedMsg.id,
-        role: 'user',
-        content: message,
-        timestamp: new Date(queuedMsg.timestamp),
-        harness: harnessFromModel(state.selectedModel[sessionId]),
-        attachments: (attachments as ChatMessage['attachments'])?.length ? attachments as ChatMessage['attachments'] : undefined,
-      };
       const model = state.selectedModel[sessionId] || 'auto';
       set((state) => ({
-        messages: userMessage ? {
-          ...state.messages,
-          [sessionId]: [...(state.messages[sessionId] || []), userMessage],
-        } : state.messages,
         messageQueue: {
           ...state.messageQueue,
           [sessionId]: [
@@ -3056,24 +3064,6 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       sessionActivity: { ...state.sessionActivity, [sessionId]: 'idle' },
     }));
     window.electronAPI.sessions.update(sessionId, { updatedAt: now });
-
-    // Add the user's message before slower async preprocessing so pressing
-    // Enter always produces immediate visible feedback in the chat.
-    const existingMessages = get().messages[sessionId] || [];
-    const alreadyInChat =
-      !!opts?.existingMessageId &&
-      existingMessages.some((m) => m.id === opts!.existingMessageId);
-    const userMessage: ChatMessage = {
-      id: opts?.existingMessageId || `msg-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-      role: 'user',
-      content: message,
-      timestamp: new Date(),
-      harness: harnessFromModel(model),
-      attachments: (attachments as ChatMessage['attachments'])?.length ? attachments as ChatMessage['attachments'] : undefined,
-    };
-    if (!suppressUserMessage && !alreadyInChat) {
-      addMessage(sessionId, userMessage);
-    }
 
     const previousStreamSnapshot = {
       events: get().streamEvents[sessionId] || [],

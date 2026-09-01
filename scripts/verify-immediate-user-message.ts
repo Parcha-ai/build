@@ -13,9 +13,9 @@ const sendMessageMethod = sendMessageStart >= 0 && loadMessagesStart > sendMessa
 
 assert.ok(sendMessageMethod, 'must find renderer sendMessage implementation');
 
-const normalSendStart = sendMessageMethod.indexOf('const { addMessage, setStreaming, permissionMode, thinkingMode, selectedModel, gstackMode, cascadeMode } = state;');
-const optimisticComment = sendMessageMethod.indexOf('pressing\n    // Enter always produces immediate visible feedback');
-const addUserMessageIndex = sendMessageMethod.indexOf('addMessage(sessionId, userMessage);');
+const normalSendStart = sendMessageMethod.indexOf('sendMessage: async (sessionId, message, attachments, opts) => {');
+const optimisticComment = sendMessageMethod.indexOf('pressing Enter must always produce a chat bubble');
+const addUserMessageIndex = sendMessageMethod.indexOf('state.addMessage(sessionId, userMessage);');
 const preVisibleSendPath = sendMessageMethod.slice(normalSendStart, addUserMessageIndex);
 const postVisibleRemoteProbeIndex = sendMessageMethod.indexOf('window.electronAPI.ssh.hasActiveRemoteProcess(sessionId)', addUserMessageIndex);
 const setStreamingIndex = sendMessageMethod.indexOf('setStreaming(sessionId, true);');
@@ -24,7 +24,7 @@ const sanitizedUpdateIndex = sendMessageMethod.indexOf('if (modifiedText !== mes
 const supplementalPersistIndex = sendMessageMethod.indexOf('persistSupplementalMessage(sessionId, outboundUserMessage)');
 const ipcSendIndex = sendMessageMethod.indexOf('window.electronAPI.claude.sendMessage(');
 
-assert.ok(normalSendStart >= 0, 'must locate normal send branch');
+assert.ok(normalSendStart >= 0, 'must locate send branch');
 assert.ok(optimisticComment > normalSendStart, 'normal send branch must document immediate feedback behavior');
 assert.ok(addUserMessageIndex > normalSendStart, 'normal send branch must add a user message');
 assert.doesNotMatch(
@@ -32,7 +32,7 @@ assert.doesNotMatch(
   /hasActiveRemoteProcess|hasActiveQuery/,
   'renderer sendMessage must not block visible feedback on backend or remote active-process probes',
 );
-assert.ok(postVisibleRemoteProbeIndex > addUserMessageIndex, 'remote-active queue fallback must run only after the user message is visible');
+assert.ok(postVisibleRemoteProbeIndex > addUserMessageIndex, 'remote-active probe must run only after the user message is visible');
 assert.ok(addUserMessageIndex < secureScanIndex, 'user message must be shown before secure-key scanning');
 assert.ok(setStreamingIndex > addUserMessageIndex, 'streaming state must start after the user message is visible');
 assert.ok(setStreamingIndex < secureScanIndex, 'streaming state must start before secure-key scanning');
