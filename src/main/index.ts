@@ -270,6 +270,7 @@ const createWindow = (): void => {
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 15, y: 10 },
     backgroundColor: '#1a1a1a',
+    title: process.env.DEV_INSTANCE_NAME ? `Build — ${process.env.DEV_INSTANCE_NAME}` : 'Build',
     webPreferences: {
       preload: MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY,
       contextIsolation: true,
@@ -617,7 +618,7 @@ const createWindow = (): void => {
       claudeService.setMainWindow(mainWindow);
     }
   });
-  if (process.env.GREP_DEV_USER_DATA) mainWindow.webContents.openDevTools();
+  if (process.env.GREP_OPEN_DEVTOOLS === '1') mainWindow.webContents.openDevTools();
 
   allWindows.add(mainWindow);
 
@@ -639,6 +640,7 @@ function createNewWindow(): void {
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 15, y: 10 },
     backgroundColor: '#1a1a1a',
+    title: process.env.DEV_INSTANCE_NAME ? `Build — ${process.env.DEV_INSTANCE_NAME}` : 'Build',
     webPreferences: {
       preload: MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY,
       contextIsolation: true,

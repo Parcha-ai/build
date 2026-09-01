@@ -117,7 +117,7 @@ export default function TaskItem({
       onDragEnter={() => onDragEnter(task.id)}
       onDragLeave={onDragLeave}
       onDrop={(e) => onDrop(e, task.id)}
-      className={`group flex h-8 min-w-0 items-center gap-1 px-2 transition-colors border-b border-claude-border/20 ${
+      className={`group flex h-8 min-w-0 max-w-full items-center gap-1 overflow-hidden px-2 transition-colors border-b border-claude-border/20 ${
         isDragging ? 'opacity-30' : 'hover:bg-claude-surface-hover'
       } ${isDragOver ? 'border-t-2 border-emerald-400' : ''} ${
         isActive ? 'border-l-2 border-green-500 bg-green-500/5' : 'border-l-2 border-transparent'
@@ -182,7 +182,7 @@ export default function TaskItem({
         <span
           onClick={() => setIsEditing(true)}
           title="Click to edit task title"
-          className={`flex-1 min-w-0 truncate whitespace-nowrap text-[11px] font-mono cursor-text ${
+          className={`block flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[11px] leading-4 font-mono cursor-text ${
             isDone
               ? 'line-through text-claude-text-secondary/50'
               : 'text-claude-text'

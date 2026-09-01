@@ -36,13 +36,15 @@ export default function Sidebar() {
   }, [sidebarWidth, setSidebarWidth]);
 
   return (
-    <div className="flex">
+    <div className="flex flex-none">
       <div
-        className="flex flex-col font-mono bg-claude-surface"
-        style={{ width: sidebarWidth }}
+        className="flex flex-none flex-col overflow-hidden font-mono bg-claude-surface"
+        style={{ width: sidebarWidth, minWidth: sidebarWidth, maxWidth: sidebarWidth }}
       >
       {/* Task List — above everything */}
-      <TaskList mode="snapshot" />
+      <div className="max-h-[200px] flex-none overflow-hidden border-b border-claude-border">
+        <TaskList mode="snapshot" />
+      </div>
 
       {/* Header — switches between SESSIONS and AGENT VIEW */}
       <div className="px-3 py-2 flex items-center justify-between border-b border-claude-border">

@@ -99,7 +99,9 @@ export default function TaskList({ mode = 'workspace' }: { mode?: 'snapshot' | '
   }, [displayedTasks]);
   const renderEntries = useMemo(() => mode === 'workspace'
     ? urgencyGroups.flatMap(group => group.tasks.map((task, index) => ({ task, group: index === 0 ? group : null })))
-    : displayedTasks.map(task => ({ task, group: null })), [displayedTasks, mode, urgencyGroups]);
+    // Keep this defensive cap even if the upstream filtering changes. The
+    // global sidebar is a priority snapshot, never the full task browser.
+    : displayedTasks.slice(0, 5).map(task => ({ task, group: null })), [displayedTasks, mode, urgencyGroups]);
 
   const handleAddTask = useCallback(async () => {
     const trimmed = newTaskTitle.trim();
@@ -179,7 +181,7 @@ export default function TaskList({ mode = 'workspace' }: { mode?: 'snapshot' | '
   const pendingCount = tasks.filter(t => t.status !== 'done').length;
 
   return (
-    <div className="mb-3 min-w-0">
+    <div className={mode === 'snapshot' ? 'min-w-0 overflow-hidden' : 'mb-3 min-w-0'}>
       <div className={mode === 'workspace' ? 'sticky top-0 z-30 border-b border-claude-border bg-claude-surface/95 backdrop-blur' : ''}>
       {/* Header */}
       <div className="h-8 px-3 flex items-center gap-2">
@@ -267,7 +269,7 @@ export default function TaskList({ mode = 'workspace' }: { mode?: 'snapshot' | '
       </div>
 
       {/* Task list */}
-      <div>
+      <div className={mode === 'snapshot' ? 'max-h-40 overflow-hidden' : undefined}>
         {displayedTasks.length === 0 && mode === 'workspace' && (
           <div className="px-3 py-2 text-[9px] font-mono text-claude-text-secondary">No open assigned tasks{filtersActive ? ' match these filters' : ''}.</div>
         )}
