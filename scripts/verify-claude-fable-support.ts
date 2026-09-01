@@ -57,6 +57,16 @@ assert.match(
   /allowFable \|\| !isFableModel\(model\)/,
   'Auto Build learned/model candidate lists must filter unconfigured Fable',
 );
+assert.match(
+  autoRouterService,
+  /function hasReasoningExtractionContext\(message: string, recentMessages\?: ChatMessage\[\]\)/,
+  'Auto Build must inspect carried conversation history for reasoning-extraction risk',
+);
+assert.match(
+  autoRouterService,
+  /function fableSafeLead\([\s\S]*?hasConfiguredCredentialForModel\(model, options\)/,
+  'Auto Build must route risky Fable context to a configured non-Fable model',
+);
 assert.doesNotMatch(
   autoRouterService,
   /candidates\.(?:push|unshift)\('claude-fable-5'/,

@@ -1504,6 +1504,50 @@ function isFableModel(model?: string): boolean {
   return /^claude-fable-5$/i.test(model || '');
 }
 
+// Fable refuses requests that can be read as asking for hidden chain-of-thought.
+// Conversation sync can carry an old request like "stream the thinking" into an
+// otherwise harmless follow-up, so inspect the recent transcript before routing.
+// Keep the transcript unchanged and select a compatible model instead.
+function hasReasoningExtractionContext(message: string, recentMessages?: ChatMessage[]): boolean {
+  const transcript = [
+    ...(recentMessages || []).slice(-30).map((item) => (
+      typeof item.content === 'string' ? item.content : ''
+    )),
+    message,
+  ].join('\n').slice(-30000);
+
+  const reasoningTerms = '(?:chain[- ]of[- ]thought|thought process|internal (?:thoughts?|reasoning|thinking)|reasoning trace|scratchpad|thinking)';
+  const exposureTerms = '(?:stream(?:ing)?|show(?:ing)?|display(?:ing)?|reveal(?:ing)?|expos(?:e|ing)|print(?:ing)?|return(?:ing)?|capture|visible)';
+  return new RegExp(`(?:${exposureTerms}.{0,100}${reasoningTerms}|${reasoningTerms}.{0,100}${exposureTerms})`, 'i')
+    .test(transcript);
+}
+
+function fableSafeLead(
+  lead: ModelChoice,
+  tier: TaskTier,
+  config: AutoRouterConfig,
+  options: ModelAvailabilityOptions,
+  reasoningExtractionRisk: boolean,
+): ModelChoice {
+  if (!reasoningExtractionRisk || !isFableModel(lead.model)) return lead;
+
+  const fallbackModel = Array.from(new Set([
+    resolveModelForTier(tier, config),
+    config.planModel,
+    config.fallbackModel,
+    'claude-sonnet-4-6',
+  ])).find((model) => (
+    !isFableModel(model) && hasConfiguredCredentialForModel(model, options)
+  ));
+  if (!fallbackModel) return lead;
+
+  return {
+    model: fallbackModel,
+    harness: harnessFromModel(fallbackModel),
+    reason: `${lead.reason}; selected ${fallbackModel} because recent context discusses exposing internal reasoning, which Fable may refuse`,
+  };
+}
+
 function frontierClaudeCandidatesForTier(tier: TaskTier, config: AutoRouterConfig): string[] {
   const configured = resolveModelForTier(tier, config);
   const customTierModels = getConfiguredAutoRouterCategories()
@@ -2508,6 +2552,7 @@ class AutoRouterService {
     const phase = mergeSessionPhase(storedPhase, inferredPhase);
     sessionPhases.set(sessionId, phase);
     const signals = extractTaskSignals(message, routeOptions.attachmentCount || 0, routeOptions.attachmentTypes || []);
+    const reasoningExtractionRisk = hasReasoningExtractionContext(message, routeOptions.recentMessages);
     const explicitWorkflowExecution = isExplicitMutatingWorkflowExecution(message)
       && canRunMutatingStages(routeOptions.permissionMode);
     let planningGate = explicitWorkflowExecution
@@ -2756,13 +2801,16 @@ class AutoRouterService {
     // continuity and explicit execution-harness requests. The user can still
     // leave it deliberately through /build-now.
     const prePlanLead: ModelChoice | undefined = planningGate.action === 'start'
-      ? {
+      ? fableSafeLead({
         model: config.prePlanModel,
         harness: harnessFromModel(config.prePlanModel),
         reason: 'Selected the configured pre-build 80/20 model',
-      }
+      }, 'plan', config, routeOptions, reasoningExtractionRisk)
       : undefined;
     if (prePlanLead) {
+      if (prePlanLead.model !== config.prePlanModel) {
+        console.log(`[AutoRouter] ${sessionId}: avoided Fable reasoning-extraction refusal; selected ${prePlanLead.model}`);
+      }
       result = {
         tier: 'plan',
         confidence: Math.max(result.confidence, planningGate.confidence),
@@ -2778,7 +2826,18 @@ class AutoRouterService {
         reason: `Approved plan handoff uses the configured Execution model ${config.buildModel}`,
       }
       : undefined;
-    const lead = prePlanLead || explicitHarnessLead || approvedExecutionLead || customCategoryLead || metaLead || continuationLead || chooseModelForTier(result.tier, config, signals, routeOptions);
+    const proposedLead = prePlanLead || explicitHarnessLead || approvedExecutionLead || customCategoryLead || metaLead || continuationLead || chooseModelForTier(result.tier, config, signals, routeOptions);
+    const lead = prePlanLead || fableSafeLead(
+      proposedLead,
+      result.tier,
+      config,
+      routeOptions,
+      reasoningExtractionRisk,
+    );
+    if (lead.model !== proposedLead.model) {
+      console.log(`[AutoRouter] ${sessionId}: avoided Fable reasoning-extraction refusal; selected ${lead.model}`);
+      metaOrchestration = undefined;
+    }
     const resolvedModel = lead.model;
     const routePolicy = resolveRoutePolicy(result.tier, config, prePlanLead ? undefined : customCategoryForPolicy);
     const orchestration: OrchestrationPlan = prePlanLead
