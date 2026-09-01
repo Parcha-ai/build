@@ -6,11 +6,12 @@
  * conversation history in memory and yields events matching the existing chat
  * pipeline StreamEvent format so the renderer needs zero special handling.
  */
-import type { ChatMessage, JobRoomEntryType, Session } from '../../shared/types';
+import type { ChatMessage, JobRoomEntryType, OpenClawConfig, Session } from '../../shared/types';
 import { linearTaskService } from './linear-task.service';
 import { jobRoomService } from './job-room.service';
 import { CachedStore } from '../cached-store';
 import { getSessionStoreName } from '../store-names';
+import { sshService } from './ssh.service';
 
 type OpenClawMessage =
   | { role: 'system' | 'user'; content: string }
@@ -84,6 +85,34 @@ class OpenClawService {
   /** Active AbortControllers keyed by sessionId (for cancellation) */
   private activeRequests = new Map<string, AbortController>();
 
+  private async resolveBearerToken(sessionId: string, config: OpenClawConfig): Promise<string> {
+    if (config.credentialSource?.type === 'ssh-file') {
+      const connectionId = `hermes-credential-${sessionId}`;
+      if (!sshService.isConnected(connectionId)) {
+        await sshService.connect(connectionId, config.credentialSource.sshConfig);
+      }
+      const token = (await sshService.readRemoteFile(
+        connectionId,
+        config.credentialSource.sshConfig,
+        config.credentialSource.remotePath,
+      )).trim();
+      if (!token) throw new Error('Hermes returned an empty API credential');
+      return token;
+    }
+    if (!config.gatewayPassword) throw new Error('Gateway authentication is not configured');
+    return config.gatewayPassword;
+  }
+
+  async verifyConnection(sessionId: string, config: OpenClawConfig): Promise<void> {
+    const baseUrl = config.gatewayUrl.replace(/\/+$/, '');
+    const token = await this.resolveBearerToken(sessionId, config);
+    const response = await fetch(`${baseUrl}/v1/models`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) throw new Error(`Gateway connection failed (${response.status})`);
+  }
+
   /**
    * Stream a chat completion from an OpenClaw gateway.
    *
@@ -96,8 +125,7 @@ class OpenClawService {
   async *streamAsChat(
     sessionId: string,
     prompt: string,
-    gatewayUrl: string,
-    gatewayPassword: string,
+    config: OpenClawConfig,
   ): AsyncGenerator<{
     type: string;
     content?: string;
@@ -128,19 +156,30 @@ class OpenClawService {
 
     try {
       // Normalise URL – strip trailing slash
-      const baseUrl = gatewayUrl.replace(/\/+$/, '');
+      const baseUrl = config.gatewayUrl.replace(/\/+$/, '');
       const url = `${baseUrl}/v1/chat/completions`;
+      const isHermes = config.provider === 'hermes';
+      const bearerToken = await this.resolveBearerToken(sessionId, config);
 
       for (let toolRound = 0; toolRound < 8; toolRound += 1) {
+      const currentTurnStart = isHermes
+        ? history.map(message => message.role).lastIndexOf('user')
+        : 0;
       const response = await fetch(url, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${gatewayPassword}`,
+          'Authorization': `Bearer ${bearerToken}`,
           'Content-Type': 'application/json',
+          ...(isHermes ? {
+            'X-Hermes-Session-Id': config.remoteSessionId || 'build-q',
+            'X-Hermes-Session-Key': config.remoteSessionId || 'build-q',
+          } : {}),
         },
         body: JSON.stringify({
-          model: 'openclaw',
-          messages: history,
+          model: isHermes ? 'hermes-agent' : 'openclaw',
+          // Hermes owns the durable transcript behind X-Hermes-Session-Id.
+          // Re-sending Build's local mirror would duplicate every prior turn.
+          messages: isHermes ? history.slice(Math.max(0, currentTurnStart)) : history,
           stream: true,
           tools: [...JOB_ROOM_TOOLS, ...(linearTaskService.isConfigured() ? TASK_TOOLS : [])],
           tool_choice: 'auto',

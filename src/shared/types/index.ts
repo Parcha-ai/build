@@ -3,7 +3,14 @@
 // OpenClaw Gateway configuration
 export interface OpenClawConfig {
   gatewayUrl: string;       // e.g. "http://myserver:18789"
-  gatewayPassword: string;  // Bearer token for auth
+  gatewayPassword?: string; // Bearer token for auth (never persisted for SSH-backed Hermes)
+  provider?: 'openclaw' | 'hermes';
+  remoteSessionId?: string; // Stable Hermes API-server session identity
+  credentialSource?: {
+    type: 'ssh-file';
+    sshConfig: SSHConfig;
+    remotePath: string;
+  };
 }
 
 export type ManagedAgentRole = 'manager' | 'builder' | 'reviewer' | 'researcher' | 'custom';

@@ -6197,8 +6197,7 @@ ${bundledPlaybook}`;
         for await (const event of openclawService.streamAsChat(
           sessionId,
           openClawMessage,
-          session.openclawConfig.gatewayUrl,
-          session.openclawConfig.gatewayPassword
+          session.openclawConfig
         )) {
           yield event as StreamEvent;
         }

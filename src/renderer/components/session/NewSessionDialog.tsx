@@ -135,7 +135,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
   const [manualRepoUrl, setManualRepoUrl] = useState('');
   const [isRepoListLoading, setIsRepoListLoading] = useState(false);
   const [repoListError, setRepoListError] = useState<string | null>(null);
-  const [openclawGatewayUrl, setOpenclawGatewayUrl] = useState('');
+  const [openclawGatewayUrl, setOpenclawGatewayUrl] = useState('http://100.97.250.23:8787');
   const [openclawGatewayPassword, setOpenclawGatewayPassword] = useState('');
   const [openclawError, setOpenclawError] = useState<string | null>(null);
 
@@ -464,10 +464,22 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
 
     try {
       const session = await window.electronAPI.openclaw.createSession({
-        name: sessionName || 'OpenClaw',
+        name: sessionName || 'Q',
         openclawConfig: {
           gatewayUrl: openclawGatewayUrl.trim(),
-          gatewayPassword: openclawGatewayPassword,
+          provider: 'hermes',
+          remoteSessionId: 'build-q',
+          credentialSource: {
+            type: 'ssh-file',
+            sshConfig: {
+              host: 'm',
+              port: 22,
+              username: 'ubuntu',
+              privateKeyPath: '/Users/aj/.ssh/id_ed25519_2026',
+              remoteWorkdir: '/home/ubuntu',
+            },
+            remotePath: '/run/user/1000/hermes-build-api-token',
+          },
         },
       });
 
@@ -614,7 +626,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
               {step === 'config' && 'CONFIGURE SESSION'}
               {step === 'teleport' && 'TELEPORT SESSION'}
               {step === 'ssh-config' && 'SSH REMOTE SESSION'}
-              {step === 'openclaw-config' && 'OPENCLAW GATEWAY'}
+              {step === 'openclaw-config' && 'CONNECT Q'}
             </Dialog.Title>
             <Dialog.Close asChild>
               <button
@@ -720,7 +732,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                     </div>
                   </button>
 
-                  {/* OpenClaw Gateway option */}
+                  {/* Hermes manager option */}
                   <button
                     onClick={() => handleSelectSource('openclaw')}
                     className="w-full p-4 text-left hover:bg-claude-bg transition-colors border border-claude-border group"
@@ -732,10 +744,10 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                       </div>
                       <div className="flex-1">
                         <h4 className="text-sm font-bold text-claude-text mb-1">
-                          OpenClaw Gateway
+                          Q · Hermes Manager
                         </h4>
                         <p className="text-xs text-claude-text-secondary">
-                          Connect to an OpenClaw AI agent gateway
+                          Connect Build to the persistent Q session on m
                         </p>
                       </div>
                     </div>
@@ -794,10 +806,10 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
               />
             ) : step === 'openclaw-config' ? (
               <>
-                {/* OpenClaw Gateway Config */}
+                {/* Hermes manager config */}
                 <div className="space-y-4">
                   <p className="text-xs text-claude-text-secondary" style={{ letterSpacing: '0.05em' }}>
-                    Connect to an OpenClaw AI agent gateway endpoint.
+                    Connect directly to Q. Build retrieves Q's short-lived credential over your existing SSH access to m.
                   </p>
 
                   <div>
@@ -811,7 +823,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                       type="text"
                       value={sessionName}
                       onChange={(e) => setSessionName(e.target.value)}
-                      placeholder="OpenClaw"
+                      placeholder="Q"
                       className="w-full px-3 py-2 text-sm focus:outline-none focus:border-claude-accent bg-claude-bg border border-claude-border text-claude-text"
                       style={{ borderRadius: 0 }}
                     />
@@ -828,17 +840,17 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                       type="text"
                       value={openclawGatewayUrl}
                       onChange={(e) => setOpenclawGatewayUrl(e.target.value)}
-                      placeholder="http://myserver:18789"
+                      placeholder="http://100.97.250.23:8787"
                       className="w-full px-3 py-2 text-sm font-mono focus:outline-none focus:border-claude-accent bg-claude-bg border border-claude-border text-claude-text"
                       style={{ borderRadius: 0 }}
                       autoFocus
                     />
                     <p className="text-[9px] text-claude-text-secondary mt-1">
-                      The base URL of your OpenClaw gateway (e.g. http://localhost:18789)
+                      Q's private Hermes endpoint on the tailnet
                     </p>
                   </div>
 
-                  <div>
+                  <div className="hidden">
                     <label
                       className="block text-[10px] font-bold mb-1.5 text-claude-text-secondary"
                       style={{ letterSpacing: '0.1em' }}
