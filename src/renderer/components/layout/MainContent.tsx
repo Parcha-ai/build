@@ -19,6 +19,7 @@ import SetupProgress from '../session/SetupProgress';
 import CommandCenterGrid from '../command-center/CommandCenterGrid';
 import AgentView from '../agent-view/AgentView';
 import TasksWorkspace from '../tasks/TasksWorkspace';
+import JobRoomPanel from '../managed-work/JobRoomPanel';
 import EmptyState from './EmptyState';
 import { X, GripVertical, GripHorizontal, Smartphone, Monitor, ArrowLeft, Plus } from 'lucide-react';
 import { getSessionDisplayName } from '../../utils/session-display';
@@ -117,6 +118,11 @@ export default function MainContent() {
   }, [isBrowserPanelOpen]);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId);
+  const [isJobRoomOpen, setIsJobRoomOpen] = useState(false);
+  const managedRootId = activeSession?.parentSessionId || activeSession?.id || '';
+  const managedAgents = managedRootId
+    ? sessions.filter(session => session.id === managedRootId || session.parentSessionId === managedRootId)
+    : [];
   const chatTargetSessionId = isCommandCenterActive
     ? commandCenterFocusedSessionId
     : isAgentViewActive
@@ -483,7 +489,11 @@ export default function MainContent() {
             <SetupProgress session={activeSession} progress={activeSetupProgress} />
           ) : (
             <>
-              <ForkTabs sessionId={activeSession.id} />
+              <ForkTabs
+                sessionId={activeSession.id}
+                isJobRoomOpen={isJobRoomOpen}
+                onToggleJobRoom={() => setIsJobRoomOpen(open => !open)}
+              />
               <div
                 ref={chatSplitAreaRef}
                 className="flex-1 min-h-0 flex overflow-hidden relative"
@@ -506,6 +516,14 @@ export default function MainContent() {
                       />
                     </div>
                   </>
+                )}
+                {isJobRoomOpen && (
+                  <JobRoomPanel
+                    rootSessionId={managedRootId}
+                    activeSession={activeSession}
+                    agents={managedAgents}
+                    onClose={() => setIsJobRoomOpen(false)}
+                  />
                 )}
                 {isSessionSplitDropActive && (
                   <div className="absolute z-40 top-1 bottom-1 right-1 w-[calc(50%_-_0.25rem)] pointer-events-none border-2 border-claude-accent bg-claude-accent/10 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)] flex items-center justify-center">

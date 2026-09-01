@@ -26,7 +26,9 @@ import type {
   GoogleCalendarEvent,
   PomodoroState,
   PullRequestStatusResult,
-  BrowserChatInsertPayload
+  BrowserChatInsertPayload,
+  ManagedJobRoom,
+  JobRoomEntryType,
 } from '../shared/types';
 
 // Dev instance name from environment variable (set by scripts/dev.sh)
@@ -1199,6 +1201,22 @@ const electronAPI = {
   openclaw: {
     createSession: (data: { name: string; openclawConfig: OpenClawConfig }): Promise<Session> =>
       ipcRenderer.invoke(IPC_CHANNELS.OPENCLAW_CREATE_SESSION, data),
+  },
+
+  jobRoom: {
+    get: (rootSessionId: string): Promise<ManagedJobRoom | null> =>
+      ipcRenderer.invoke(IPC_CHANNELS.JOB_ROOM_GET, rootSessionId),
+    create: (rootSessionId: string, title: string, objective?: string): Promise<ManagedJobRoom> =>
+      ipcRenderer.invoke(IPC_CHANNELS.JOB_ROOM_CREATE, rootSessionId, title, objective),
+    update: (rootSessionId: string, updates: { title?: string; objective?: string }): Promise<ManagedJobRoom> =>
+      ipcRenderer.invoke(IPC_CHANNELS.JOB_ROOM_UPDATE, rootSessionId, updates),
+    post: (rootSessionId: string, input: { authorAgentId: string; authorLabel: string; type: JobRoomEntryType; body: string; addressedTo?: string[]; relatedEntryId?: string }): Promise<ManagedJobRoom> =>
+      ipcRenderer.invoke(IPC_CHANNELS.JOB_ROOM_POST, rootSessionId, input),
+    onChanged: (callback: (room: ManagedJobRoom) => void) => {
+      const handler = (_: IpcRendererEvent, room: ManagedJobRoom) => callback(room);
+      ipcRenderer.on(IPC_CHANNELS.JOB_ROOM_CHANGED, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.JOB_ROOM_CHANGED, handler);
+    },
   },
 
   tasks: {

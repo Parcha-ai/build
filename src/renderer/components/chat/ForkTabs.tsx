@@ -1,12 +1,14 @@
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import ReactDOM from 'react-dom';
-import { Plus, MoreHorizontal, GitFork, MessageSquare } from 'lucide-react';
+import { Plus, MoreHorizontal, GitFork, MessageSquare, NotebookTabs, Bot, ShieldCheck } from 'lucide-react';
 import { useSessionStore } from '../../stores/session.store';
 import { getSessionDisplayName } from '../../utils/session-display';
 import PullRequestStatusIcon from '../git/PullRequestStatusIcon';
 
 interface ForkTabsProps {
   sessionId: string;
+  isJobRoomOpen?: boolean;
+  onToggleJobRoom?: () => void;
 }
 
 export const SESSION_TAB_DRAG_TYPE = 'application/x-build-session-tab';
@@ -32,7 +34,7 @@ function formatRelativeDate(date: Date | string | undefined): string {
  * The overflow menu also shows all other sessions from the same project directory,
  * allowing any session to be promoted to a tab.
  */
-export default function ForkTabs({ sessionId }: ForkTabsProps) {
+export default function ForkTabs({ sessionId, isJobRoomOpen = false, onToggleJobRoom }: ForkTabsProps) {
   const setActiveSession = useSessionStore(s => s.setActiveSession);
   const activeSessionId = useSessionStore(s => s.activeSessionId);
   const createForkFromCurrent = useSessionStore(s => s.createForkFromCurrent);
@@ -153,7 +155,7 @@ export default function ForkTabs({ sessionId }: ForkTabsProps) {
       useSessionStore.setState((state) => ({
         sessions: state.sessions.map(s =>
           s.id === renamingId
-            ? { ...s, manualName: trimmed, manuallyRenamedAt, aiGeneratedName: trimmed, name: trimmed }
+            ? { ...s, manualName: trimmed, manuallyRenamedAt, aiGeneratedName: trimmed, name: trimmed, ...(s.managedAgentLabel ? { managedAgentLabel: trimmed } : {}) }
             : s
         ),
       }));
@@ -163,6 +165,7 @@ export default function ForkTabs({ sessionId }: ForkTabsProps) {
         manuallyRenamedAt,
         aiGeneratedName: trimmed,
         name: trimmed,
+        ...(useSessionStore.getState().sessions.find(s => s.id === renamingId)?.managedAgentLabel ? { managedAgentLabel: trimmed } : {}),
       } as any);
       // Also save to sessionNames in settings (authoritative source)
       await window.electronAPI.settings.set({ [`sessionNames.${renamingId}`]: trimmed });
@@ -213,10 +216,14 @@ export default function ForkTabs({ sessionId }: ForkTabsProps) {
   // Build visible forks with custom ordering
   const visibleForks = useMemo(() => {
     const visible = forkSiblings.filter(f => !overflowIds.has(f.id));
-    if (tabOrder.length === 0) return visible;
+    if (tabOrder.length === 0) return [...visible].sort((a, b) => (
+      Number(b.managedAgentRole === 'manager') - Number(a.managedAgentRole === 'manager')
+    ));
     // Sort by saved order; any new tabs not in the order go to the end
     const orderMap = new Map(tabOrder.map((id, i) => [id, i]));
     return [...visible].sort((a, b) => {
+      if (a.managedAgentRole === 'manager' && b.managedAgentRole !== 'manager') return -1;
+      if (b.managedAgentRole === 'manager' && a.managedAgentRole !== 'manager') return 1;
       const ai = orderMap.get(a.id) ?? Infinity;
       const bi = orderMap.get(b.id) ?? Infinity;
       return ai - bi;
@@ -228,6 +235,12 @@ export default function ForkTabs({ sessionId }: ForkTabsProps) {
   const closedForks = forkSiblings.filter(f => overflowIds.has(f.id));
   const projectOnlySessions = projectSessions.filter(s => !forkGroupIds.has(s.id));
   const hasOverflowItems = closedForks.length > 0 || projectOnlySessions.length > 0;
+  const managerTab = forkSiblings.find(session => session.managedAgentRole === 'manager');
+  const availableQ = sessions.find(session => (
+    session.id !== rootId
+    && !session.parentSessionId
+    && (session.remoteAgentProvider === 'hermes' || Boolean(session.openclawConfig))
+  ));
 
   const handleClose = useCallback((e: React.MouseEvent, forkId: string) => {
     e.stopPropagation();
@@ -305,11 +318,9 @@ export default function ForkTabs({ sessionId }: ForkTabsProps) {
     setDragOverId(null);
   }, [dragId, visibleForks, saveTabOrder]);
 
-  // Always show for SSH sessions (so the + button is accessible).
-  // For local sessions, only show when there are forks or project siblings.
   const currentSession = sessions.find(s => s.id === sessionId);
-  const isSSH = !!(currentSession as any)?.sshConfig;
-  if (!isSSH && forkSiblings.length <= 1 && projectOnlySessions.length === 0) return null;
+  // Every Build session can become a managed multi-agent workspace. Keeping the
+  // bar visible makes the first additional agent and shared Job Room discoverable.
 
   return (
     <div className="border-b border-claude-border bg-claude-bg/50 text-xs font-mono">
@@ -319,11 +330,13 @@ export default function ForkTabs({ sessionId }: ForkTabsProps) {
           const displayName = getSessionDisplayName(fork);
           const isDragOver = fork.id === dragOverId;
           const isRenaming = renamingId === fork.id;
+          const isManager = fork.managedAgentRole === 'manager';
+          const agentLabel = fork.managedAgentLabel || displayName;
 
           return (
             <div
               key={fork.id}
-              draggable={!isRenaming}
+              draggable={!isManager && !isRenaming}
               onDragStart={(e) => handleDragStart(e, fork.id)}
               onDragEnd={handleDragEnd}
               onDragOver={(e) => handleDragOver(e, fork.id)}
@@ -363,14 +376,18 @@ export default function ForkTabs({ sessionId }: ForkTabsProps) {
                   className="flex-1 text-left"
                   title="Double-click to rename"
                 >
-                  {isActive && '> '}
-                  {displayName}
+                  <span className="inline-flex items-center gap-1.5">
+                    {isManager ? <ShieldCheck size={11} className="text-emerald-400" /> : <Bot size={11} className="text-claude-text-secondary" />}
+                    {isActive && '> '}
+                    {agentLabel}
+                    {fork.managedAgentStatus && <span className="text-[8px] text-claude-text-secondary">{fork.managedAgentStatus}</span>}
+                  </span>
                 </button>
               )}
               {!isRenaming && (
                 <PullRequestStatusIcon sessionId={fork.id} branch={fork.branch} />
               )}
-              {visibleForks.length > 1 && !isRenaming && (
+              {visibleForks.length > 1 && !isManager && !isRenaming && (
                 <button
                   onClick={(e) => handleClose(e, fork.id)}
                   className="opacity-0 group-hover:opacity-100 text-claude-text-secondary hover:text-red-400 transition-opacity"
@@ -419,14 +436,40 @@ export default function ForkTabs({ sessionId }: ForkTabsProps) {
                 }
               }
 
-              if (newSession) {
-                useSessionStore.setState((state) => ({
+                  if (newSession) {
+                    const managedJobId = root?.managedJobId || rootId;
+                    const agentNumber = forkSiblings.filter(item => item.managedAgentRole !== 'manager').length + 1;
+                    const agentUpdates = {
+                      managedJobId,
+                      managedAgentRole: 'builder' as const,
+                      managedAgentLabel: `Agent ${agentNumber}`,
+                      managedAgentStatus: 'idle' as const,
+                    };
+                    await window.electronAPI.sessions.update(newSession.id, agentUpdates as any);
+                    if (root && !root.managedJobId) {
+                      await window.electronAPI.sessions.update(rootId, {
+                        managedJobId,
+                        managedAgentRole: root.openclawConfig ? 'manager' : 'builder',
+                        managedAgentLabel: root.openclawConfig ? 'Q' : (root.managedAgentLabel || 'Lead'),
+                        managedAgentStatus: 'idle',
+                      } as any);
+                    }
+                    Object.assign(newSession, agentUpdates);
+                    useSessionStore.setState((state) => ({
                   sessions: [
                     ...state.sessions.map(s => {
                       if (s.id === rootId) {
                         const children = [...(s.childSessionIds || [])];
                         if (!children.includes(newSession.id)) children.push(newSession.id);
-                        return { ...s, childSessionIds: children, isRoot: true } as typeof s;
+                        return {
+                          ...s,
+                          childSessionIds: children,
+                          isRoot: true,
+                          managedJobId,
+                          managedAgentRole: s.managedAgentRole || (s.openclawConfig ? 'manager' : 'builder'),
+                          managedAgentLabel: s.managedAgentLabel || (s.openclawConfig ? 'Q' : 'Lead'),
+                          managedAgentStatus: s.managedAgentStatus || 'idle',
+                        } as typeof s;
                       }
                       return s;
                     }),
@@ -449,6 +492,72 @@ export default function ForkTabs({ sessionId }: ForkTabsProps) {
           title="New tab — fresh session (Cmd+T)"
         >
           <Plus size={12} />
+        </button>
+
+        {!managerTab && availableQ && (
+          <button
+            onClick={async () => {
+              const root = sessions.find(session => session.id === rootId);
+              if (!root) return;
+              const managedJobId = root.managedJobId || rootId;
+              await window.electronAPI.sessions.update(rootId, {
+                managedJobId,
+                managedAgentRole: root.managedAgentRole || 'builder',
+                managedAgentLabel: root.managedAgentLabel || 'Lead',
+                managedAgentStatus: root.managedAgentStatus || 'idle',
+                childSessionIds: Array.from(new Set([...(root.childSessionIds || []), availableQ.id])),
+                isRoot: true,
+              } as any);
+              await window.electronAPI.sessions.update(availableQ.id, {
+                parentSessionId: rootId,
+                managedJobId,
+                managedAgentRole: 'manager',
+                managedAgentLabel: 'Q',
+                managedAgentStatus: 'idle',
+                remoteAgentProvider: availableQ.remoteAgentProvider || 'openclaw',
+                tabHidden: false,
+              } as any);
+              useSessionStore.setState(state => ({
+                sessions: state.sessions.map(session => {
+                  if (session.id === rootId) return {
+                    ...session,
+                    managedJobId,
+                    managedAgentRole: session.managedAgentRole || 'builder',
+                    managedAgentLabel: session.managedAgentLabel || 'Lead',
+                    managedAgentStatus: session.managedAgentStatus || 'idle',
+                    childSessionIds: Array.from(new Set([...(session.childSessionIds || []), availableQ.id])),
+                    isRoot: true,
+                  };
+                  if (session.id === availableQ.id) return {
+                    ...session,
+                    parentSessionId: rootId,
+                    managedJobId,
+                    managedAgentRole: 'manager',
+                    managedAgentLabel: 'Q',
+                    managedAgentStatus: 'idle',
+                    remoteAgentProvider: session.remoteAgentProvider || 'openclaw',
+                    tabHidden: false,
+                  };
+                  return session;
+                }),
+              }));
+              setActiveSession(availableQ.id);
+            }}
+            className="flex items-center gap-1 px-2 py-1.5 border-l border-claude-border/30 text-emerald-400 hover:bg-emerald-400/10 transition-colors"
+            title="Attach Q as the manager for this shared session"
+          >
+            <ShieldCheck size={12} />
+            <span className="text-[9px] font-bold uppercase tracking-wider">Attach Q</span>
+          </button>
+        )}
+
+        <button
+          onClick={onToggleJobRoom}
+          className={`ml-auto flex items-center gap-1.5 px-3 py-1.5 border-l border-claude-border/30 transition-colors ${isJobRoomOpen ? 'bg-claude-accent/15 text-claude-accent' : 'text-claude-text-secondary hover:text-claude-text'}`}
+          title="Shared Job Room"
+        >
+          <NotebookTabs size={12} />
+          <span className="text-[9px] font-bold uppercase tracking-wider">Job Room</span>
         </button>
 
         {/* Overflow menu trigger — closed forks + project sessions */}

@@ -95,6 +95,7 @@ import { registerPluginHandlers } from './ipc/plugin.ipc';
 import { registerCodexHandlers } from './ipc/codex.ipc';
 import { registerDesignHandlers } from './ipc/design.ipc';
 import { registerOpenClawHandlers } from './ipc/openclaw.ipc';
+import { registerJobRoomHandlers } from './ipc/job-room.ipc';
 import { registerTaskHandlers } from './ipc/tasks.ipc';
 import { registerCalendarHandlers } from './ipc/calendar.ipc';
 import { googleCalendarService } from './services/google-calendar.service';
@@ -875,6 +876,7 @@ function registerIPCHandlers(): void {
   registerCodexHandlers(ipcMain);
   registerDesignHandlers(ipcMain);
   registerOpenClawHandlers(ipcMain);
+  registerJobRoomHandlers(ipcMain);
   registerTaskHandlers(ipcMain);
   registerCalendarHandlers(ipcMain);
   registerAnalyticsHandlers(ipcMain);

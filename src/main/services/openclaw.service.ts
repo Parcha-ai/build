@@ -6,8 +6,11 @@
  * conversation history in memory and yields events matching the existing chat
  * pipeline StreamEvent format so the renderer needs zero special handling.
  */
-import type { ChatMessage } from '../../shared/types';
+import type { ChatMessage, JobRoomEntryType, Session } from '../../shared/types';
 import { linearTaskService } from './linear-task.service';
+import { jobRoomService } from './job-room.service';
+import { CachedStore } from '../cached-store';
+import { getSessionStoreName } from '../store-names';
 
 type OpenClawMessage =
   | { role: 'system' | 'user'; content: string }
@@ -28,7 +31,30 @@ const TASK_TOOLS = [
   { type: 'function', function: { name: 'add_task_step', description: 'Add a step/subtask to a shared task.', parameters: { type: 'object', properties: { task_id: { type: 'string' }, title: { type: 'string' } }, required: ['task_id', 'title'], additionalProperties: false } } },
 ] as const;
 
-async function executeTaskTool(name: string, input: Record<string, unknown>): Promise<unknown> {
+const JOB_ROOM_TOOLS = [
+  { type: 'function', function: { name: 'read_job_room', description: 'Read the shared coordination room for this managed Build session, including its objective, findings, questions, decisions, handoffs and artifacts.', parameters: { type: 'object', properties: {}, additionalProperties: false } } },
+  { type: 'function', function: { name: 'post_job_room_entry', description: 'Post a durable coordination entry for the other agents working in this Build session.', parameters: { type: 'object', properties: { type: { type: 'string', enum: ['finding', 'decision', 'question', 'answer', 'blocker', 'handoff', 'artifact', 'status'] }, body: { type: 'string' }, addressed_to: { type: 'array', items: { type: 'string' } } }, required: ['type', 'body'], additionalProperties: false } } },
+] as const;
+
+const sessionStore = new CachedStore({ name: getSessionStoreName() });
+
+function managedRootForSession(sessionId: string): { rootId: string; session?: Session } {
+  const session = sessionStore.get(`sessions.${sessionId}`) as Session | undefined;
+  return { rootId: session?.parentSessionId || sessionId, session };
+}
+
+async function executeTaskTool(name: string, input: Record<string, unknown>, sessionId: string): Promise<unknown> {
+  const { rootId, session } = managedRootForSession(sessionId);
+  if (name === 'read_job_room') return jobRoomService.get(rootId) || jobRoomService.create(rootId, session?.name || 'Managed work');
+  if (name === 'post_job_room_entry') {
+    return jobRoomService.post(rootId, {
+      authorAgentId: sessionId,
+      authorLabel: session?.managedAgentLabel || session?.name || 'Q',
+      type: String(input.type || 'status') as JobRoomEntryType,
+      body: String(input.body || ''),
+      addressedTo: Array.isArray(input.addressed_to) ? input.addressed_to.map(String) : undefined,
+    });
+  }
   if (!linearTaskService.isConfigured()) throw new Error('Linear tasks are not connected in Build settings');
   if (name === 'list_tasks') return linearTaskService.listTasks();
   if (name === 'create_task') return linearTaskService.createTask(String(input.title || ''), 'Created by OpenClaw');
@@ -84,7 +110,7 @@ class OpenClawService {
     // Emit system info event at the start so the UI shows the model badge
     yield {
       type: 'system',
-      systemInfo: { tools: linearTaskService.isConfigured() ? TASK_TOOLS.map(tool => tool.function.name) : [], model: 'openclaw' },
+      systemInfo: { tools: [...JOB_ROOM_TOOLS.map(tool => tool.function.name), ...(linearTaskService.isConfigured() ? TASK_TOOLS.map(tool => tool.function.name) : [])], model: 'openclaw' },
     };
 
     // Build conversation history
@@ -116,8 +142,8 @@ class OpenClawService {
           model: 'openclaw',
           messages: history,
           stream: true,
-          tools: linearTaskService.isConfigured() ? TASK_TOOLS : undefined,
-          tool_choice: linearTaskService.isConfigured() ? 'auto' : undefined,
+          tools: [...JOB_ROOM_TOOLS, ...(linearTaskService.isConfigured() ? TASK_TOOLS : [])],
+          tool_choice: 'auto',
         }),
         signal: abortController.signal,
       });
@@ -222,7 +248,7 @@ class OpenClawService {
           try {
             input = call.function.arguments ? JSON.parse(call.function.arguments) : {};
             yield { type: 'tool_call', toolCall: { id: call.id, name: call.function.name, input, status: 'running' } };
-            result = await executeTaskTool(call.function.name, input);
+            result = await executeTaskTool(call.function.name, input, sessionId);
           } catch (error) {
             result = { error: error instanceof Error ? error.message : String(error) };
           }

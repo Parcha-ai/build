@@ -288,6 +288,13 @@ export const IPC_CHANNELS = {
   // OpenClaw channels
   OPENCLAW_CREATE_SESSION: 'openclaw:create-session',
 
+  // Managed multi-agent sessions / shared Job Room
+  JOB_ROOM_GET: 'job-room:get',
+  JOB_ROOM_CREATE: 'job-room:create',
+  JOB_ROOM_UPDATE: 'job-room:update',
+  JOB_ROOM_POST: 'job-room:post',
+  JOB_ROOM_CHANGED: 'job-room:changed',
+
   // Shared remote task backend (Linear is canonical)
   TASKS_CONFIGURE: 'tasks:configure',
   TASKS_DISCONNECT: 'tasks:disconnect',

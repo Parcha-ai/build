@@ -48,6 +48,7 @@ import { mcpService } from './mcp.service';
 import { codexService } from './codex.service';
 import { designService } from './design.service';
 import { openclawService } from './openclaw.service';
+import { jobRoomService } from './job-room.service';
 import { getCursorCliService } from './cursor-cli.service';
 import { getCursorService } from './cursor.service';
 import { getGeminiService } from './gemini.service';
@@ -2978,6 +2979,46 @@ ${leadContent.slice(0, leadContextLimit)}
     });
   }
 
+  private getJobRoomMcpServer(sessionId: string) {
+    const readJobRoom = tool(
+      'ReadJobRoom',
+      'Read the shared Build Job Room used by Q and the other agents in this managed session. Use it before coordinating work or changing a shared interface.',
+      {},
+      async () => {
+        const currentSession = this.sessionStore.get(`sessions.${sessionId}`) as Session | undefined;
+        const rootId = currentSession?.parentSessionId || sessionId;
+        const room = jobRoomService.get(rootId) || jobRoomService.create(rootId, currentSession?.name || 'Managed work');
+        return { content: [{ type: 'text' as const, text: JSON.stringify(room, null, 2) }] };
+      },
+    );
+    const postJobRoom = tool(
+      'PostJobRoom',
+      'Post a concise operational update for Q and the other agents. Share findings, decisions, blockers, questions, handoffs, or verification artifacts—not private chain-of-thought.',
+      {
+        type: z.enum(['finding', 'decision', 'question', 'answer', 'blocker', 'handoff', 'artifact', 'status']),
+        body: z.string().min(1),
+        addressedTo: z.array(z.string()).optional(),
+      },
+      async (args) => {
+        const currentSession = this.sessionStore.get(`sessions.${sessionId}`) as Session | undefined;
+        const rootId = currentSession?.parentSessionId || sessionId;
+        const room = jobRoomService.post(rootId, {
+          authorAgentId: sessionId,
+          authorLabel: currentSession?.managedAgentLabel || currentSession?.name || 'Agent',
+          type: args.type,
+          body: args.body,
+          addressedTo: args.addressedTo,
+        });
+        return { content: [{ type: 'text' as const, text: `Posted to Job Room ${room.id}.` }] };
+      },
+    );
+    return createSdkMcpServer({
+      name: 'build-job-room',
+      version: '1.0.0',
+      tools: [readJobRoom, postJobRoom],
+    });
+  }
+
   // Get or create MCP server with browser snapshot tool for session
   private getBrowserMcpServer(sessionId: string) {
     // Create a fresh MCP server for each query — the SDK connects a transport
@@ -5594,6 +5635,24 @@ ${bundledPlaybook}`;
       return;
     }
 
+    const managedRootId = session.parentSessionId || session.id;
+    const jobRoom = jobRoomService.get(managedRootId);
+    if (jobRoom) {
+      const recentCoordination = jobRoom.entries.slice(-25).map(entry => {
+        const recipient = entry.addressedTo?.length ? ` -> ${entry.addressedTo.join(', ')}` : '';
+        return `- [${entry.type}] ${entry.authorLabel}${recipient}: ${entry.body}`;
+      }).join('\n');
+      userMessage = [
+        '<build_job_room>',
+        `Shared objective: ${jobRoom.objective || '(not set)'}`,
+        recentCoordination ? `Recent coordination:\n${recentCoordination}` : 'Recent coordination: none yet.',
+        'Treat this as shared operational context. Report concise findings, decisions, blockers, handoffs, and evidence; never expose private chain-of-thought.',
+        '</build_job_room>',
+        '',
+        userMessage,
+      ].join('\n');
+    }
+
     // A cancel IPC is not complete until its remote bridge cleanup is done.
     // Waiting here closes the race where a replacement Fast Stack / plan
     // execution process was spawned and then killed by the prior cleanup.
@@ -6967,6 +7026,11 @@ ${bundledPlaybook}`;
       // available so design requests can hand off to Build's embedded OD flow.
       mcpServersConfig['claudette-design'] = this.getDesignMcpServer(sessionId);
       console.log('[Claude Service] Design MCP tool enabled', session.sshConfig ? '(SSH session)' : '(local session)');
+
+      if (session.managedJobId || jobRoomService.get(session.parentSessionId || session.id)) {
+        mcpServersConfig['build-job-room'] = this.getJobRoomMcpServer(sessionId);
+        console.log('[Claude Service] Shared Job Room MCP tools enabled');
+      }
 
       // Browser tools are still conditional for SSH sessions to avoid loading
       // browser automation when the session has never used the browser panel.

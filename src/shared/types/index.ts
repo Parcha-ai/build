@@ -6,6 +6,33 @@ export interface OpenClawConfig {
   gatewayPassword: string;  // Bearer token for auth
 }
 
+export type ManagedAgentRole = 'manager' | 'builder' | 'reviewer' | 'researcher' | 'custom';
+export type ManagedAgentStatus = 'idle' | 'starting' | 'working' | 'blocked' | 'reviewing' | 'done' | 'failed';
+
+export type JobRoomEntryType = 'finding' | 'decision' | 'question' | 'answer' | 'blocker' | 'handoff' | 'artifact' | 'status';
+
+export interface JobRoomEntry {
+  id: string;
+  jobId: string;
+  authorAgentId: string;
+  authorLabel: string;
+  type: JobRoomEntryType;
+  body: string;
+  addressedTo?: string[];
+  relatedEntryId?: string;
+  createdAt: string;
+}
+
+export interface ManagedJobRoom {
+  id: string;
+  rootSessionId: string;
+  title: string;
+  objective: string;
+  entries: JobRoomEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 // SSH configuration for remote execution
 export interface SSHConfig {
   host: string;
@@ -71,6 +98,11 @@ export interface Session {
   containerId?: string;
   sshConfig?: SSHConfig;  // Present if this is an SSH remote session
   openclawConfig?: OpenClawConfig; // Present if this is an OpenClaw Gateway session
+  managedJobId?: string; // Shared Job Room / managed-work identifier for this tab group
+  managedAgentRole?: ManagedAgentRole; // Each sibling session is one independently-running agent tab
+  managedAgentLabel?: string;
+  managedAgentStatus?: ManagedAgentStatus;
+  remoteAgentProvider?: 'hermes' | 'openclaw';
   status: SessionStatus;
   ports: PortAllocation;
   createdAt: Date;
