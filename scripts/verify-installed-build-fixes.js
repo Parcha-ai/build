@@ -111,6 +111,8 @@ const mainMarkers = [
   'Skipping SDK transcript fallback for foreground context',
   'claude-sonnet-5',
   'Sonnet 5',
+  'claude-fable-5-1',
+  'Fable 5.1',
   'claude-fable-5',
   'Fable 5',
   'SSH foreground Claude turn: resuming stored Claude SDK session without repair scan',

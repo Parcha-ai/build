@@ -1501,7 +1501,7 @@ function needsFrontierReasoning(tier: TaskTier, signals: TaskSignals): boolean {
 }
 
 function isFableModel(model?: string): boolean {
-  return /^claude-fable-5$/i.test(model || '');
+  return /^claude-fable-5(?:-1)?$/i.test(model || '');
 }
 
 // Fable refuses requests that can be read as asking for hidden chain-of-thought.

@@ -801,6 +801,7 @@ export class ClaudeService {
       { id: 'auto', name: 'Auto Build', description: 'Harness orchestration — picks the lead model, helper handoffs, and shared context per task' },
       { id: PARABLE_MODE_ID, name: 'Parable', description: 'Claude Code meta-harness — plans, casts executors, verifies, and reviews' },
       { id: 'claude-sonnet-5', name: 'Sonnet 5', description: 'Latest Claude Sonnet - strong coding and agentic work with Sonnet-tier speed' },
+      { id: 'claude-fable-5-1', name: 'Fable 5.1', description: 'Latest Fable model - best for demanding coding and long-horizon agentic work' },
       { id: 'claude-fable-5', name: 'Fable 5', description: 'Most capable Claude model - best for demanding coding and long-horizon agentic work' },
       { id: 'claude-opus-4-8', name: 'Opus 4.8', description: 'Latest and most capable model - best for complex tasks' },
       { id: 'claude-opus-4-7', name: 'Opus 4.7', description: 'Highly capable model' },
@@ -894,6 +895,7 @@ export class ClaudeService {
   private supportsComputerUse(model: string): boolean {
     const supportedModels = [
       'claude-sonnet-5',
+      'claude-fable-5-1',
       'claude-fable-5',
       'claude-opus-4-6',
       'claude-opus-4-5',

@@ -48,6 +48,7 @@ function formatTokens(tokens: number): string {
 
 function getModelShortName(model: string): string {
   if (model.includes('glm-5.2') || model.includes('zai-glm')) return 'GLM 5.2';
+  if (model.includes('fable-5-1')) return 'Fable 5.1';
   if (model.includes('fable-5')) return 'Fable 5';
   if (model.includes('sonnet-5')) return 'Sonnet 5';
   if (model.includes('opus-4-8')) return 'Opus 4.8';

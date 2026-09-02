@@ -13,6 +13,11 @@ const harnessPolicy = fs.readFileSync(path.join(root, 'src/main/services/harness
 
 assert.match(
   claudeService,
+  /\{ id: 'claude-fable-5-1', name: 'Fable 5\.1'/,
+  'Claude model picker must expose Claude Fable 5.1',
+);
+assert.match(
+  claudeService,
   /\{ id: 'claude-fable-5', name: 'Fable 5'/,
   'Claude model picker must expose Claude Fable 5',
 );
@@ -28,14 +33,14 @@ assert.match(
 );
 assert.match(
   claudeService,
-  /'claude-fable-5'[\s\S]{0,120}'claude-opus-4-6'/,
-  'Claude Fable 5 should be allowed wherever the newest Claude Code computer-use-capable models are allowed',
+  /'claude-fable-5-1'[\s\S]{0,120}'claude-fable-5'/,
+  'Claude Fable 5.1 should be allowed wherever the newest Claude Code computer-use-capable models are allowed',
 );
 
 assert.match(
   autoRouterService,
-  /function isFableModel\(model\?: string\): boolean \{[\s\S]*?claude-fable-5/,
-  'Auto Build must recognize Fable for explicit configured routing',
+  /function isFableModel\(model\?: string\): boolean \{[\s\S]*?claude-fable-5\(\?:-1\)\?/,
+  'Auto Build must recognize Fable 5 and 5.1 for explicit configured routing',
 );
 assert.match(
   autoRouterService,
@@ -80,8 +85,18 @@ assert.match(
 
 assert.match(
   sessionStore,
+  /'claude-fable-5-1'/,
+  'Renderer fallback model handling must know about Claude Fable 5.1',
+);
+assert.match(
+  sessionStore,
   /'claude-fable-5'/,
   'Renderer fallback model handling must know about Claude Fable 5',
+);
+assert.match(
+  modelPricing,
+  /'claude-fable-5-1': \{ input: 10, output: 50, cacheRead: 1, cacheWrite: 12\.50 \}/,
+  'Analytics pricing must know about Fable 5.1',
 );
 assert.match(
   modelPricing,
@@ -95,8 +110,18 @@ assert.match(
 );
 assert.match(
   analyticsService,
+  /return 'claude-fable-5-1'/,
+  'Historical override inference must recognize user requests for Fable 5.1',
+);
+assert.match(
+  analyticsService,
   /if \(\/\\b\(fable\)\\b\/\.test\(lower\)\) return 'claude-fable-5'/,
   'Historical override inference must recognize user requests for Fable',
+);
+assert.match(
+  tokenDashboard,
+  /if \(model\.includes\('fable-5-1'\)\) return 'Fable 5\.1'/,
+  'Token dashboard must display a clean Fable 5.1 label',
 );
 assert.match(
   tokenDashboard,

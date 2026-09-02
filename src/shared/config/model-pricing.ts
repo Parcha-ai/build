@@ -7,6 +7,7 @@ export interface ModelPricing {
 
 // USD per 1M tokens. This is the single catalog used by analytics and Parable.
 export const MODEL_PRICING: Record<string, ModelPricing> = {
+  'claude-fable-5-1': { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.50 },
   'claude-fable-5': { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.50 },
   'claude-sonnet-5': { input: 3, output: 15, cacheRead: 0.30, cacheWrite: 3.75 },
   'claude-opus-4-8': { input: 5, output: 25, cacheRead: 0.50, cacheWrite: 6.25 },
