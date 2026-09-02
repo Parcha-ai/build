@@ -18,6 +18,16 @@ assert.match(
 );
 assert.match(
   claudeService,
+  /FABLE_5_1_WRITING_PROMPT[\s\S]*?Avoid mannered prose:[\s\S]*?Prefer clarity and precision over displaying style/,
+  'Claude Fable 5.1 must receive explicit writing-density guidance',
+);
+assert.match(
+  claudeService,
+  /if \(selectedModel\.includes\('fable-5-1'\)\) \{[\s\S]*?FABLE_5_1_WRITING_PROMPT/,
+  'Fable 5.1 writing guidance must remain model-specific',
+);
+assert.match(
+  claudeService,
   /\{ id: 'claude-fable-5', name: 'Fable 5'/,
   'Claude model picker must expose Claude Fable 5',
 );

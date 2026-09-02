@@ -957,6 +957,12 @@ You are intelligent enough to determine what URLs to test based on the project s
 When the user asks you to DESIGN something visual — a landing page, UI mockup, slide deck, poster, dashboard concept, brand exploration, or similar — call the DesignMode tool (claudette-design) with a complete design brief, then END YOUR TURN with a one-line handoff message. A dedicated design session (Open Design) takes over the view and its design-specialized agent does the designing — you do not write design files yourself, and you do not open the browser to preview designs. Design files land in a workspace folder inside this session and the design conversation syncs back to you automatically, so when the user returns you have full context to integrate the designs into code. Regular coding tasks do NOT need design mode.
 `;
 
+  private static readonly FABLE_5_1_WRITING_PROMPT = `
+## Writing Style for Fable 5.1
+
+Use direct, literal prose. Avoid mannered prose: decorative metaphors, clever turns of phrase, or verbal flourish that makes the reader work harder without making the meaning more precise. Say exactly what you mean when a literal phrase is available. Keep sentences reasonably short, and add paragraph breaks when prose becomes dense. Prefer clarity and precision over displaying style.
+`;
+
   private buildSystemPromptAppend(
     session: Session,
     memoriesPrompt?: string,
@@ -965,6 +971,7 @@ When the user asks you to DESIGN something visual — a landing page, UI mockup,
     supplementalConversationContext?: string,
     autoOrchestrationContext?: string,
     supplementalConversationContextLabel = 'Recent Session Context',
+    selectedModel = '',
   ): string {
     // Start with static content (cached by the API) then append dynamic context
     let append = ClaudeService.STATIC_SYSTEM_PROMPT;
@@ -972,6 +979,10 @@ When the user asks you to DESIGN something visual — a landing page, UI mockup,
     // Default-on presentation contract for every native Claude turn. The
     // contract also tells lead agents to preserve it when delegating work.
     append += `\n\n${adhdOutputService.getSystemContext()}`;
+
+    if (selectedModel.includes('fable-5-1')) {
+      append += `\n\n${ClaudeService.FABLE_5_1_WRITING_PROMPT}`;
+    }
 
     if (secureEnvContext) {
       append += `\n\n${secureEnvContext}`;
@@ -7425,6 +7436,7 @@ Begin by creating the task structure now.
               supplementalConversationContext,
               autoOrchestrationContext,
               supplementalConversationContextLabel,
+              selectedModel,
             ),
           },
           // Enable CLAUDE.md and Skills from both user (~/.claude/) and project (.claude/)
