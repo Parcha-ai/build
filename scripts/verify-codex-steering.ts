@@ -91,6 +91,9 @@ function verifyWiringAndCopy(): void {
   assert.ok(codexService.includes('private idleAppServers: Map<string, ActiveCodexAppServer>'));
   assert.ok(codexService.includes("Reusing warm ${sshConfig ? 'SSH ' : ''}app-server"));
   assert.ok(codexService.includes("Keeping ${sshConfig ? 'SSH ' : ''}app-server warm"));
+  assert.ok(codexService.includes('Set terminal state before yielding'));
+  assert.ok(codexService.includes('[Codex Latency] turn accepted'));
+  assert.ok(codexService.includes('[Codex Latency] first model event'));
   assert.ok(messageList.includes('Will steer current response'));
   assert.ok(queuePanel.includes("queueWillSteer ? 'Steering' : 'Queue'"));
   assert.ok(!queuePanel.includes('queue.length === 0 || (isProcessingQueue && isStreaming)'));

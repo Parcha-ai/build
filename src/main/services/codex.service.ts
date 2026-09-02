@@ -755,6 +755,8 @@ class CodexServiceImpl {
     executionMode?: CodexExecutionMode,
     nativeThread?: CodexNativeThreadOptions,
   ): AsyncGenerator<CodexJsonEvent> {
+    const appServerStartedAt = Date.now();
+    let firstTurnOutputSeen = false;
     let binary = 'codex';
     if (!sshConfig) {
       try {
@@ -869,6 +871,7 @@ class CodexServiceImpl {
     try {
       if (!canReuseIdleServer) {
         await connection.initialize();
+        console.log(`[Codex Latency] app-server initialized in ${Date.now() - appServerStartedAt}ms (${sshConfig ? 'ssh' : 'local'})`);
       }
 
       const approvalPolicy = executionMode?.useDangerouslyBypass
@@ -919,6 +922,7 @@ class CodexServiceImpl {
       if (!threadId) {
         throw new Error('Codex app-server did not return a thread id');
       }
+      console.log(`[Codex Latency] thread ready in ${Date.now() - appServerStartedAt}ms${canReuseIdleServer ? ' (warm)' : ''}`);
       if (nativeThread?.persistThread) {
         this.rememberThreadId(sessionId, threadId);
       }
@@ -940,6 +944,7 @@ class CodexServiceImpl {
       if (!turnId) {
         throw new Error('Codex app-server did not return a turn id');
       }
+      console.log(`[Codex Latency] turn accepted in ${Date.now() - appServerStartedAt}ms${canReuseIdleServer ? ' (warm)' : ''}`);
 
       activeState = {
         connection,
@@ -983,6 +988,10 @@ class CodexServiceImpl {
 
         const event = this.mapAppServerNotification(message, usage);
         if (!event) continue;
+        if (!firstTurnOutputSeen && (event.type === 'item.completed' || event.type === 'turn.completed' || event.type === 'turn.failed')) {
+          firstTurnOutputSeen = true;
+          console.log(`[Codex Latency] first model event in ${Date.now() - appServerStartedAt}ms${canReuseIdleServer ? ' (warm)' : ''}`);
+        }
         // App-server emits an `error` notification immediately before the
         // authoritative failed `turn/completed`. Do not end the consumer on
         // the preliminary notification: doing so closes the bridge before its
@@ -993,11 +1002,15 @@ class CodexServiceImpl {
           console.warn('[Codex App Server] Received preliminary error notification; waiting for terminal turn status');
           continue;
         }
-        yield event;
         if (event.type === 'turn.completed' || event.type === 'turn.failed') {
+          // Set terminal state before yielding. The outer translator returns as
+          // soon as it receives this event and closes this generator, so code
+          // after the yield is not guaranteed to run.
           terminalEventSeen = true;
+          yield event;
           break;
         }
+        yield event;
       }
 
       if (!terminalEventSeen) {
