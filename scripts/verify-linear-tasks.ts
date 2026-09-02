@@ -33,6 +33,8 @@ assert.match(service, /completed.*started.*unstarted/s, 'Build statuses must map
 assert.match(rendererService, /electronAPI\.tasks/, 'renderer must keep credentials out of direct network calls');
 assert.match(rendererService, /30_000/, 'Build must poll Linear for remote changes until hosted webhooks are available');
 assert.match(store, /linearTasksEnabled/, 'task store must load the Linear backend');
+assert.match(store, /optimisticTask[\s\S]*?insertAtTop/, 'new tasks must appear optimistically at the top of the stack');
+assert.match(store, /set\(\{ tasks: normalized, remoteError: null \}\);[\s\S]*?linearTaskService\.reorderTasks/, 'manual reordering must update the UI before syncing to Linear');
 for (const filter of ['statusFilter', 'teamFilter', 'projectFilter', 'priorityFilter', 'labelFilter', 'cycleFilter']) {
   assert.match(taskList, new RegExp(filter), `task list must provide ${filter}`);
 }
@@ -60,6 +62,7 @@ assert.match(service, /statesByTeam/, 'status updates must use each issue’s ow
 assert.match(settings, /Default team for new tasks/, 'settings must describe the team as a creation destination, not a filter');
 assert.match(dailyReview, /void loadTasks\(\)/, 'morning review must refresh the remote open-task list');
 assert.match(dailyReview, /Pick & prioritize/, 'morning review must expose the open task prioritization flow');
+assert.match(dailyReview, /priorityListRef\.current\?\.scrollTo\(\{ top: 0/, 'morning review must reveal newly captured tasks immediately');
 assert.match(settings, /Production builds should use Linear OAuth/, 'settings must identify the development credential path');
 assert.match(openclaw, /linearTaskService/, 'OpenClaw task tools must use the same Linear adapter');
 assert.match(rendererHtml, /https:\/\/api\.linear\.app/, 'renderer CSP must allow Linear');

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -59,6 +59,13 @@ export default function DailyReviewModal({ onDismiss }: DailyReviewModalProps) {
   const [avoidNote, setAvoidNote] = useState('');
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dragOverTaskId, setDragOverTaskId] = useState<string | null>(null);
+  const priorityListRef = useRef<HTMLDivElement>(null);
+
+  const revealNewestTasks = useCallback(() => {
+    requestAnimationFrame(() => {
+      priorityListRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  }, []);
 
   useEffect(() => {
     // Always refresh at the start of the morning review so the picker includes
@@ -102,9 +109,11 @@ export default function DailyReviewModal({ onDismiss }: DailyReviewModalProps) {
     const trimmed = newTaskTitle.trim();
     if (!trimmed) return;
 
-    await addTask(trimmed);
+    const pendingAdd = addTask(trimmed);
     setNewTaskTitle('');
-  }, [addTask, newTaskTitle]);
+    revealNewestTasks();
+    await pendingAdd;
+  }, [addTask, newTaskTitle, revealNewestTasks]);
 
   const handleAddTaskKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
@@ -154,14 +163,15 @@ export default function DailyReviewModal({ onDismiss }: DailyReviewModalProps) {
       .map(cleanBrainDumpLine)
       .filter(Boolean);
 
-    for (const line of lines) {
-      await addTask(line);
-    }
-
     if (lines.length > 0) {
       setBrainDump('');
+      // Insert in reverse invocation order so the pasted line order is retained
+      // while every optimistic task is prepended to the stack.
+      const pendingAdds = [...lines].reverse().map((line) => addTask(line));
+      revealNewestTasks();
+      await Promise.all(pendingAdds);
     }
-  }, [addTask, brainDump]);
+  }, [addTask, brainDump, revealNewestTasks]);
 
   const moveTask = useCallback(async (taskId: string, direction: -1 | 1) => {
     const currentOpen = sortedTasks.filter((task) => task.status !== 'done');
@@ -424,7 +434,7 @@ export default function DailyReviewModal({ onDismiss }: DailyReviewModalProps) {
                     all open assigned Linear tasks · drag your choices to the top
                   </span>
                 </div>
-                <div className="border border-claude-border bg-claude-bg/50 max-h-[52vh] overflow-y-auto">
+                <div ref={priorityListRef} className="border border-claude-border bg-claude-bg/50 max-h-[52vh] overflow-y-auto">
                   {openTasks.length === 0 ? (
                     <p className="px-3 py-4 text-xs text-claude-text-secondary font-mono">
                       No open tasks yet.

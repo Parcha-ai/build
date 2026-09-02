@@ -83,24 +83,43 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   },
 
   addTask: async (title) => {
-    const tasks = [...get().tasks];
-    if (get().remoteEnabled) {
-      const created = await linearTaskService.createTask(title);
-      const updated = [...tasks, created].sort((a, b) => a.order - b.order);
-      set({ tasks: updated });
-      await persistTasks(updated);
-      return;
-    }
-    const newTask: FocusTask = {
-      id: uuid(),
+    const optimisticId = `pending-${uuid()}`;
+    const optimisticTask: FocusTask = {
+      id: optimisticId,
       title,
-      order: tasks.length,
+      order: 0,
       status: 'pending',
       createdAt: new Date().toISOString(),
     };
-    tasks.push(newTask);
-    set({ tasks });
-    await persistTasks(tasks);
+    const insertAtTop = (tasks: FocusTask[]) => [optimisticTask, ...tasks]
+      .map((task, index) => ({ ...task, order: index }));
+    const optimisticTasks = insertAtTop(get().tasks);
+    set({ tasks: optimisticTasks, remoteError: null });
+
+    if (get().remoteEnabled) {
+      try {
+        const created = await linearTaskService.createTask(title);
+        const updated = get().tasks.map(task => task.id === optimisticId ? created : task)
+          .map((task, index) => ({ ...task, order: index }));
+        set({ tasks: updated });
+        await persistTasks(updated);
+        try {
+          await linearTaskService.reorderTasks(updated);
+        } catch (error) {
+          set({ remoteError: error instanceof Error ? error.message : String(error) });
+        }
+      } catch (error) {
+        const rolledBack = get().tasks.filter(task => task.id !== optimisticId)
+          .map((task, index) => ({ ...task, order: index }));
+        set({
+          tasks: rolledBack,
+          remoteError: error instanceof Error ? error.message : String(error),
+        });
+        await persistTasks(rolledBack);
+      }
+      return;
+    }
+    await persistTasks(optimisticTasks);
   },
 
   updateTask: async (id, updates) => {
@@ -128,16 +147,28 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     const previousOrder = new Map(get().tasks.map(task => [task.id, task.order]));
     const normalized = reordered.map((task, index) => ({ ...task, order: index }));
     const changed = normalized.filter(task => previousOrder.get(task.id) !== task.order);
-    if (get().remoteEnabled && changed.length) await linearTaskService.reorderTasks(changed);
-    set({ tasks: normalized });
+    set({ tasks: normalized, remoteError: null });
     await persistTasks(normalized);
+    if (get().remoteEnabled && changed.length) {
+      try {
+        await linearTaskService.reorderTasks(changed);
+      } catch (error) {
+        set({ remoteError: error instanceof Error ? error.message : String(error) });
+      }
+    }
   },
 
   setTasks: async (tasks) => {
-    tasks.forEach((t, i) => t.order = i);
-    if (get().remoteEnabled) await linearTaskService.reorderTasks(tasks);
-    set({ tasks });
-    await persistTasks(tasks);
+    const normalized = tasks.map((task, index) => ({ ...task, order: index }));
+    set({ tasks: normalized, remoteError: null });
+    await persistTasks(normalized);
+    if (get().remoteEnabled) {
+      try {
+        await linearTaskService.reorderTasks(normalized);
+      } catch (error) {
+        set({ remoteError: error instanceof Error ? error.message : String(error) });
+      }
+    }
   },
 
   toggleFocusMode: async () => {
