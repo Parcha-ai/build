@@ -189,6 +189,7 @@ interface ActiveCodexAppServer {
 class CodexServiceImpl {
   private activeProcesses: Map<string, { process: ChildProcess; abortController: AbortController }> = new Map();
   private activeAppServers: Map<string, ActiveCodexAppServer> = new Map();
+  private idleAppServers: Map<string, ActiveCodexAppServer> = new Map();
   private codexBinaryPath: string | null = null;
   private codexThreadIds: Map<string, string> = new Map();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -774,10 +775,41 @@ class CodexServiceImpl {
     env.CODEX_SDK_ORIGINATOR = 'grep-build';
     const processEnv = sshConfig ? filterRemoteCodexEnvironment(env) : env;
 
-    this.cancel(sessionId);
-    const abortController = new AbortController();
-    const child: ChildProcess | SpawnedProcess = sshConfig
-      ? sshService.createDetachedCommandProcess(sessionId, sshConfig, {
+    const idleCandidate = nativeThread?.persistThread ? this.idleAppServers.get(sessionId) : undefined;
+    const sameRemote = idleCandidate
+      ? (!idleCandidate.sshConfig && !sshConfig)
+        || Boolean(
+          idleCandidate.sshConfig
+          && sshConfig
+          && idleCandidate.sshConfig.host === sshConfig.host
+          && idleCandidate.sshConfig.username === sshConfig.username
+          && (idleCandidate.sshConfig.port || 22) === (sshConfig.port || 22)
+        )
+      : false;
+    const canReuseIdleServer = Boolean(
+      idleCandidate
+      && idleCandidate.connection.isOpen()
+      && !idleCandidate.process.killed
+      && idleCandidate.process.exitCode === null
+      && idleCandidate.workingDir === workingDir
+      && idleCandidate.threadId === nativeThread?.resumeThreadId
+      && sameRemote
+    );
+
+    if (canReuseIdleServer && idleCandidate) {
+      this.idleAppServers.delete(sessionId);
+      console.log(`[Codex App Server] Reusing warm ${sshConfig ? 'SSH ' : ''}app-server for ${sessionId.substring(0, 8)}`);
+    } else {
+      this.cancel(sessionId);
+    }
+
+    const abortController = canReuseIdleServer && idleCandidate
+      ? idleCandidate.abortController
+      : new AbortController();
+    const child: ChildProcess | SpawnedProcess = canReuseIdleServer && idleCandidate
+      ? idleCandidate.process
+      : sshConfig
+        ? sshService.createDetachedCommandProcess(sessionId, sshConfig, {
           command: 'codex',
           args,
           cwd: workingDir,
@@ -786,18 +818,20 @@ class CodexServiceImpl {
           closeStdinOnEnd: true,
           requireDetached: true,
         })
-      : spawn(binary, args, {
+        : spawn(binary, args, {
           cwd: workingDir,
           env: processEnv,
           signal: abortController.signal,
           detached: process.platform !== 'win32',
         });
 
-    child.once('error', (error: Error) => {
-      if ((error as NodeJS.ErrnoException).code !== 'ABORT_ERR') {
-        console.warn('[Codex App Server] Process error:', error.message);
-      }
-    });
+    if (!canReuseIdleServer) {
+      child.once('error', (error: Error) => {
+        if ((error as NodeJS.ErrnoException).code !== 'ABORT_ERR') {
+          console.warn('[Codex App Server] Process error:', error.message);
+        }
+      });
+    }
 
     const stdout = child.stdout;
     const stdin = child.stdin;
@@ -815,19 +849,27 @@ class CodexServiceImpl {
       });
     }
 
-    const connection = new CodexAppServerConnection(stdin, stdout);
-    child.once('exit', (code, signal) => {
-      const diagnostic = connection.getDiagnostics() || stderrDiagnostic.trim();
-      const status = code !== null ? ` with code ${code}` : signal ? ` from ${signal}` : '';
-      const detail = diagnostic ? `: ${diagnostic}` : '';
-      connection.dispose(new Error(`Codex app-server process exited${status}${detail}`));
-    });
+    const connection = canReuseIdleServer && idleCandidate
+      ? idleCandidate.connection
+      : new CodexAppServerConnection(stdin, stdout);
+    if (!canReuseIdleServer) {
+      child.once('exit', (code, signal) => {
+        const diagnostic = connection.getDiagnostics() || stderrDiagnostic.trim();
+        const status = code !== null ? ` with code ${code}` : signal ? ` from ${signal}` : '';
+        const detail = diagnostic ? `: ${diagnostic}` : '';
+        const idle = this.idleAppServers.get(sessionId);
+        if (idle?.process === child) this.idleAppServers.delete(sessionId);
+        connection.dispose(new Error(`Codex app-server process exited${status}${detail}`));
+      });
+    }
 
     let activeState: ActiveCodexAppServer | undefined;
     let terminalEventSeen = false;
     let pendingAppServerError: string | undefined;
     try {
-      await connection.initialize();
+      if (!canReuseIdleServer) {
+        await connection.initialize();
+      }
 
       const approvalPolicy = executionMode?.useDangerouslyBypass
         ? 'never'
@@ -849,7 +891,9 @@ class CodexServiceImpl {
       };
 
       let threadResponse: Record<string, unknown>;
-      if (nativeThread?.resumeThreadId) {
+      if (canReuseIdleServer && idleCandidate) {
+        threadResponse = { thread: { id: idleCandidate.threadId } };
+      } else if (nativeThread?.resumeThreadId) {
         try {
           threadResponse = await connection.request('thread/resume', {
             threadId: nativeThread.resumeThreadId,
@@ -966,8 +1010,22 @@ class CodexServiceImpl {
       for (const cleanup of activeState?.assetCleanups || []) {
         await cleanup().catch((error) => console.warn('[Codex App Server] Failed to clean up steered assets:', error));
       }
-      connection.endInput();
-      connection.dispose();
+      const keepWarm = Boolean(
+        terminalEventSeen
+        && nativeThread?.persistThread
+        && activeState
+        && connection.isOpen()
+        && !child.killed
+        && child.exitCode === null
+      );
+      if (keepWarm && activeState) {
+        this.idleAppServers.set(sessionId, activeState);
+        console.log(`[Codex App Server] Keeping ${sshConfig ? 'SSH ' : ''}app-server warm for ${sessionId.substring(0, 8)}`);
+      } else {
+        connection.endInput();
+        connection.dispose();
+        if (!child.killed && child.exitCode === null) child.kill('SIGTERM');
+      }
     }
   }
 
@@ -1660,6 +1718,16 @@ class CodexServiceImpl {
    * Cancel an active Codex run for a session.
    */
   cancel(sessionId: string): void {
+    const idleAppServer = this.idleAppServers.get(sessionId);
+    if (idleAppServer) {
+      console.log(`[Codex App Server] Closing idle app-server for ${sessionId}`);
+      this.idleAppServers.delete(sessionId);
+      idleAppServer.connection.endInput();
+      idleAppServer.connection.dispose(new Error('Codex app-server closed'));
+      idleAppServer.process.kill('SIGTERM');
+      idleAppServer.abortController.abort();
+    }
+
     const activeAppServer = this.activeAppServers.get(sessionId);
     if (activeAppServer) {
       console.log(`[Codex App Server] Cancelling active turn for ${sessionId}`);

@@ -109,6 +109,10 @@ export class CodexAppServerConnection {
     return this.diagnostics.join('\n').slice(-maxChars);
   }
 
+  isOpen(): boolean {
+    return !this.closed && !this.input.writableEnded && !this.input.destroyed;
+  }
+
   dispose(error = new Error('Codex app-server connection closed')): void {
     if (this.closed) return;
     this.closed = true;

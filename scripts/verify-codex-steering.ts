@@ -29,6 +29,7 @@ async function verifyProtocolAcknowledgement(): Promise<void> {
   });
 
   const connection = new CodexAppServerConnection(clientInput, serverOutput);
+  assert.strictEqual(connection.isOpen(), true);
   await connection.initialize();
   serverOutput.write('remote startup diagnostic\n');
   await new Promise<void>((resolve) => setImmediate(resolve));
@@ -43,6 +44,7 @@ async function verifyProtocolAcknowledgement(): Promise<void> {
   assert.ok(requests.some((request) => request.method === 'initialized'));
   connection.endInput();
   connection.dispose();
+  assert.strictEqual(connection.isOpen(), false);
   reader.close();
 }
 
@@ -86,6 +88,9 @@ function verifyWiringAndCopy(): void {
   assert.ok(claudeService.includes('return codexService.steer(sessionId, message, attachments);'));
   assert.ok(codexService.includes("const args = ['app-server'];"));
   assert.ok(!codexService.includes("const args = ['app-server', '--stdio'];"));
+  assert.ok(codexService.includes('private idleAppServers: Map<string, ActiveCodexAppServer>'));
+  assert.ok(codexService.includes("Reusing warm ${sshConfig ? 'SSH ' : ''}app-server"));
+  assert.ok(codexService.includes("Keeping ${sshConfig ? 'SSH ' : ''}app-server warm"));
   assert.ok(messageList.includes('Will steer current response'));
   assert.ok(queuePanel.includes("queueWillSteer ? 'Steering' : 'Queue'"));
   assert.ok(!queuePanel.includes('queue.length === 0 || (isProcessingQueue && isStreaming)'));
