@@ -2961,10 +2961,17 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       || previousStreamSnapshot.toolCalls.length
     );
 
-    // Turn on the existing "Build is thinking..." row in the same optimistic
-    // update window as the user bubble. It stays visible until the first
-    // streamed content/tool event arrives and MessageList replaces it.
-    state.setStreaming(sessionId, true);
+    // Turn on the existing "Build is thinking..." row for a genuinely new
+    // turn. Never restart streaming for a queued follow-up: setStreaming(true)
+    // intentionally clears the stream buffers for a fresh turn, which would
+    // make the active assistant transcript disappear while it is still being
+    // produced.
+    const wasAlreadyStreaming = Boolean(
+      state.isStreaming[sessionId] || state.isProcessingQueue[sessionId]
+    );
+    if (!wasAlreadyStreaming) {
+      state.setStreaming(sessionId, true);
+    }
 
     let backendActiveQuery = false;
     let remoteActiveProcess = false;

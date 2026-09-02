@@ -81,6 +81,7 @@ function verifyWiringAndCopy(): void {
   const claudeIpc = fs.readFileSync(path.join(root, 'src/main/ipc/claude.ipc.ts'), 'utf8');
   const messageList = fs.readFileSync(path.join(root, 'src/renderer/components/chat/MessageList.tsx'), 'utf8');
   const queuePanel = fs.readFileSync(path.join(root, 'src/renderer/components/chat/MessageQueuePanel.tsx'), 'utf8');
+  const sessionStore = fs.readFileSync(path.join(root, 'src/renderer/stores/session.store.ts'), 'utf8');
 
   assert.ok(codexService.includes("connection.request('turn/steer'"));
   assert.ok(codexService.includes('preparedNativeThread?.persistThread\n      ? this.spawnCodexAppServer'));
@@ -97,6 +98,7 @@ function verifyWiringAndCopy(): void {
   assert.ok(messageList.includes('Will steer current response'));
   assert.ok(queuePanel.includes("queueWillSteer ? 'Steering' : 'Queue'"));
   assert.ok(!queuePanel.includes('queue.length === 0 || (isProcessingQueue && isStreaming)'));
+  assert.ok(sessionStore.includes('if (!wasAlreadyStreaming) {\n      state.setStreaming(sessionId, true);'));
   assert.ok(codexService.includes("if (event.type === 'error') {\n          pendingAppServerError"));
   assert.ok(codexService.includes('terminalFailure: true'));
   assert.ok(claudeIpc.includes('completedSession?.sshConfig && !terminalProviderFailure'));
