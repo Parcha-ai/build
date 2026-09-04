@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Timer } from 'lucide-react';
-import type { PomodoroState } from '../../../shared/types';
+import type { LegacyCalendarPomodoroState } from '../../../shared/types';
 
-export default function PomodoroPlanModal({ pomodoro }: { pomodoro: PomodoroState }) {
+export default function PomodoroPlanModal({ pomodoro }: { pomodoro: LegacyCalendarPomodoroState }) {
   const count = pomodoro.requiredChunks || 1;
   const [chunks, setChunks] = useState<string[]>(() => Array(count).fill(''));
   const [error, setError] = useState('');

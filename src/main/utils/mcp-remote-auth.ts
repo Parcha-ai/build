@@ -5,10 +5,20 @@ import * as path from 'path';
 
 export const MCP_REMOTE_PACKAGE_VERSION = '0.1.38';
 export const MCP_REMOTE_PACKAGE = `mcp-remote@${MCP_REMOTE_PACKAGE_VERSION}`;
-// mcp-remote 0.1.38 still stores auth under its 0.1.37 runtime directory.
-export const MCP_REMOTE_AUTH_DIR_NAME = 'mcp-remote-0.1.37';
+// The published 0.1.38 bundle still hard-codes `version2 = "0.1.37"` in its
+// auth storage implementation. Keep this separate from the npm package pin so
+// Build migrates and uploads credentials to the directory the proxy reads.
+export const MCP_REMOTE_RUNTIME_AUTH_VERSION = '0.1.37';
+export const MCP_REMOTE_AUTH_DIR_NAME = `mcp-remote-${MCP_REMOTE_RUNTIME_AUTH_VERSION}`;
+const MCP_REMOTE_AUTH_MIGRATION_MARKER = '.build-migration-complete';
 
-const exists = (target: string) => fs.access(target).then(() => true, () => false);
+function compareVersionDirectories(left: string, right: string): number {
+  return left.localeCompare(right, undefined, { numeric: true });
+}
+
+async function pathExists(target: string): Promise<boolean> {
+  return fs.access(target).then(() => true, () => false);
+}
 
 export async function hasCompletedMcpRemoteAuth(
   remoteUrl: string,
@@ -22,45 +32,75 @@ export async function hasCompletedMcpRemoteAuth(
       fs.readFile(path.join(authDir, `${prefix}_client_info.json`), 'utf8').then(JSON.parse),
     ]);
     return Boolean(
-      tokens && typeof tokens.access_token === 'string' && tokens.access_token
-      && clientInfo && typeof clientInfo.client_id === 'string' && clientInfo.client_id,
+      tokens
+      && typeof tokens === 'object'
+      && typeof tokens.access_token === 'string'
+      && tokens.access_token.length > 0
+      && clientInfo
+      && typeof clientInfo === 'object'
+      && typeof clientInfo.client_id === 'string'
+      && clientInfo.client_id.length > 0
     );
   } catch {
     return false;
   }
 }
 
-/** Copy completed OAuth records into the directory used by the pinned runtime. */
+/**
+ * mcp-remote isolates credentials by package version. Preserve completed OAuth
+ * records across a pinned patch upgrade, but never copy lock files or partial
+ * PKCE state that could resurrect an abandoned browser flow.
+ */
 export async function ensurePinnedMcpRemoteAuthDirectory(
   authRoot = path.join(os.homedir(), '.mcp-auth'),
 ): Promise<{ authDir: string; migratedFiles: number }> {
   const authDir = path.join(authRoot, MCP_REMOTE_AUTH_DIR_NAME);
+  await fs.mkdir(authRoot, { recursive: true, mode: 0o700 });
+  await fs.chmod(authRoot, 0o700).catch(() => undefined);
   await fs.mkdir(authDir, { recursive: true, mode: 0o700 });
+  await fs.chmod(authDir, 0o700).catch(() => undefined);
+
+  // Migration is intentionally one-shot. mcp-remote deletes tokens when the
+  // authorization server rejects a refresh grant. Re-copying an older token
+  // merely because the active token file disappeared resurrects the rejected
+  // credential and creates an OAuth popup loop on every harness launch.
+  const migrationMarker = path.join(authDir, MCP_REMOTE_AUTH_MIGRATION_MARKER);
+  if (await pathExists(migrationMarker)) {
+    return { authDir, migratedFiles: 0 };
+  }
+
   const versions = (await fs.readdir(authRoot, { withFileTypes: true }))
-    .filter(entry => entry.isDirectory() && /^mcp-remote-\d/.test(entry.name) && entry.name !== MCP_REMOTE_AUTH_DIR_NAME)
-    .map(entry => entry.name)
-    .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    .filter((entry) => entry.isDirectory() && /^mcp-remote-\d/.test(entry.name) && entry.name !== MCP_REMOTE_AUTH_DIR_NAME)
+    .map((entry) => entry.name)
+    .sort(compareVersionDirectories)
+    .reverse();
 
   let migratedFiles = 0;
-  const visited = new Set<string>();
+  const migratedTokenPrefixes = new Set<string>();
   for (const version of versions) {
     const sourceDir = path.join(authRoot, version);
     const files = await fs.readdir(sourceDir, { withFileTypes: true }).catch(() => []);
-    for (const entry of files) {
-      if (!entry.isFile() || !/^[0-9a-f]{32}_tokens\.json$/.test(entry.name)) continue;
-      const prefix = entry.name.slice(0, -'tokens.json'.length);
-      if (visited.has(prefix)) continue;
-      visited.add(prefix);
+    const tokenFiles = files
+      .filter((entry) => entry.isFile() && /^[0-9a-f]{32}_tokens\.json$/.test(entry.name))
+      .map((entry) => entry.name);
+
+    for (const tokenFile of tokenFiles) {
+      const prefix = tokenFile.slice(0, -'tokens.json'.length);
+      if (migratedTokenPrefixes.has(prefix)) continue;
+      migratedTokenPrefixes.add(prefix);
       for (const suffix of ['tokens.json', 'client_info.json', 'scopes.json']) {
         const fileName = `${prefix}${suffix}`;
         const source = path.join(sourceDir, fileName);
         const destination = path.join(authDir, fileName);
-        if (!(await exists(source)) || await exists(destination)) continue;
+        if (!(await pathExists(source)) || await pathExists(destination)) continue;
         await fs.copyFile(source, destination);
         await fs.chmod(destination, 0o600).catch(() => undefined);
         migratedFiles += 1;
       }
     }
   }
+
+  await fs.writeFile(migrationMarker, 'completed\n', { mode: 0o600 });
+
   return { authDir, migratedFiles };
 }

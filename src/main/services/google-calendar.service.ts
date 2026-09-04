@@ -2,7 +2,7 @@ import { BrowserWindow, shell } from 'electron';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import Store from 'electron-store';
-import type { GoogleCalendarEvent, PomodoroState } from '../../shared/types';
+import type { GoogleCalendarEvent, LegacyCalendarPomodoroState } from '../../shared/types';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 
 type Tokens = { access_token: string; refresh_token?: string; expires_at: number };
@@ -22,7 +22,7 @@ export class GoogleCalendarService {
   private clientSecret = '';
   private pollTimer: NodeJS.Timeout | null = null;
   private pomodoroTimer: NodeJS.Timeout | null = null;
-  private pomodoro: PomodoroState = { active: false };
+  private pomodoro: LegacyCalendarPomodoroState = { active: false };
   private pendingPomodoroEvent: GoogleCalendarEvent | null = null;
   private triggered = new Set<string>();
   private mainWindow: BrowserWindow | null = null;
