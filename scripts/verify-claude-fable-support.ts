@@ -105,7 +105,7 @@ assert.match(
 );
 assert.match(
   modelPricing,
-  /'claude-fable-5-1': \{ input: 10, output: 50, cacheRead: 1, cacheWrite: 12\.50 \}/,
+  /'claude-fable-5-1': \{ input: 10, output: 50, cacheRead: 0\.25, cacheWrite: 12\.50 \}/,
   'Analytics pricing must know about Fable 5.1',
 );
 assert.match(
@@ -115,7 +115,7 @@ assert.match(
 );
 assert.match(
   modelPricing,
-  /if \(normalized\.includes\('fable'\)\) return MODEL_PRICING\['claude-fable-5'\]/,
+  /if \(normalized\.includes\('fable'\)\) return MODEL_PRICING\['claude-fable-5-1'\]/,
   'Analytics pricing fallback must recognize Fable aliases',
 );
 assert.match(

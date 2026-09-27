@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { normalizeEffortForModel } from '../../shared/utils/model-effort';
 import type { Session, ChatMessage, ToolCall, ContentBlock, PermissionRequest, PermissionResponse, QuestionRequest, QuestionResponse, SetupProgressEvent, CompactionStatus, PlanApprovalRequest, PlanApprovalResponse, GStackMode, Harness, TaskTier } from '../../shared/types';
 import { AGENT_COLORS } from '../../shared/types';
 import { normalizeToolCall } from '../../shared/utils/tool-call-transformer';
@@ -245,7 +246,7 @@ function buildMetaGoalContinuationPrompt(goal: MetaGoalState): string {
 
 // Effort levels: maps to Claude API's effort parameter
 // low = fast/efficient, medium = balanced, high = full capability (default), max = maximum (Opus only)
-export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
 
 // Legacy: Keep ThinkingMode as alias for backward compatibility during migration
 export type ThinkingMode = EffortLevel | 'off' | 'thinking' | 'ultrathink';
@@ -257,7 +258,7 @@ export const migrateThinkingMode = (mode: string | undefined): EffortLevel => {
     case 'thinking': return 'medium';
     case 'ultrathink': return 'high';
     // New values pass through:
-    case 'low': case 'medium': case 'high': case 'xhigh': case 'max': return mode as EffortLevel;
+    case 'low': case 'medium': case 'high': case 'xhigh': case 'max': case 'ultra': return mode as EffortLevel;
     default: return 'high'; // Default to high (full capability)
   }
 };
@@ -629,7 +630,9 @@ const PREFERRED_CLAUDE_FALLBACK_MODELS = [
   'claude-sonnet-4-5-20250929',
   'claude-sonnet-4-20250514',
   'claude-haiku-4-5-20251001',
+  'claude-fable-5-1',
   'claude-fable-5',
+  'claude-opus-5-5',
   'claude-opus-5',
   'claude-opus-4-8',
   'claude-opus-4-7',
@@ -637,6 +640,9 @@ const PREFERRED_CLAUDE_FALLBACK_MODELS = [
 ];
 
 const PREFERRED_CODEX_FALLBACK_MODELS = [
+  'codex:gpt-6-sol',
+  'codex:gpt-6-astra',
+  'codex:gpt-6-luna',
   'codex:gpt-5.6-sol',
   'codex:gpt-5.6-terra',
   'codex:gpt-5.6-luna',
@@ -2726,11 +2732,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
 
     const normalizedPermissionMode = normalizePermissionModeForModel(model, state.permissionMode[sessionId]);
+    const normalizedThinkingMode = normalizeEffortForModel(model, state.thinkingMode[sessionId] || 'high') as ThinkingMode;
 
     set((state) => ({
       selectedModel: {
         ...state.selectedModel,
         [sessionId]: model,
+      },
+      thinkingMode: {
+        ...state.thinkingMode,
+        [sessionId]: normalizedThinkingMode,
       },
       permissionMode: {
         ...state.permissionMode,

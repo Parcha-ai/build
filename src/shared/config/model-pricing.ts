@@ -7,9 +7,10 @@ export interface ModelPricing {
 
 // USD per 1M tokens. This is the single catalog used by analytics and Parable.
 export const MODEL_PRICING: Record<string, ModelPricing> = {
-  'claude-fable-5-1': { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.50 },
+  'claude-fable-5-1': { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.50 },
   'claude-fable-5': { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.50 },
-  'claude-sonnet-5': { input: 3, output: 15, cacheRead: 0.30, cacheWrite: 3.75 },
+  'claude-sonnet-5': { input: 2, output: 10, cacheRead: 0.20, cacheWrite: 2.50 },
+  'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.20, cacheWrite: 5 },
   'claude-opus-5': { input: 5, output: 25, cacheRead: 0.50, cacheWrite: 6.25 },
   'claude-opus-4-8': { input: 5, output: 25, cacheRead: 0.50, cacheWrite: 6.25 },
   'claude-opus-4-7': { input: 5, output: 25, cacheRead: 0.50, cacheWrite: 6.25 },
@@ -61,8 +62,8 @@ export function getKnownModelPricing(modelId: string): ModelPricing | undefined 
       return MODEL_PRICING[key];
     }
   }
-  if (normalized.includes('fable')) return MODEL_PRICING['claude-fable-5'];
-  if (normalized.includes('opus')) return MODEL_PRICING['claude-opus-5'];
+  if (normalized.includes('fable')) return MODEL_PRICING['claude-fable-5-1'];
+  if (normalized.includes('opus')) return MODEL_PRICING['claude-opus-5-5'];
   if (normalized.includes('haiku')) return MODEL_PRICING['claude-haiku-4-5'];
   if (normalized.includes('sonnet')) return MODEL_PRICING['claude-sonnet-5'];
   if (normalized.includes('composer')) return MODEL_PRICING['composer-2.5'];

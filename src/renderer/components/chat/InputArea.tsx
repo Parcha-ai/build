@@ -99,8 +99,13 @@ const EFFORT_LEVEL_CONFIG: Record<ThinkingMode, { label: string; color: string; 
   max: {
     label: 'MAX',
     color: 'text-pink-400',
-    description: 'Maximum capability (Opus only)',
+    description: 'Maximum reasoning depth',
     opusOnly: true,
+  },
+  ultra: {
+    label: 'ULTRA',
+    color: 'text-pink-400',
+    description: 'Maximum reasoning with automatic task delegation',
   },
 };
 
@@ -1122,7 +1127,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       if (itemType === 'codex') {
         // Switch to Codex model — messages route through Codex SDK in the same chat
         const { availableModels, setSelectedModel } = useSessionStore.getState();
-        const defaultCodexModel = availableModels.find((model) => model.id.startsWith('codex:'))?.id || 'codex:gpt-5.6-sol';
+        const defaultCodexModel = availableModels.find((model) => model.id.startsWith('codex:'))?.id || 'codex:gpt-6-sol';
         setSelectedModel(sessionId, defaultCodexModel);
         if (isInlineMode) {
           const beforeCommand = message.slice(0, commandStartIndex);
@@ -2202,10 +2207,12 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
           </button>
           {showEffortDropdown && (
             <div className="absolute bottom-full left-0 mb-1 bg-claude-surface border border-claude-border shadow-lg z-50 min-w-48">
-              {(['low', 'medium', 'high', 'max'] as EffortLevel[]).map((level) => {
+              {(['low', 'medium', 'high', ...(currentModel.startsWith('codex:') ? ['xhigh'] : []), 'max', ...(/^codex:(?:gpt-6-(?:astra|sol)|gpt-5\.6-(?:sol|terra))$/.test(currentModel) ? ['ultra'] : [])] as EffortLevel[]).map((level) => {
                 const config = EFFORT_LEVEL_CONFIG[level];
                 const isOpus = currentModel.includes('opus');
-                const isDisabled = config.opusOnly && !isOpus;
+                const isCodex = currentModel.startsWith('codex:');
+                const supportsCodexMax = /^codex:(?:gpt-6-(?:astra|sol|luna)|gpt-5\.6-(?:sol|terra|luna))$/.test(currentModel);
+                const isDisabled = config.opusOnly && !isOpus && !(isCodex && (level === 'xhigh' || supportsCodexMax));
 
                 return (
                   <button
@@ -2224,7 +2231,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
                     <div className="font-mono text-xs">{config.label}</div>
                     <div className="text-[10px] text-claude-text-secondary">
                       {config.description}
-                      {isDisabled && ' (Opus only)'}
+                      {isDisabled && ' (unavailable for this model)'}
                     </div>
                   </button>
                 );

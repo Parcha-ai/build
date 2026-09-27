@@ -28,6 +28,7 @@ import {
   type CodexAppServerMessage,
 } from './codex-app-server-connection';
 import { filterRemoteCodexEnvironment } from '../utils/remote-codex-env';
+import { codexBinaryCandidates } from '../utils/codex-binary';
 import { mcpService } from './mcp.service';
 import {
   codexFileChangeToolInput,
@@ -79,38 +80,16 @@ export interface CodexToolResult {
 const settingsStore = new Store({ name: 'claudette-settings' }) as any;
 
 function findCodexBinary(): string {
-  // Platform binary from @openai/codex-<platform> package
-  const platform = process.platform;
-  const arch = process.arch;
-  let targetTriple = '';
-  if (platform === 'darwin' && arch === 'arm64') targetTriple = 'aarch64-apple-darwin';
-  else if (platform === 'darwin' && arch === 'x64') targetTriple = 'x86_64-apple-darwin';
-  else if (platform === 'linux' && arch === 'x64') targetTriple = 'x86_64-unknown-linux-gnu';
-  else if (platform === 'linux' && arch === 'arm64') targetTriple = 'aarch64-unknown-linux-gnu';
-
-  if (targetTriple) {
-    const platformPkg = path.join('@openai', `codex-${platform}-${arch}`);
-    const binaryName = platform === 'win32' ? 'codex.exe' : 'codex';
-    const binaryRels = [
-      path.join('vendor', targetTriple, 'bin', binaryName),
-      path.join('vendor', targetTriple, 'codex', binaryName),
-    ];
-    const candidateBases = [
-      // Packaged app: Resources/node_modules/ (outside app.asar)
-      path.join(process.resourcesPath, 'node_modules', platformPkg),
-      // Dev: project root node_modules
-      path.resolve(process.cwd(), 'node_modules', platformPkg),
-      // Dev fallback: relative to __dirname (webpack output)
-      path.resolve(__dirname, '..', '..', 'node_modules', platformPkg),
-    ];
-    const candidates = candidateBases.flatMap((base) => binaryRels.map((binaryRel) => path.join(base, binaryRel)));
-
-    for (const candidate of candidates) {
-      console.log(`[Codex Service] Checking binary path: ${candidate}`);
-      if (isUsableLocalExecutable(candidate)) {
-        console.log(`[Codex Service] Found binary at: ${candidate}`);
-        return candidate;
-      }
+  const candidates = codexBinaryCandidates(process.platform, process.arch, [
+    path.join(process.resourcesPath, 'node_modules'),
+    path.resolve(process.cwd(), 'node_modules'),
+    path.resolve(__dirname, '..', '..', 'node_modules'),
+  ]);
+  for (const candidate of candidates) {
+    console.log(`[Codex Service] Checking binary path: ${candidate}`);
+    if (isUsableLocalExecutable(candidate)) {
+      console.log(`[Codex Service] Found binary at: ${candidate}`);
+      return candidate;
     }
   }
 

@@ -170,6 +170,7 @@ export default function QuickSearch() {
       'high': 'High',
       'xhigh': 'XHigh',
       'max': 'Max',
+      'ultra': 'Ultra',
     };
 
     const permissionCommands: CommandEntry[] = [

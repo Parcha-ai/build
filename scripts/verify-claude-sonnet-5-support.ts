@@ -60,7 +60,7 @@ assert.match(
 
 assert.match(
   modelPricing,
-  /'claude-sonnet-5': \{ input: 3, output: 15, cacheRead: 0\.30, cacheWrite: 3\.75 \}/,
+  /'claude-sonnet-5': \{ input: 2, output: 10, cacheRead: 0\.20, cacheWrite: 2\.50 \}/,
   'Analytics pricing must include Sonnet 5 pricing',
 );
 assert.match(

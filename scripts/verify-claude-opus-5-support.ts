@@ -63,8 +63,8 @@ assert.match(
 );
 assert.match(
   modelPricing,
-  /if \(normalized\.includes\('opus'\)\) return MODEL_PRICING\['claude-opus-5'\]/,
-  'Analytics pricing fallback must prefer Opus 5 for Opus aliases',
+  /if \(normalized\.includes\('opus'\)\) return MODEL_PRICING\['claude-opus-5-5'\]/,
+  'Analytics pricing fallback must prefer the current Opus for aliases',
 );
 assert.match(
   analyticsService,
@@ -89,12 +89,12 @@ assert.match(
 
 assert.equal(
   packageJson.dependencies?.['@anthropic-ai/claude-agent-sdk'],
-  '^0.3.220',
+  '^0.3.283',
   'Packaged Claude Code SDK must include the Opus 5-era native CLI',
 );
 assert.equal(
   packageJson.dependencies?.['@anthropic-ai/sdk'],
-  '^0.115.0',
+  '^0.128.0',
   'Anthropic TypeScript SDK must include the Opus 5 model definitions',
 );
 

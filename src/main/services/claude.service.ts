@@ -819,20 +819,24 @@ export class ClaudeService {
       { id: PARABLE_MODE_ID, name: 'Parable', description: 'Claude Code meta-harness — plans, casts executors, verifies, and reviews' },
       { id: 'claude-sonnet-5', name: 'Sonnet 5', description: 'Latest Claude Sonnet - strong coding and agentic work with Sonnet-tier speed' },
       { id: 'claude-fable-5-1', name: 'Fable 5.1', description: 'Latest Fable model - best for demanding coding and long-horizon agentic work' },
-      { id: 'claude-fable-5', name: 'Fable 5', description: 'Most capable Claude model - best for demanding coding and long-horizon agentic work' },
-      { id: 'claude-opus-5', name: 'Opus 5', description: 'Latest Claude Opus - deep reasoning for complex coding and long-running agents' },
+      { id: 'claude-fable-5', name: 'Fable 5', description: 'Previous Fable generation for demanding coding and long-horizon agentic work' },
+      { id: 'claude-opus-5-5', name: 'Opus 5.5', description: 'Latest Claude Opus - long-running agentic coding and knowledge work' },
+      { id: 'claude-opus-5', name: 'Opus 5', description: 'Previous Opus generation for complex coding and long-running agents' },
       { id: 'claude-opus-4-8', name: 'Opus 4.8', description: 'Previous generation Opus for complex tasks' },
       { id: 'claude-opus-4-7', name: 'Opus 4.7', description: 'Highly capable model' },
       { id: 'claude-opus-4-6', name: 'Opus 4.6', description: 'Highly capable model' },
       { id: 'claude-opus-4-5-20251101', name: 'Opus 4.5', description: 'Previous generation Opus' },
-      { id: 'claude-sonnet-4-6', name: 'Sonnet 4.6', description: 'Latest Sonnet - excellent balance of speed and capability' },
+      { id: 'claude-sonnet-4-6', name: 'Sonnet 4.6', description: 'Previous Sonnet generation - balance of speed and capability' },
       { id: 'claude-sonnet-4-5-20250929', name: 'Sonnet 4.5', description: 'Balanced performance and speed' },
       { id: 'claude-sonnet-4-20250514', name: 'Sonnet 4', description: 'Fast and capable' },
       { id: 'claude-haiku-4-5-20251001', name: 'Haiku 4.5', description: 'Fastest model - best for simple tasks' },
       { id: ZAI_GLM_CLAUDE_MODEL_PICKER_ID, name: 'GLM 5.2 [1M] (Claude Code)', description: 'Z.AI GLM-5.2 via Claude Code Anthropic-compatible endpoint' },
-      { id: 'codex:gpt-5.6-sol', name: 'GPT-5.6 Sol (Codex)', description: 'OpenAI flagship — hardest problems, complex coding, deep reasoning' },
-      { id: 'codex:gpt-5.6-terra', name: 'GPT-5.6 Terra (Codex)', description: 'OpenAI balanced — competitive capability at lower cost' },
-      { id: 'codex:gpt-5.6-luna', name: 'GPT-5.6 Luna (Codex)', description: 'OpenAI fast — speed-optimised, most cost-efficient' },
+      { id: 'codex:gpt-6-astra', name: 'GPT-6 Astra (Codex)', description: 'Frontier intelligence for the most demanding work' },
+      { id: 'codex:gpt-6-sol', name: 'GPT-6 Sol (Codex)', description: 'Workhorse model for coding and everyday work' },
+      { id: 'codex:gpt-6-luna', name: 'GPT-6 Luna (Codex)', description: 'Fast and affordable model for easier tasks' },
+      { id: 'codex:gpt-5.6-sol', name: 'GPT-5.6 Sol (Codex)', description: 'Older coding model for complex work' },
+      { id: 'codex:gpt-5.6-terra', name: 'GPT-5.6 Terra (Codex)', description: 'Older balanced model for straightforward work' },
+      { id: 'codex:gpt-5.6-luna', name: 'GPT-5.6 Luna (Codex)', description: 'Older fast and efficient model' },
       { id: 'codex:gpt-5.5', name: 'GPT-5.5 (Codex)', description: 'OpenAI previous flagship — best for complex coding tasks' },
       { id: 'codex:gpt-5.4', name: 'GPT-5.4 (Codex)', description: 'OpenAI previous generation — best for complex coding tasks' },
       { id: 'codex:gpt-5.4-mini', name: 'GPT-5.4 Mini (Codex)', description: 'OpenAI fast — good balance of speed and capability' },
@@ -933,7 +937,9 @@ export class ClaudeService {
   /**
    * Get Computer Use beta header for the model
    */
-  private getComputerUseBetaHeader(model: string): string {
+  private getComputerUseBetaHeader(model: string): string | undefined {
+    // Opus 5.5's native toolset needs no beta; the bundled CLI owns its tools.
+    if (model.includes('opus-5-5')) return undefined;
     // Current Claude 4.5+ and Claude 5 models use the November 2025 computer-use contract.
     if (model.includes('sonnet-5') || model.includes('fable-5') || model.includes('opus-5') || model.includes('opus-4-8') || model.includes('opus-4-7') || model.includes('opus-4-6') || model.includes('opus-4-5') || model.includes('sonnet-4-6')) {
       return 'computer-use-2025-11-24';
@@ -6118,23 +6124,9 @@ ${bundledPlaybook}`;
       // SSH session setup owns remote migrations and MCP synchronization.
       // Model turns must never trigger that network or filesystem work.
 
-      // Map thinking mode to effort levels (via maxThinkingTokens)
-      // The Claude Agent SDK uses maxThinkingTokens, which maps to Claude 4.6's effort parameter:
-      //   - off = undefined (no extended thinking) ~ effort: null
-      //   - thinking = medium effort ~ effort: "medium"
-      //   - ultrathink = high effort ~ effort: "high"
-      //
-      // NOTE: When the SDK adds support for output_config.effort, we can migrate to:
-      //   thinking: { type: "adaptive" }
-      //   output_config: { effort: "medium" | "high" }
-      //
-      // For now, we use token budgets that approximate effort levels:
-      //   - medium (thinking): 10,000 tokens
-      //   - high (ultrathink): 60,000-100,000 tokens (model-dependent)
-      //
-      // Legacy Opus models have a 64,000-token output limit; Opus 5 raises it to 128,000.
-      // Thinking tokens count toward that limit, so legacy manual-thinking paths retain
-      // their 60,000-token cap while adaptive Claude 5 models use the effort setting.
+      // Harness policy maps legacy thinking labels to native effort and adaptive
+      // thinking. Opus 5.5 and Fable cannot disable thinking; "off" selects low
+      // effort. Only older models use manual thinking-token budgets.
       // Model selection priority:
       // 1. Explicit model parameter (from UI selector)
       // Model resolution priority:

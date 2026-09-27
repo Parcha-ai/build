@@ -10,7 +10,7 @@ import type {
   ThinkingConfig,
 } from '@anthropic-ai/claude-agent-sdk';
 
-export type CodexReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+export type CodexReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
 
 export interface HarnessPolicyTranslation {
   harness: Harness;
@@ -62,6 +62,10 @@ function supportsClaudeAdaptiveThinking(model: string): boolean {
   return /fable-5|opus-(?:5|4-(?:6|7|8))|sonnet-(?:5|4-6)/i.test(model);
 }
 
+function requiresClaudeAdaptiveThinking(model: string): boolean {
+  return /(?:claude-)?(?:fable-5(?:-1)?|opus-5-5)(?:$|\[|:)/i.test(model);
+}
+
 function claudeFallbackThinkingTokens(effort?: string, model = ''): number | undefined {
   const normalized = normalizeMetaEffort(effort);
   const isOpus = /opus/i.test(model);
@@ -88,7 +92,10 @@ function claudeEffort(effort?: string): ClaudeEffortLevel | undefined {
     : undefined;
 }
 
-function codexReasoningEffort(effort?: string): CodexReasoningEffort | undefined {
+function codexReasoningEffort(effort?: string, model = ''): CodexReasoningEffort | undefined {
+  const modelId = model.replace(/^codex:/, '');
+  const supportsMax = /^(?:gpt-6-(?:astra|sol|luna)|gpt-5\.6-(?:sol|terra|luna))$/.test(modelId);
+  const supportsUltra = /^(?:gpt-6-(?:astra|sol)|gpt-5\.6-(?:sol|terra))$/.test(modelId);
   switch (normalizeMetaEffort(effort)) {
     case 'low':
       return 'low';
@@ -97,10 +104,13 @@ function codexReasoningEffort(effort?: string): CodexReasoningEffort | undefined
     case 'high':
       return 'high';
     case 'xhigh':
-    case 'max':
       return 'xhigh';
+    case 'max':
+      return supportsMax ? 'max' : 'xhigh';
+    case 'ultra':
+      return supportsUltra ? 'ultra' : supportsMax ? 'max' : 'xhigh';
     case 'minimal':
-      return 'minimal';
+      return supportsMax ? 'low' : 'minimal';
     default:
       return undefined;
   }
@@ -198,7 +208,9 @@ export function translateHarnessPolicy(options: {
     const sdkEffort = claudeEffort(effort);
     translated.claude = {
       ...(sdkEffort ? { effort: sdkEffort } : {}),
-      ...(effort
+      // Newest frontier models always think. Request summaries even when no
+      // effort was selected so their between-tool progress remains visible.
+      ...(effort || requiresClaudeAdaptiveThinking(options.model)
         ? supportsClaudeAdaptiveThinking(options.model)
           ? { thinking: { type: 'adaptive', display: 'summarized' } as ThinkingConfig }
           : { maxThinkingTokens: claudeFallbackThinkingTokens(effort, options.model) }
@@ -208,8 +220,9 @@ export function translateHarnessPolicy(options: {
   }
 
   if (options.harness === 'codex') {
+    const reasoningEffort = codexReasoningEffort(effort, options.model);
     translated.codex = {
-      ...(codexReasoningEffort(effort) ? { modelReasoningEffort: codexReasoningEffort(effort) } : {}),
+      ...(reasoningEffort ? { modelReasoningEffort: reasoningEffort } : {}),
     };
   }
 

@@ -114,6 +114,9 @@ const config: ForgeConfig = {
           '@anthropic-ai/claude-agent-sdk',
           '@anthropic-ai/claude-agent-sdk-darwin-arm64',
           '@anthropic-ai/sdk',
+          // Codex is spawned directly; ship its platform binary with the harness.
+          '@openai/codex',
+          `@openai/codex-${options.platform}-${options.arch}`,
           '@cursor/sdk',
           '@cursor/sdk-darwin-arm64',
           '@flue/runtime',

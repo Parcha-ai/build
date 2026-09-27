@@ -384,6 +384,7 @@ function inferOverrideModelFromUserMessage(message: string): string | undefined 
   if (/\b(fable)\b/.test(lower)) return 'claude-fable-5';
   if (/\b(haiku)\b/.test(lower)) return 'claude-haiku-4-5';
   if (/\b(sonnet)\b/.test(lower)) return 'claude-sonnet-5';
+  if (/\bopus\s*5\.5\b/.test(lower)) return 'claude-opus-5-5';
   if (/\b(opus)\b/.test(lower)) return 'claude-opus-5';
   return undefined;
 }
