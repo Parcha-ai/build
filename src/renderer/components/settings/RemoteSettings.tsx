@@ -5,8 +5,8 @@ import { remoteProfileToSSHConfig } from '../../../shared/utils/remote-profile';
 
 type Draft = Omit<RemoteProfile, 'id'> & { id?: string };
 const emptyRemote = (): Draft => ({ name: '', host: '', port: 22, username: '', privateKeyPath: '', defaultDirectory: '~', worktreeRoot: '~/.build/worktrees', syncSettings: true, forwardGitHubCredentials: false });
-const inputStyle = 'w-full border border-claude-border bg-claude-bg px-3 py-2 text-xs text-claude-text focus:outline-none focus:border-claude-accent';
-const buttonStyle = 'border border-claude-border px-3 py-2 text-xs hover:bg-claude-bg disabled:opacity-40';
+const inputStyle = 'w-full border border-line bg-ink-0 px-3 py-2 text-xs text-claude-text focus:outline-none focus:border-claude-accent';
+const buttonStyle = 'border border-line px-3 py-2 text-xs hover:bg-ink-3 disabled:opacity-40';
 
 export default function RemoteSettings() {
   const [remotes, setRemotes] = useState<RemoteProfile[]>([]);
@@ -69,16 +69,16 @@ export default function RemoteSettings() {
   };
 
   return <div className="space-y-5 text-claude-text">
-    <div><h3 className="text-sm font-semibold">Remote connections</h3><p className="mt-1 text-xs text-claude-text-secondary">Save your SSH servers here, then choose a remote when starting a session or worktree.</p></div>
+    <div><h3 className="text-[14px] font-semibold tracking-tight">Remote connections</h3><p className="mt-1 text-xs text-claude-text-secondary">Save your SSH servers here, then choose a remote when starting a session or worktree.</p></div>
     <fieldset disabled={!!busy} className="min-w-0 space-y-4">
       <div className="space-y-2">
-        {remotes.map(remote => <button key={remote.id} onClick={() => edit(remote)} className={`w-full text-left border p-3 ${draft?.id === remote.id ? 'border-claude-accent bg-claude-bg' : 'border-claude-border hover:bg-claude-bg'}`}>
-          <div className="text-sm font-semibold">{remote.name}</div><div className="mt-1 text-xs font-mono text-claude-text-secondary">{remote.username}@{remote.host}:{remote.port}</div>
+        {remotes.map(remote => <button key={remote.id} onClick={() => edit(remote)} className={`w-full text-left border p-3 ${draft?.id === remote.id ? 'border-claude-accent bg-ink-0' : 'border-line hover:bg-ink-3'}`}>
+          <div className="text-[14px] font-semibold tracking-tight">{remote.name}</div><div className="mt-1 text-xs font-mono text-claude-text-secondary">{remote.username}@{remote.host}:{remote.port}</div>
         </button>)}
         {!remotes.length && !busy && <p className="text-xs text-claude-text-secondary">No saved remotes yet.</p>}
         <button onClick={() => edit(emptyRemote())} className={`${buttonStyle} inline-flex items-center gap-2`}><Plus size={14} />Add remote</button>
       </div>
-      {draft && <div className="space-y-4 border-t border-claude-border pt-4">
+      {draft && <div className="space-y-4 border-t border-line pt-4">
         <label className="block space-y-1 text-xs">Name<input value={draft.name} onChange={e => update('name', e.target.value)} className={inputStyle} placeholder="Development server" /></label>
         <div className="grid grid-cols-[1fr_6rem] gap-3">
           <label className="space-y-1 text-xs">Host<input value={draft.host} onChange={e => update('host', e.target.value)} className={inputStyle} placeholder="server.example.com" /></label>
@@ -91,11 +91,11 @@ export default function RemoteSettings() {
         <label className="block space-y-1 text-xs">Default worktree root<input value={draft.worktreeRoot} onChange={e => update('worktreeRoot', e.target.value)} className={inputStyle} placeholder="~/.build/worktrees" /></label>
         <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={draft.syncSettings} onChange={e => update('syncSettings', e.target.checked)} />Sync local Claude settings when creating sessions</label>
         <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={draft.forwardGitHubCredentials} onChange={e => update('forwardGitHubCredentials', e.target.checked)} /><span>Forward local GitHub credentials<p className="mt-1 text-claude-text-secondary">Leave off to preserve remote or bot credentials.</p></span></label>
-        <div className="flex flex-wrap gap-2"><button disabled={!canSave} onClick={test} className={buttonStyle}>Test connection</button><button disabled={!canSave} onClick={save} className={`${buttonStyle} bg-claude-accent text-white`}>Save remote</button>{draft.id && <button onClick={remove} className={`${buttonStyle} text-red-400`}>Remove remote</button>}<button onClick={() => { setDraft(null); setPassphrase(''); setError(''); setMessage(''); }} className={buttonStyle}>Cancel</button></div>
+        <div className="flex flex-wrap gap-2"><button disabled={!canSave} onClick={test} className={buttonStyle}>Test connection</button><button disabled={!canSave} onClick={save} className={`${buttonStyle} bg-claude-accent text-white`}>Save remote</button>{draft.id && <button onClick={remove} className={`${buttonStyle} text-diff-del-text`}>Remove remote</button>}<button onClick={() => { setDraft(null); setPassphrase(''); setError(''); setMessage(''); }} className={buttonStyle}>Cancel</button></div>
       </div>}
     </fieldset>
     {busy && <div role="status" className="flex items-center gap-2 text-xs text-claude-text-secondary"><Loader2 size={14} className="animate-spin" />{busy === 'test' ? 'Testing connection…' : busy === 'save' ? 'Saving…' : busy === 'remove' ? 'Removing…' : 'Loading remotes…'}</div>}
-    {error && <p role="alert" className="text-xs text-red-400 whitespace-pre-wrap">{error}</p>}
-    {message && <p role="status" className="text-xs text-green-400">{message}</p>}
+    {error && <p role="alert" className="text-xs text-diff-del-text whitespace-pre-wrap">{error}</p>}
+    {message && <p role="status" className="text-xs text-diff-add-text">{message}</p>}
   </div>;
 }

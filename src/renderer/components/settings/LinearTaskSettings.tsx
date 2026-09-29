@@ -28,16 +28,16 @@ export default function LinearTaskSettings() {
     } finally { setBusy(false); }
   };
 
-  return <section className="space-y-3 border-b border-claude-border pb-5">
-    <h3 className="text-xs font-mono uppercase tracking-wider">Linear tasks</h3>
-    <p className="text-[11px] text-claude-text-secondary">Your open assigned issues in the selected team, grouped like Linear’s My issues Focus view. Edits sync to Linear; the list refreshes every 30 seconds and when you return to Build.</p>
-    <label className="block text-[11px] text-claude-text-secondary">Personal API key
-      <input type="password" aria-label="Linear personal API key" autoComplete="off" value={apiKey} onChange={e => setApiKey(e.target.value)} disabled={busy} className="mt-1 w-full border border-claude-border bg-claude-bg p-2 text-claude-text" />
+  return <section className="space-y-3 border-b border-line pb-5">
+    <h3 className="text-[14px] font-semibold tracking-tight text-fg">Linear tasks</h3>
+    <p className="text-[12px] text-claude-text-secondary">Your open assigned issues in the selected team, grouped like Linear’s My issues Focus view. Edits sync to Linear; the list refreshes every 30 seconds and when you return to Build.</p>
+    <label className="block text-[12px] text-claude-text-secondary">Personal API key
+      <input type="password" aria-label="Linear personal API key" autoComplete="off" value={apiKey} onChange={e => setApiKey(e.target.value)} disabled={busy} className="mt-1 w-full border border-line bg-ink-0 p-2 text-claude-text" />
     </label>
-    <label className="block text-[11px] text-claude-text-secondary">Team for My issues and new tasks
-      <input aria-label="Linear issues team" placeholder="Team key, name, or ID" value={team} onChange={e => setTeam(e.target.value)} disabled={busy} className="mt-1 w-full border border-claude-border bg-claude-bg p-2 text-claude-text" />
+    <label className="block text-[12px] text-claude-text-secondary">Team for My issues and new tasks
+      <input aria-label="Linear issues team" placeholder="Team key, name, or ID" value={team} onChange={e => setTeam(e.target.value)} disabled={busy} className="mt-1 w-full border border-line bg-ink-0 p-2 text-claude-text" />
     </label>
-    <button type="button" disabled={busy || !apiKey.trim()} onClick={() => void connect()} className="border border-claude-border px-3 py-2 text-xs disabled:opacity-40">{busy ? 'Connecting…' : configured ? 'Save Linear connection' : 'Connect Linear'}</button>
-    {message && <p role="status" className="text-[11px] text-claude-text-secondary">{message}</p>}
+    <button type="button" disabled={busy || !apiKey.trim()} onClick={() => void connect()} className="border border-line px-3 py-2 text-xs disabled:opacity-40">{busy ? 'Connecting…' : configured ? 'Save Linear connection' : 'Connect Linear'}</button>
+    {message && <p role="status" className="text-[12px] text-claude-text-secondary">{message}</p>}
   </section>;
 }

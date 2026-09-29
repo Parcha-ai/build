@@ -1,20 +1,11 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { Play, Square, Trash2, GitBranch, GitFork, Server, Upload, Pencil, Star, Download, RefreshCw, LayoutGrid, Folder, MessageSquare } from 'lucide-react';
+import { Play, Square, Trash2, GitBranch, GitFork, Server, Upload, Pencil, Star, Download, RefreshCw, LayoutGrid, Folder, X } from 'lucide-react';
 import { useSessionStore } from '../../stores/session.store';
 import type { Session } from '../../../shared/types';
 import { GSTACK_MODE_META } from '../../../shared/types';
 import { getSessionDisplayName } from '../../utils/session-display';
+import { harnessFromModel } from '../../../shared/utils/message-recovery';
 import PullRequestStatusIcon from '../git/PullRequestStatusIcon';
-
-/**
- * Truncate a file path to show at most the last N segments.
- * e.g. "/home/ubuntu/dev/parcha/claudette" → "parcha/claudette" (n=2)
- */
-function truncatePath(fullPath: string, segments = 2): string {
-  const parts = fullPath.replace(/\/+$/, '').split('/').filter(Boolean);
-  if (parts.length <= segments) return fullPath;
-  return parts.slice(-segments).join('/');
-}
 
 // Format date as relative time (e.g., "2h ago", "3d ago", "Jan 15")
 function formatRelativeDate(date: Date): string {
@@ -76,23 +67,6 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
   // Determine session type for icon display
   const isSSH = !!session.sshConfig;
   const isWorktree = isFork || session.isWorktree;
-
-  const getStatusColor = () => {
-    switch (session.status) {
-      case 'running':
-        return 'bg-green-500';
-      case 'stopped':
-        return 'bg-gray-500';
-      case 'error':
-        return 'bg-red-500';
-      case 'starting':
-      case 'stopping':
-      case 'creating':
-        return 'bg-yellow-500';
-      default:
-        return 'bg-gray-500';
-    }
-  };
 
   const handleStart = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -238,16 +212,16 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
       // SSH + Worktree: Show server with small fork indicator
       return (
         <div className="relative flex-shrink-0">
-          <Server size={10} className="text-cyan-400" />
-          <GitFork size={6} className="absolute -bottom-0.5 -right-0.5 text-emerald-400" />
+          <Server size={10} className="text-fg-4" />
+          <GitFork size={6} className="absolute -bottom-0.5 -right-0.5 text-fg-3" />
         </div>
       );
     } else if (isSSH) {
-      return <Server size={10} className="text-cyan-400 flex-shrink-0" />;
+      return <Server size={10} className="text-fg-4 flex-shrink-0" />;
     } else if (isWorktree) {
-      return <GitFork size={10} className="text-emerald-400 flex-shrink-0" />;
+      return <GitFork size={10} className="text-fg-4 flex-shrink-0" />;
     } else {
-      return <GitBranch size={10} className="flex-shrink-0" />;
+      return <GitBranch size={10} className="text-fg-4 flex-shrink-0" />;
     }
   };
 
@@ -255,6 +229,76 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
     session.status === 'starting' ||
     session.status === 'stopping' ||
     session.status === 'creating';
+
+  const harness = harnessFromModel(session.model);
+
+  // Secondary line: status text wins over branch when something needs attention.
+  const secondaryStatus =
+    activity === 'waiting' ? 'Needs approval'
+      : session.status === 'error' ? 'Error'
+      : session.status === 'creating' ? 'Creating…'
+      : session.status === 'starting' ? 'Starting…'
+      : session.status === 'stopping' ? 'Stopping…'
+      : null;
+
+  // Repo path / remote only lives in the tooltip — keeps rows to two lines.
+  const rowTooltip = [
+    resolvedDisplayName,
+    session.branch ? `branch: ${session.branch}` : null,
+    isSSH
+      ? `${session.sshConfig?.host ?? 'ssh'}:${session.sshConfig?.remoteWorkdir ?? ''}`
+      : (session.worktreePath || session.repoPath || null),
+  ].filter(Boolean).join('\n');
+
+  // Graphite status dot: running = accent pulse, needs-you = amber halo,
+  // failed = red disc, transitional = pulsing grey, idle = hollow ring.
+  const renderStatusDot = () => {
+    const dotTitle = isSSH ? 'SSH Session' : (isWorktree ? 'Worktree' : 'Project');
+    if (session.status === 'error') {
+      return (
+        <span
+          className="self-center -mx-[3.5px] w-3.5 h-3.5 flex-shrink-0 rounded-full flex items-center justify-center bg-[rgba(248,81,73,0.16)] text-diff-del"
+          title={dotTitle}
+        >
+          <X size={9} strokeWidth={3} />
+        </span>
+      );
+    }
+    if (activity === 'waiting') {
+      return (
+        <span
+          className="self-center w-[7px] h-[7px] flex-shrink-0 rounded-full bg-amber shadow-[0_0_0_3px_rgba(240,180,41,0.18)]"
+          title={`${dotTitle} · Waiting for input`}
+        />
+      );
+    }
+    if (activity === 'active') {
+      return (
+        <span
+          className="status-pulse self-center w-[7px] h-[7px] flex-shrink-0 rounded-full bg-accent"
+          title={`${dotTitle} · Streaming...`}
+        />
+      );
+    }
+    if (isAnimating) {
+      return (
+        <span
+          className="self-center w-[7px] h-[7px] flex-shrink-0 rounded-full bg-fg-4 animate-pulse"
+          title={dotTitle}
+        />
+      );
+    }
+    return (
+      <span
+        className={`self-center w-[7px] h-[7px] flex-shrink-0 rounded-full ${
+          session.status === 'running'
+            ? 'shadow-[inset_0_0_0_1.5px_#A0A0A0]'
+            : 'shadow-[inset_0_0_0_1.5px_#666666]'
+        }`}
+        title={dotTitle}
+      />
+    );
+  };
 
   return (
     <div
@@ -268,33 +312,25 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
           onClick();
         }
       }}
-      title={projectHeader ? `${session.sshConfig ? `${session.sshConfig.username}@${session.sshConfig.host}:${session.sshConfig.port || 22}:` : ''}${session.sshConfig?.remoteWorkdir || session.worktreePath || session.repoPath}` : resolvedDisplayName}
+      title={projectHeader ? `${session.sshConfig ? `${session.sshConfig.username}@${session.sshConfig.host}:${session.sshConfig.port || 22}:` : ''}${session.sshConfig?.remoteWorkdir || session.worktreePath || session.repoPath}` : rowTooltip}
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData('text/session-id', session.id);
         e.dataTransfer.effectAllowed = 'copy';
       }}
-      className={`relative ${compact ? 'px-2 py-1.5 rounded-md' : 'px-3 py-2 font-mono'} cursor-pointer transition-colors group ${
+      className={`relative ${compact ? 'px-2 py-1.5' : 'px-2.5 py-2'} cursor-pointer transition-colors group ${
         isActive
-          ? 'bg-claude-accent/20'
-          : 'hover:bg-claude-bg'
+          ? 'bg-claude-surface-hover'
+          : 'hover:bg-claude-surface-hover/60'
       }`}
       style={{
         borderLeft: session.gstackMode && GSTACK_MODE_META[session.gstackMode]
           ? `2px solid ${GSTACK_MODE_META[session.gstackMode].color}`
-          : isActive ? '2px solid var(--claude-accent)' : '2px solid transparent',
+          : '2px solid transparent',
       }}
     >
       <div className={`flex ${compact ? 'items-center' : 'items-start'} gap-2`}>
-        {/* Status indicator - shape varies by type */}
-        {compact ? (projectHeader ? (isSSH ? <Server size={14} className="flex-shrink-0 text-claude-text-secondary" /> : <Folder size={14} className="flex-shrink-0 text-claude-text-secondary" />) : <MessageSquare size={12} className="flex-shrink-0 text-claude-text-secondary/60" />) : <div
-          className={`w-2 h-2 mt-1 flex-shrink-0 ${getStatusColor()} ${isAnimating ? 'animate-pulse' : ''}`}
-          style={{
-            borderRadius: isSSH ? '50%' : (isWorktree ? '2px' : '0'),
-            transform: isWorktree ? 'rotate(45deg)' : 'none'
-          }}
-          title={isSSH ? 'SSH Session' : (isWorktree ? 'Worktree' : 'Project')}
-        />}
+        {projectHeader ? (isSSH ? <Server size={14} className="flex-shrink-0 text-fg-4" /> : <Folder size={14} className="flex-shrink-0 text-fg-4" />) : renderStatusDot()}
 
         {/* Content — takes full width */}
         <div className="flex-1 min-w-0">
@@ -306,100 +342,67 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
               onChange={(e) => setEditedName(e.target.value)}
               onBlur={saveRename}
               onKeyDown={handleKeyDown}
-              className="text-xs font-bold w-full bg-claude-surface border border-claude-accent px-1 py-0.5 text-claude-text"
-              style={{ borderRadius: 0 }}
+              className="text-[13px] w-full bg-ink-3 shadow-[inset_0_0_0_1px_#4C9AFF] px-1 py-0.5 text-fg outline-none"
               onClick={(e) => e.stopPropagation()}
             />
           ) : (
-            <div className="flex items-center gap-1 group/name">
+            <div className="flex items-center gap-1.5 group/name min-w-0">
               <h4
-                className={`text-xs ${!compact || projectHeader ? 'font-semibold' : 'font-normal'} truncate ${isActive ? 'text-claude-text' : 'text-claude-text-secondary'} cursor-text`}
+                className={`text-[13px] leading-[18px] ${projectHeader || isActive ? 'font-medium text-fg' : 'text-fg-2'} truncate cursor-text`}
                 onDoubleClick={handleDoubleClick}
               >
                 {resolvedDisplayName}
               </h4>
-              {/* Activity indicator: green pulse = active/streaming, amber = waiting for input */}
-              {activity === 'active' && (
-                <span
-                  className="flex-shrink-0 w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse"
-                  title="Streaming..."
-                />
-              )}
-              {activity === 'waiting' && (
-                <span
-                  className="flex-shrink-0 w-1.5 h-1.5 rounded-full bg-amber-400"
-                  title="Waiting for input"
-                />
+              {!projectHeader && harness !== 'claude' && (
+                <span className="flex-shrink-0 font-mono text-[9.5px] leading-none px-[5px] py-[2px] uppercase text-fg-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)]">
+                  {harness}
+                </span>
               )}
               <button
                 onClick={handleEditClick}
-                className="opacity-0 group-hover/name:opacity-100 focus:opacity-100 p-0.5 hover:bg-claude-accent/20 transition-opacity flex-shrink-0"
+                className="opacity-0 group-hover/name:opacity-100 focus:opacity-100 p-0.5 hover:bg-[#262626] transition-opacity flex-shrink-0"
                 style={{ borderRadius: 0 }}
                 title="Rename session"
               >
-                <Pencil size={10} className="text-claude-text-secondary" />
+                <Pencil size={10} className="text-fg-4" />
               </button>
             </div>
           )}
-          {!compact && <div className="flex items-center gap-1 mt-0.5 text-claude-text-secondary">
-            {getSessionIcon()}
+          {!compact && <div className={`flex items-center gap-1.5 mt-0.5 h-4 text-[11.5px] min-w-0 ${activity === 'waiting' ? 'text-amber' : 'text-fg-3'}`}>
             {session.gstackMode && GSTACK_MODE_META[session.gstackMode] && (
               <span
-                className="text-[8px] font-bold px-0.5 rounded-sm flex-shrink-0"
-                style={{ backgroundColor: GSTACK_MODE_META[session.gstackMode].color, color: '#000' }}
+                className="font-mono text-[9px] font-semibold px-1 flex-shrink-0"
+                style={{ backgroundColor: GSTACK_MODE_META[session.gstackMode].color, color: '#0A0A0A' }}
               >
                 {GSTACK_MODE_META[session.gstackMode].shortName}
               </span>
             )}
-            <span className="text-[10px] truncate">
-              {session.branch}
-            </span>
+            {secondaryStatus ? (
+              <span className="truncate">{secondaryStatus}</span>
+            ) : (
+              <>
+                {(isSSH || isWorktree) && getSessionIcon()}
+                <span className="font-mono text-[11px] truncate">
+                  {session.branch}
+                </span>
+              </>
+            )}
             <PullRequestStatusIcon sessionId={session.id} branch={session.branch} size={10} />
-            <span className="text-[10px] text-claude-text-secondary/60 flex-shrink-0">
-              · {formatRelativeDate(new Date(session.updatedAt))}
-            </span>
           </div>}
-          {!compact && isSSH && session.sshConfig?.remoteWorkdir && (
-            <div className="mt-0.5">
-              <span className="text-[9px] text-claude-text-secondary/50 truncate block" title={session.sshConfig.remoteWorkdir}>
-                {truncatePath(session.sshConfig.remoteWorkdir)}
-              </span>
-            </div>
-          )}
         </div>
-
-        {compact && !projectHeader && (session.status === 'running' || session.status === 'error' || isAnimating) && (
-          <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${getStatusColor()} ${isAnimating ? 'animate-pulse' : ''}`} title={session.status} />
-        )}
-        {/* Starred indicator — visible when starred, no layout impact */}
-        {session.isStarred && (
-          <button
-            onClick={handleStarToggle}
-            className="p-0.5 text-amber-400 hover:bg-amber-400/20 flex-shrink-0 group-hover:hidden"
-            style={{ borderRadius: 0 }}
-            title="Unstar session"
-          >
-            <Star size={10} fill="currentColor" />
-          </button>
-        )}
+        <div className="flex items-center gap-1 flex-shrink-0">
+          {session.isStarred && <button onClick={handleStarToggle} className="text-amber/80 hover:text-amber" title="Unstar session"><Star size={8} fill="currentColor" strokeWidth={0} /></button>}
+          {!projectHeader && <span className="font-mono text-[10.5px] text-fg-4">{formatRelativeDate(new Date(session.updatedAt))}</span>}
+        </div>
       </div>
-
-      {/* Hover overlay — star + actions float over text on hover */}
-      <div
-        className="absolute right-1 top-1 hidden group-hover:flex group-focus-within:flex items-center gap-0.5 px-1 py-0.5"
-        style={{
-          background: isActive ? 'var(--claude-accent-bg, rgba(var(--claude-accent-rgb, 139, 92, 246), 0.2))' : 'var(--claude-bg)',
-          borderRadius: 0,
-        }}
-      >
+      <div className="absolute right-1 top-1 hidden group-hover:flex group-focus-within:flex items-center gap-0.5 px-1 py-0.5 bg-claude-surface-hover shadow-[-8px_0_8px_#1E1E1E]">
         <button
           onClick={handleStarToggle}
           className={`p-1 transition-all ${
             session.isStarred
-              ? 'text-amber-400 hover:bg-amber-400/20'
-              : 'text-claude-text-secondary hover:bg-claude-text-secondary/20'
+              ? 'text-amber hover:bg-amber/20'
+              : 'text-fg-4 hover:text-fg-2 hover:bg-[#262626]'
           }`}
-          style={{ borderRadius: 0 }}
           title={session.isStarred ? 'Unstar session' : 'Star session'}
         >
           <Star size={12} fill={session.isStarred ? 'currentColor' : 'none'} />
@@ -407,8 +410,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
         {session.status === 'stopped' && (
           <button
             onClick={handleStart}
-            className="p-1 transition-colors hover:bg-green-500/20 text-green-500"
-            style={{ borderRadius: 0 }}
+            className="p-1 transition-colors hover:bg-[#262626] text-diff-add"
             title="Start session"
           >
             <Play size={12} />
@@ -417,8 +419,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
         {session.status === 'running' && (
           <button
             onClick={handleStop}
-            className="p-1 transition-colors hover:bg-yellow-500/20 text-yellow-500"
-            style={{ borderRadius: 0 }}
+            className="p-1 transition-colors hover:bg-[#262626] text-fg-3 hover:text-fg"
             title="Stop session"
           >
             <Square size={12} />
@@ -427,8 +428,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
         {!isSSH && onTeleportRequest && (
           <button
             onClick={handleTeleport}
-            className="p-1 transition-colors hover:bg-cyan-500/20 text-cyan-400"
-            style={{ borderRadius: 0 }}
+            className="p-1 transition-colors hover:bg-[#262626] text-fg-4 hover:text-fg-2"
             title="Teleport to SSH remote"
           >
             <Upload size={12} />
@@ -437,8 +437,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
         {isSSH && (
           <button
             onClick={handleReconnect}
-            className="p-1 transition-colors hover:bg-blue-500/20 text-blue-400"
-            style={{ borderRadius: 0 }}
+            className="p-1 transition-colors hover:bg-[#262626] text-fg-4 hover:text-fg-2"
             title="Reconnect SSH session"
           >
             <RefreshCw size={12} />
@@ -447,8 +446,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
         {isSSH && onDownload && (
           <button
             onClick={handleDownload}
-            className="p-1 transition-colors hover:bg-cyan-500/20 text-cyan-400"
-            style={{ borderRadius: 0 }}
+            className="p-1 transition-colors hover:bg-[#262626] text-fg-4 hover:text-fg-2"
             title="Download to local folder"
           >
             <Download size={12} />
@@ -458,18 +456,16 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
           onClick={handleCommandCenterToggle}
           className={`p-1 transition-colors ${
             isInCommandCenter
-              ? 'text-claude-accent hover:bg-claude-accent/20'
-              : 'text-claude-text-secondary hover:bg-claude-text-secondary/20'
+              ? 'text-accent hover:bg-accent/20'
+              : 'text-fg-4 hover:text-fg-2 hover:bg-[#262626]'
           }`}
-          style={{ borderRadius: 0 }}
           title={isInCommandCenter ? 'Remove from Command Center' : 'Add to Command Center'}
         >
           <LayoutGrid size={12} />
         </button>
         <button
           onClick={handleDelete}
-          className="p-1 transition-colors hover:bg-red-500/20 text-red-400"
-          style={{ borderRadius: 0 }}
+          className="p-1 transition-colors hover:bg-diff-del/15 text-fg-4 hover:text-diff-del"
           title="Delete session"
         >
           <Trash2 size={12} />

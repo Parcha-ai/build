@@ -106,22 +106,22 @@ export default function SessionList() {
   };
 
   if (isLoadingSessions) {
-    return <div className="p-6 flex flex-col items-center text-claude-text-secondary">
-      <Search size={20} className="text-claude-accent animate-pulse mb-3" />
+    return <div className="p-6 flex flex-col items-center text-fg-3">
+      <Search size={20} className="text-accent animate-pulse mb-3" />
       <div className="text-xs mb-2">Scanning sessions</div>
       <div className="flex items-center gap-2 text-[10px]"><Loader2 size={10} className="animate-spin" />Discovering conversations...</div>
     </div>;
   }
 
   if (!sessions.length) {
-    return <div className="p-4 text-center text-claude-text-secondary text-sm">
+    return <div className="p-4 text-center text-fg-3 text-sm">
       <p>No sessions yet.</p><p className="mt-1 text-xs">Click + to create one.</p>
     </div>;
   }
 
   return <div className="px-2 pb-3">
-    {focusModeEnabled && focusSession && <div className="mb-3 border-b border-green-500/30 pb-2">
-      <div className="px-2 py-1.5 flex items-center gap-2 text-green-400 text-xs"><Focus size={12} />Focus</div>
+    {focusModeEnabled && focusSession && <div className="mb-3 border-b border-line pb-2">
+      <div className="px-2 py-1.5 flex items-center gap-2 text-accent text-xs"><Focus size={12} />Focus</div>
       <SessionCard compact session={focusSession} isActive={activeSessionId === focusSession.id}
         onClick={() => setActiveSession(focusSession.id)} />
     </div>}
@@ -134,7 +134,7 @@ export default function SessionList() {
           <div className="flex items-center gap-0.5">
             <button onClick={() => toggle(setCollapsed, root.id)} aria-expanded={!isCollapsed}
               aria-label={`${isCollapsed ? 'Expand' : 'Collapse'} ${projectName}`}
-              className="p-0.5 text-claude-text-secondary hover:text-claude-text">
+              className="p-0.5 text-fg-3 hover:text-fg">
               {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
             </button>
             <div className="flex-1 min-w-0">
@@ -143,12 +143,12 @@ export default function SessionList() {
                 onTeleportRequest={setTeleportSession} onDownload={setDownloadSession} />
             </div>
             {(root.sshConfig || (root.worktreePath || root.repoPath)?.trim()) && <button title="New tab in project" aria-label={`New tab in ${projectName}`} disabled={!!creatingRootId}
-              className="p-1 text-claude-text-secondary hover:text-claude-text disabled:opacity-40"
+              className="p-1 text-fg-3 hover:text-fg disabled:opacity-40"
               onClick={() => createTab(root)}>
               {creatingRootId === root.id ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />}
             </button>}
           </div>
-          {creationError?.rootId === root.id && <p role="alert" className="ml-5 px-2 py-1 text-xs text-red-400">{creationError.message}</p>}
+          {creationError?.rootId === root.id && <p role="alert" className="ml-5 px-2 py-1 text-xs text-diff-del">{creationError.message}</p>}
           {!isCollapsed && <div className="ml-5 mt-0.5">
             {tabs.slice(0, isShowingAll ? undefined : 3).map(tab =>
               <SessionCard key={tab.id} compact session={tab} isActive={activeSessionId === tab.id}
@@ -156,7 +156,7 @@ export default function SessionList() {
                 onClick={() => setActiveSession(tab.id)} onTeleportRequest={setTeleportSession} onDownload={setDownloadSession} />
             )}
             {tabs.length > 3 && <button onClick={() => toggle(setShowAll, root.id)} aria-expanded={isShowingAll}
-              className="px-2 py-1.5 text-xs text-claude-text-secondary hover:text-claude-text">
+              className="px-2 py-1.5 text-[12.5px] text-fg-3 hover:text-fg">
               {isShowingAll ? 'Show less' : `Show more (${tabs.length - 3})`}
             </button>}
           </div>}

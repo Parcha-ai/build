@@ -151,6 +151,8 @@ export default function TaskList({ mode = 'workspace' }: { mode?: 'snapshot' | '
   }, [draggedId, tasks, reorderTasks]);
 
   const pendingCount = tasks.filter(t => t.status !== 'done').length;
+  const totalCount = tasks.length;
+  const doneCount = totalCount - pendingCount;
   const setupTask = setupTaskId ? tasks.find((task) => task.id === setupTaskId) : undefined;
 
   const startFirstTask = useCallback(() => {
@@ -175,33 +177,33 @@ export default function TaskList({ mode = 'workspace' }: { mode?: 'snapshot' | '
 
   if (isSnapshot) {
     const preview = selectTaskPreview(tasks);
-    return <section aria-label="Task preview" className="py-2">
-      <button onClick={openTasksView} title="Open full task list" className="w-full flex items-center gap-2 px-3 pb-1.5 text-left text-[10px] font-bold uppercase tracking-wider text-claude-text-secondary hover:text-claude-text">
-        <ListTodo size={12} className="text-emerald-400" />
-        <span className="flex-1">Linear issues <span className="text-emerald-400">{tasks.length}</span></span>
+    return <section aria-label="Task preview" className="bg-ink-1 py-2.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]">
+      <button onClick={openTasksView} title="Open full task list" className="w-full flex items-center gap-2 px-3 pb-1.5 text-left text-[11px] uppercase tracking-[0.04em] text-fg-4 hover:text-claude-text">
+        <ListTodo size={12} className="text-accent" />
+        <span className="flex-1">Linear issues <span className="text-accent">{tasks.length}</span></span>
         <ChevronRight size={12} />
       </button>
       {preview.map(task => <button key={task.id} onClick={openTasksView} title={task.title} className="w-full flex min-w-0 items-center gap-2 px-3 py-1.5 text-left hover:bg-claude-surface-hover">
-        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${task.status === 'active' ? 'bg-emerald-400' : 'bg-claude-text-secondary'}`} />
-        <span className="truncate text-[11px] text-claude-text">{task.title}</span>
+        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${task.status === 'active' ? 'bg-accent' : 'bg-claude-text-secondary'}`} />
+        <span className="truncate text-[12px] text-fg">{task.title}</span>
       </button>)}
-      {!preview.length && <p className="px-3 py-1 text-[10px] text-claude-text-secondary">{isSyncing ? 'Loading issues…' : !remoteConfigured ? 'Connect Linear in Settings.' : 'No issues outside Backlog or Triage.'}</p>}
-      {remoteError && <p role="alert" className="px-3 text-[10px] text-amber-400">Linear sync needs attention.</p>}
-      <button onClick={openTasksView} className="px-3 pt-1.5 text-[10px] text-emerald-400 hover:underline">Show all issues ({tasks.length})</button>
+      {!preview.length && <p className="px-3 py-1 text-[11px] text-fg-4">{isSyncing ? 'Loading issues…' : !remoteConfigured ? 'Connect Linear in Settings.' : 'No issues outside Backlog or Triage.'}</p>}
+      {remoteError && <p role="alert" className="px-3 text-[10px] text-amber">Linear sync needs attention.</p>}
+      <button onClick={openTasksView} className="px-3 pt-1.5 text-[11px] text-accent hover:underline">Show all issues ({tasks.length})</button>
       {setupTask && <PomodoroSetupDialog task={setupTask} onClose={() => setSetupTaskId(null)} />}
       {!isTasksViewActive && <PomodoroCompletionDialog onPlanNextSlot={setSetupTaskId} onFinishTask={taskId => { void finishTaskAndMoveNext(taskId).catch(() => undefined); }} />}
     </section>;
   }
 
   return (
-    <div className="mb-3">
+    <div className="group/today bg-ink-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)] pt-2.5 pb-2">
       {/* Header */}
       <div className="px-3 py-1.5 flex items-center gap-2">
-        <ListTodo size={12} className="text-emerald-400" />
-        <span className="text-[10px] font-bold text-claude-text-secondary uppercase tracking-wider flex-1">
+        <ListTodo size={12} className="text-accent" />
+        <span className="text-[11px] text-fg-4 uppercase tracking-[0.04em] flex-1">
           Linear issues
           {pendingCount > 0 && (
-            <span className="ml-1.5 text-[9px] text-emerald-400">
+            <span className="ml-1.5 text-[9px] text-accent">
               {pendingCount}
             </span>
           )}
@@ -211,41 +213,46 @@ export default function TaskList({ mode = 'workspace' }: { mode?: 'snapshot' | '
         </button>
         <button
           onClick={startFirstTask}
-          className={`p-0.5 transition-colors ${
+          className={`transition-colors ${
             pomodoroState.status !== 'idle'
-              ? 'text-emerald-400 hover:text-emerald-300'
-              : 'text-claude-text-secondary hover:text-emerald-400'
+              ? 'text-accent hover:text-accent-text'
+              : 'text-fg-5 hover:text-fg-2 opacity-0 group-hover/today:opacity-100'
           }`}
           title={pomodoroState.status === 'idle' ? 'Start first task Pomodoro' : 'Open active focus session'}
         >
-          <Clock3 size={12} />
+          <Clock3 size={11} />
         </button>
         <button
           onClick={() => setIsAdding(true)}
           disabled={!remoteConfigured}
-          className="p-0.5 text-claude-text-secondary hover:text-claude-text transition-colors"
+          className="text-fg-5 hover:text-fg-2 transition-colors opacity-0 group-hover/today:opacity-100"
           title="Create Linear issue"
         >
           <Plus size={12} />
         </button>
+        {totalCount > 0 && (
+          <span className="font-mono text-[11px] text-fg-4 tabular-nums" title={`${pendingCount} remaining`}>
+            {doneCount} / {totalCount}
+          </span>
+        )}
       </div>
 
-      {!remoteConfigured && isLoaded && <div className="px-3 pb-2 text-[11px] text-claude-text-secondary">
+      {!remoteConfigured && isLoaded && <div className="px-3 pb-2 text-[12px] text-fg-secondary">
         Connect Linear to show your assigned issues.
         <button className="ml-1 underline" onClick={() => useUIStore.getState().openSettings('general')}>Connect Linear</button>
       </div>}
-      {remoteError && <p role="alert" className="px-3 pb-2 text-[11px] text-amber-400">Linear sync failed: {remoteError}</p>}
-      {remoteConfigured && !isSyncing && !remoteError && tasks.length === 0 && <p className="px-3 pb-2 text-[11px] text-claude-text-secondary">No open issues assigned to you.</p>}
+      {remoteError && <p role="alert" className="px-3 pb-2 text-[11px] text-amber">Linear sync failed: {remoteError}</p>}
+      {remoteConfigured && !isSyncing && !remoteError && tasks.length === 0 && <p className="px-3 pb-2 text-[12px] text-fg-secondary">No open issues assigned to you.</p>}
 
       {/* Active timer — the same clock is also kept alive in the system menu bar. */}
       {pomodoroState.status !== 'idle' && (
-        <div className="mx-2 mb-1.5 rounded border border-emerald-400/25 bg-emerald-400/5 px-2.5 py-2">
+        <div className="mx-2 mb-1.5 shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)] bg-[rgba(76,154,255,0.08)] px-2.5 py-2">
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => pomodoroState.status === 'paused' ? void resumePomodoro() : void pausePomodoro()}
               disabled={pomodoroState.status === 'completed'}
-              className="text-emerald-400 hover:text-emerald-300 disabled:opacity-30"
+              className="text-accent hover:text-accent-text disabled:opacity-30"
               title={pomodoroState.status === 'paused' ? 'Resume' : 'Pause'}
             >
               {pomodoroState.status === 'paused' ? <Play size={12} /> : <Pause size={12} />}
@@ -256,23 +263,23 @@ export default function TaskList({ mode = 'workspace' }: { mode?: 'snapshot' | '
               className="min-w-0 flex-1 text-left"
               title={pomodoroState.sessionId ? 'Open focus session' : 'Outside Build focus'}
             >
-              <span className="block truncate text-[10px] font-semibold text-claude-text">{pomodoroState.taskTitle}</span>
-              <span className="block truncate text-[9px] text-claude-text-secondary">{pomodoroState.subtaskTitle}</span>
+              <span className="block truncate text-[12px] font-medium text-fg">{pomodoroState.taskTitle}</span>
+              <span className="block truncate text-[11px] text-fg-3">{pomodoroState.subtaskTitle}</span>
             </button>
-            <span className="font-mono text-[12px] font-bold tabular-nums text-emerald-300">
+            <span className="font-mono text-[12px] font-medium tabular-nums text-accent-text">
               {formatPomodoroTime(pomodoroState.remainingSeconds)}
             </span>
             <button
               type="button"
               onClick={() => void stopPomodoro()}
-              className="text-claude-text-secondary hover:text-red-400"
+              className="text-fg-4 hover:text-diff-del"
               title="Stop Pomodoro"
             >
               <StopCircle size={11} />
             </button>
           </div>
           {pomodoroState.external && (
-            <div className="mt-1 text-[8px] uppercase tracking-wider text-amber-300/80">Outside Build · menu bar active</div>
+            <div className="mt-1 text-[10px] uppercase tracking-[0.04em] text-amber/80">Outside Build · menu bar active</div>
           )}
         </div>
       )}
@@ -283,7 +290,7 @@ export default function TaskList({ mode = 'workspace' }: { mode?: 'snapshot' | '
           const isCurrent = task.id === activeTaskId;
 
           return (
-            <div key={task.id} className={`${task.externalParent ? 'ml-4' : ''} ${focusModeEnabled && isCurrent ? 'bg-green-500/5 border-l-2 border-green-500 py-1' : ''}`}>
+            <div key={task.id} className={`${task.externalParent ? 'ml-4' : ''} ${focusModeEnabled && isCurrent ? 'bg-accent/5 border-l-2 border-accent py-1' : ''}`}>
               {task.externalFocusGroup && task.externalFocusGroup !== sortedTasks[index - 1]?.externalFocusGroup && <h3 className="px-3 pt-4 pb-2 text-xs font-semibold text-claude-text-secondary">{getLinearFocusGroupLabel(task)}</h3>}
               {task.externalParent && !sortedTasks.some(parent => parent.id === task.externalParent?.id && parent.externalFocusGroup === task.externalFocusGroup) && (task.externalParent.id !== sortedTasks[index - 1]?.externalParent?.id || task.externalFocusGroup !== sortedTasks[index - 1]?.externalFocusGroup) && <div className="px-3 py-1 text-xs text-claude-text-secondary" title="Parent issue (context)">{task.externalParent.identifier} · {task.externalParent.title}</div>}
               <TaskItem
@@ -313,7 +320,7 @@ export default function TaskList({ mode = 'workspace' }: { mode?: 'snapshot' | '
 
       {/* Inline add input */}
       {isAdding && (
-        <div className="px-2 py-1">
+        <div className="px-2.5 py-1">
           <input
             type="text"
             value={newTaskTitle}
@@ -325,7 +332,7 @@ export default function TaskList({ mode = 'workspace' }: { mode?: 'snapshot' | '
               }
             }}
             placeholder="New Linear issue..."
-            className="w-full bg-transparent text-[11px] font-mono text-claude-text placeholder:text-claude-text-secondary focus:outline-none border-b border-claude-border focus:border-emerald-500"
+            className="w-full bg-transparent text-[12.5px] text-fg placeholder:text-fg-5 focus:outline-none border-b border-line focus:border-accent"
             autoFocus
           />
         </div>
