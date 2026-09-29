@@ -455,7 +455,7 @@ function isMetaHarnessSpeed(value: unknown): value is MetaHarnessSpeed {
 }
 
 function isMetaWorkflowMode(value: unknown): value is MetaWorkflowMode {
-  return value === 'auto' || value === 'single' || value === 'lead-with-delegates' || value === 'sequential' || value === 'dynamic';
+  return value === 'auto' || value === 'single' || value === 'lead-with-delegates' || value === 'sequential' || value === 'dynamic' || value === 'manager-workers';
 }
 
 function isMetaVerificationMode(value: unknown): value is MetaVerificationMode {
@@ -3055,6 +3055,13 @@ class AutoRouterService {
         ...orchestration.stages[0],
         ...routePolicy,
       };
+    }
+    if (routePolicy.workflow === 'manager-workers') {
+      // Native workers remain inside the manager turn. Application-owned
+      // follow-up stages would duplicate their work and bypass integration.
+      orchestration.mode = 'manager-workers';
+      orchestration.stages = orchestration.stages.slice(0, 1);
+      orchestration.handoffPrompt = prePlanLead ? orchestration.handoffPrompt : '';
     }
     const goalObjective = routeOptions.goalObjective?.trim();
 

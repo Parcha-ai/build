@@ -5,6 +5,8 @@ import { useUIStore } from '../../stores/ui.store';
 import { useAudioStore } from '../../stores/audio.store';
 import { useSessionStore } from '../../stores/session.store';
 import ReleaseNotes from '../common/ReleaseNotes';
+import LinearTaskSettings from './LinearTaskSettings';
+import RemoteSettings from './RemoteSettings';
 import {
   getRealtimeVoiceLabel,
   OPENAI_REALTIME_MODEL,
@@ -19,7 +21,7 @@ import { PARABLE_MODE_ID } from '../../../shared/config/parable';
 import { CASCADE_MODE_ID } from '../../../shared/config/cascade';
 import { stripTerminalControlSequences } from '../../../shared/utils/remote-workdir';
 
-type TabId = 'general' | 'autoBuild' | 'parable' | 'agents' | 'releases';
+type TabId = 'general' | 'remotes' | 'autoBuild' | 'parable' | 'agents' | 'releases';
 
 type ProviderStatus = {
   installed?: boolean;
@@ -194,6 +196,7 @@ const WORKFLOW_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'auto', label: 'Auto' },
   { value: 'single', label: 'Single' },
   { value: 'lead-with-delegates', label: 'Lead+' },
+  { value: 'manager-workers', label: 'Manager + workers' },
   { value: 'sequential', label: 'Seq' },
   { value: 'dynamic', label: 'Dyn' },
 ];
@@ -381,6 +384,7 @@ const ApiKeyInput = React.memo(ApiKeyInputComponent);
 
 const TABS: TabConfig[] = [
   { id: 'general', label: 'General', icon: <Settings size={14} /> },
+  { id: 'remotes', label: 'Remotes', icon: <Terminal size={14} /> },
   { id: 'autoBuild', label: 'Auto Build', icon: <Sparkles size={14} /> },
   { id: 'parable', label: 'Parable', icon: <BookOpen size={14} /> },
   { id: 'agents', label: 'Agents', icon: <Bot size={14} /> },
@@ -642,7 +646,6 @@ export default function SettingsDialog() {
         loadSettings(),
       ])
         .then(([anthropicKey, openAiKey, googleKey, appSettings]) => {
-          console.log('[SettingsDialog] Loaded settings:', appSettings);
           setApiKey(anthropicKey || '');
           setOpenaiApiKey(openAiKey || '');
           setGoogleApiKey(googleKey || '');
@@ -841,6 +844,7 @@ export default function SettingsDialog() {
   // Render General Tab
   const renderGeneralTab = () => (
     <div className="space-y-6">
+      <LinearTaskSettings />
       {/* Browser link routing */}
       <div className="space-y-3">
         <div className="flex items-center gap-2">
@@ -1382,6 +1386,11 @@ export default function SettingsDialog() {
       return '';
     };
 
+    const supportsManagerWorkers = (model: string) =>
+      ['Claude', 'Codex', 'Cursor', 'DeepSeek'].includes(getHarnessLabel(model));
+    const managerWorkersUnavailable = (model: string) =>
+      `${getHarnessLabel(model) || 'This harness'} does not support native workers. Choose a Claude, Codex, Cursor, or OpenCode model, or another workflow.`;
+
     const allModelsById = new Map<string, { id: string; name: string; harness: string }>();
     availableModels
       .filter(m => m.id !== 'auto' && m.id !== PARABLE_MODE_ID && m.id !== CASCADE_MODE_ID)
@@ -1556,6 +1565,11 @@ export default function SettingsDialog() {
           <p className="text-[10px] text-claude-text-secondary mb-4">
             Pick the harness/model for each fixed task category. When Auto Build is selected, routing assigns the turn to one of these categories and delegates execution to the selected harness.
           </p>
+          <div className="border border-claude-accent/25 bg-claude-accent/5 p-3 text-xs text-claude-text-secondary">
+            <span className="font-semibold text-claude-text">Manager + workers</span>
+            <p className="mt-1">Choose this workflow under a category’s Workflow and policy settings. The selected model manages the task, delegates work through its harness’s native agents, and integrates their results.</p>
+            <p className="mt-1 text-[10px]">Opt in per category. Supported by Claude Code, Codex, OpenCode, and Cursor’s local SDK. Cursor over SSH or the local CLI, Gemini, Prime, and custom harnesses are unavailable.</p>
+          </div>
         </div>
 
         {/* Cerebras API Key — enables intelligent routing */}
@@ -1687,9 +1701,9 @@ export default function SettingsDialog() {
 
               <details className="ml-[124px] mt-2 text-[10px] text-claude-text-secondary">
                 <summary className="cursor-pointer select-none font-mono uppercase tracking-wider hover:text-claude-text">
-                  Optional policy
+                  Workflow and policy{autoBuildWorkflow[row.id] === 'manager-workers' ? ` · Manager + workers${supportsManagerWorkers(autoBuildModels[row.id]) ? '' : ' (choose a supported model)'}` : ''}
                 </summary>
-                <div className="mt-2 grid grid-cols-[120px_120px_96px] gap-2">
+                <div className="mt-2 grid grid-cols-[minmax(160px,1fr)_120px_96px] gap-2">
                   <label className="space-y-1">
                     <span className="block text-[9px] font-mono uppercase tracking-wider">Workflow</span>
                     <select
@@ -1699,9 +1713,12 @@ export default function SettingsDialog() {
                       title="Workflow mode"
                     >
                       {WORKFLOW_OPTIONS.map(opt => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        <option key={opt.value} value={opt.value} disabled={opt.value === 'manager-workers' && !supportsManagerWorkers(autoBuildModels[row.id])}>
+                          {opt.label}{opt.value === 'manager-workers' && !supportsManagerWorkers(autoBuildModels[row.id]) ? ' (unavailable)' : ''}
+                        </option>
                       ))}
                     </select>
+                    {!supportsManagerWorkers(autoBuildModels[row.id]) && <span className="block text-[10px] leading-relaxed text-amber-300">{managerWorkersUnavailable(autoBuildModels[row.id])}</span>}
                   </label>
                   <label className="space-y-1">
                     <span className="block text-[9px] font-mono uppercase tracking-wider">Verify</span>
@@ -1817,9 +1834,9 @@ export default function SettingsDialog() {
               />
               <details className="text-[10px] text-claude-text-secondary">
                 <summary className="cursor-pointer select-none font-mono uppercase tracking-wider hover:text-claude-text">
-                  Optional policy
+                  Workflow and policy{cat.workflow === 'manager-workers' ? ` · Manager + workers${supportsManagerWorkers(cat.model) ? '' : ' (choose a supported model)'}` : ''}
                 </summary>
-                <div className="mt-2 grid grid-cols-[120px_120px_96px] gap-2">
+                <div className="mt-2 grid grid-cols-[minmax(160px,1fr)_120px_96px] gap-2">
                   <label className="space-y-1">
                     <span className="block text-[9px] font-mono uppercase tracking-wider">Workflow</span>
                     <select
@@ -1829,9 +1846,12 @@ export default function SettingsDialog() {
                       title="Workflow mode"
                     >
                       {WORKFLOW_OPTIONS.map(opt => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        <option key={opt.value} value={opt.value} disabled={opt.value === 'manager-workers' && !supportsManagerWorkers(cat.model)}>
+                          {opt.label}{opt.value === 'manager-workers' && !supportsManagerWorkers(cat.model) ? ' (unavailable)' : ''}
+                        </option>
                       ))}
                     </select>
+                    {!supportsManagerWorkers(cat.model) && <span className="block text-[10px] leading-relaxed text-amber-300">{managerWorkersUnavailable(cat.model)}</span>}
                   </label>
                   <label className="space-y-1">
                     <span className="block text-[9px] font-mono uppercase tracking-wider">Verify</span>
@@ -3084,6 +3104,8 @@ export default function SettingsDialog() {
     switch (activeTab) {
       case 'general':
         return renderGeneralTab();
+      case 'remotes':
+        return <RemoteSettings />;
       case 'autoBuild':
         return renderAutoBuildTab();
       case 'parable':

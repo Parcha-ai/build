@@ -6,7 +6,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { BrowserWindow } from 'electron';
-import type { ParableSubscriptionStatus, ParableVendor, SSHConfig } from '../../shared/types';
+import type { ParableSubscriptionStatus, ParableVendor, SSHConfig, RemoteWorktreeConfig } from '../../shared/types';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 import { REMOTE_DETACHED_BRIDGE_SCRIPT } from './remote-bridge-script';
 import { filterRemoteClaudeEnvironment } from '../utils/remote-claude-env';
@@ -16,6 +16,7 @@ import {
   ensurePinnedMcpRemoteAuthDirectory,
 } from '../utils/mcp-remote-auth';
 import { normalizeRemoteWorkdir } from '../../shared/utils/remote-workdir';
+import { buildRemoteWorktreeCommand, parseRemoteWorktreeResult, type RemoteWorktreeResult } from './remote-worktree';
 
 const ANSI_ESCAPE = String.fromCharCode(27);
 const ANSI_COLOR_CODE_RE = new RegExp(`${ANSI_ESCAPE}\\[[0-9;]*m`, 'g');
@@ -578,6 +579,62 @@ export class SSHService {
     const connectionInfo = this.connections.get(sessionId);
     if (!connectionInfo) throw new Error('SSH connection could not be established.');
     return this.execCommand(connectionInfo.client, command);
+  }
+
+  /** A mutation is issued once; transport errors never trigger a blind retry. */
+  async createRemoteWorktree(
+    sessionId: string,
+    config: SSHConfig,
+    worktree: RemoteWorktreeConfig,
+    onProgress?: (output: string) => void,
+  ): Promise<RemoteWorktreeResult> {
+    const command = buildRemoteWorktreeCommand(config.remoteWorkdir, worktree, sessionId);
+    const client = await this.getConnection(sessionId, config);
+    const output = await new Promise<string>((resolve, reject) => {
+      let settled = false;
+      let channel: ClientChannel | undefined;
+      let stdout = '';
+      let stderr = '';
+      const cleanup = () => {
+        client.off('close', onConnectionError);
+        client.off('error', onConnectionError);
+      };
+      const finish = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        cleanup();
+        if (error) reject(error); else resolve(stdout);
+      };
+      const timer = setTimeout(() => {
+        finish(new Error('Remote worktree creation timed out. Its outcome is uncertain; inspect the repository before retrying.'));
+        channel?.close();
+      }, 120_000);
+      const onConnectionError = () => finish(new Error('SSH disconnected during worktree creation. Inspect the repository before retrying.'));
+      client.once('close', onConnectionError);
+      client.once('error', onConnectionError);
+      client.exec(command, (error, stream) => {
+        if (error) { finish(error); return; }
+        channel = stream;
+        if (settled) { stream.close(); return; }
+        stream.setEncoding('utf8');
+        stream.stderr.setEncoding('utf8');
+        const accept = (text: string, isError: boolean) => {
+          if (isError) stderr += text; else stdout += text;
+          if (stdout.length + stderr.length > 1024 * 1024) {
+            finish(new Error('Remote worktree output exceeded its limit. Inspect the repository before retrying.'));
+            stream.close();
+            return;
+          }
+          onProgress?.(text);
+        };
+        stream.on('data', (data: string) => accept(data, false));
+        stream.stderr.on('data', (data: string) => accept(data, true));
+        stream.once('error', (error: Error) => finish(new Error(`${error.message} Worktree creation may have completed; inspect the repository before retrying.`)));
+        stream.once('close', (code: number | null) => finish(code === 0 ? undefined : new Error(stderr.trim() || `Git worktree creation failed (exit ${code ?? 'unknown'}). Inspect the repository before retrying.`)));
+      });
+    });
+    return parseRemoteWorktreeResult(output);
   }
 
   /**

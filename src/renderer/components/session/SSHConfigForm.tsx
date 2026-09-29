@@ -1,11 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Loader2, CheckCircle, XCircle, Server, Key, Folder, AlertTriangle, Terminal, Settings, Wifi, Wrench, Upload, FolderSearch, Copy } from 'lucide-react';
-import type { SSHConfig, SavedSSHConfig, Session, SSHResumeCandidate } from '../../../shared/types';
+import type { SSHConfig, SavedSSHConfig, Session, SSHResumeCandidate, RemoteWorktreeConfig } from '../../../shared/types';
 import RemoteFileBrowser from './RemoteFileBrowser';
+import SavedRemoteSessionForm from './SavedRemoteSessionForm';
+import { useUIStore } from '../../stores/ui.store';
 
 interface SSHConfigFormProps {
   onBack: () => void;
-  onConnect: (config: SSHConfig, name: string, resumeSessionId?: string) => Promise<void>;
+  onConnect: (config: SSHConfig, name: string, resumeSessionId?: string, worktree?: RemoteWorktreeConfig) => Promise<void>;
+  mode?: 'session' | 'worktree';
+  onManageRemotes?: () => void;
+  onBusyChange?: (busy: boolean) => void;
   // Teleport mode: when provided, shows source session info and teleports instead of creating
   teleportSource?: Session;
   onTeleport?: (config: SSHConfig) => Promise<void>;
@@ -52,8 +57,14 @@ function formatRemoteHarnesses(capabilities?: RemoteCliCapabilities): string {
   return labels.length > 0 ? `Harnesses: ${labels.join(', ')}` : '';
 }
 
-export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTeleport }: SSHConfigFormProps) {
+export default function SSHConfigForm(props: SSHConfigFormProps) {
+  if (props.teleportSource) return <LegacySSHConfigForm {...props} />;
+  return <SavedRemoteSessionForm {...props} onManageRemotes={props.onManageRemotes || (() => useUIStore.getState().openSettings('remotes'))} />;
+}
+
+function LegacySSHConfigForm({ onBack, onConnect, teleportSource, onTeleport, mode = 'session' }: SSHConfigFormProps) {
   const isTeleportMode = !!teleportSource;
+  const isWorktreeMode = mode === 'worktree';
   // Tab state
   const [activeTab, setActiveTab] = useState<TabId>('connection');
   const [isLoading, setIsLoading] = useState(true);
@@ -71,9 +82,18 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
   const [worktreeScript, setWorktreeScript] = useState('');
   const [syncSettings, setSyncSettings] = useState(true);
   const [forwardGitHubCredentials, setForwardGitHubCredentials] = useState(false);
+  const [worktreeBranch, setWorktreeBranch] = useState('');
+  const [worktreeBaseRef, setWorktreeBaseRef] = useState('');
+  const [worktreeRoot, setWorktreeRoot] = useState('~/.build/worktrees');
+  const [showRootBrowser, setShowRootBrowser] = useState(false);
+  const connectionRequest = useRef(0);
+  const connectionIdentity = JSON.stringify([host, port, username, privateKeyPath, passphrase, remoteWorkdir]);
+  const currentConnectionIdentity = useRef(connectionIdentity);
+  currentConnectionIdentity.current = connectionIdentity;
 
   // Status
   const [isTesting, setIsTesting] = useState(false);
+  const [successfulConnectionIdentity, setSuccessfulConnectionIdentity] = useState('');
   const [installingHarness, setInstallingHarness] = useState<keyof RemoteCliCapabilities | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{
@@ -105,7 +125,8 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
     setUsername(saved.username || '');
     setPrivateKeyPath(saved.privateKeyPath || '');
     setRemoteWorkdir(saved.remoteWorkdir || '');
-    setSessionName(saved.sessionName || '');
+    setSessionName(isWorktreeMode ? '' : saved.sessionName || '');
+    setWorktreeRoot(saved.worktreeRoot || '~/.build/worktrees');
     setWorktreeScript(saved.worktreeScript || '');
     setSyncSettings(saved.syncSettings ?? true);
     // This must be an affirmative opt-in. Legacy saved SSH configs predate the
@@ -141,25 +162,37 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
     // An opt-in from one host must never bleed into another while its saved
     // config is loading (or when the new host has no saved config at all).
     setForwardGitHubCredentials(false);
+    setWorktreeRoot('~/.build/worktrees');
+    setWorktreeBranch('');
+    setWorktreeBaseRef('');
+    if (isWorktreeMode) {
+      setRemoteWorkdir('');
+      setSessionName('');
+    }
 
+    let cancelled = false;
     const timeoutId = setTimeout(async () => {
       try {
         const saved = await window.electronAPI.ssh.getHostConfig(key);
-        if (saved) {
+        if (saved && !cancelled) {
           applySavedConfig(saved);
         }
       } catch (error) {
         console.error('Failed to load saved config for host:', error);
       } finally {
-        setAppliedHostKey(key);
+        if (!cancelled) setAppliedHostKey(key);
       }
     }, 600);
 
-    return () => clearTimeout(timeoutId);
+    return () => { cancelled = true; clearTimeout(timeoutId); };
   }, [host, isLoading, appliedHostKey]);
 
   // Reset test result when connection fields change
   useEffect(() => {
+    connectionRequest.current += 1;
+    setIsTesting(false);
+    setSuccessfulConnectionIdentity('');
+    setIsLoadingResumeCandidates(false);
     if (testResult) {
       setTestResult(null);
     }
@@ -177,8 +210,8 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
 
   // Auto-test connection when all required fields are filled
   useEffect(() => {
-    // Don't auto-test while loading saved config or if already testing
-    if (isLoading || isTesting) return;
+    // Retest changed connection details after a debounce; stale results are ignored.
+    if (isLoading || isCreating) return;
 
     // Check if all required fields are filled
     const hasAllFields = host && username && privateKeyPath && remoteWorkdir;
@@ -214,6 +247,9 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
       return;
     }
 
+    const requestId = ++connectionRequest.current;
+    const testedIdentity = connectionIdentity;
+    const isCurrent = () => requestId === connectionRequest.current && testedIdentity === currentConnectionIdentity.current;
     setIsTesting(true);
     setTestResult(null);
 
@@ -228,34 +264,37 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
       };
 
       const result = await window.electronAPI.ssh.testConnection(config);
+      if (!isCurrent()) return;
       setTestResult(result);
+      setSuccessfulConnectionIdentity(result.success ? testedIdentity : '');
 
-      if (result.success && !sessionName && result.hostname) {
-        setSessionName(`SSH: ${result.hostname}`);
+      if (result.success && !isWorktreeMode && !sessionName && result.hostname) {
+        setSessionName((current) => current || `SSH: ${result.hostname}`);
       }
 
-      if (result.success && !isTeleportMode && !worktreeScript.trim()) {
+      if (result.success && !isTeleportMode && !isWorktreeMode && !worktreeScript.trim()) {
         setIsLoadingResumeCandidates(true);
         try {
           const candidates = await window.electronAPI.ssh.listResumeCandidates(config);
-          setResumeCandidates(candidates);
+          if (isCurrent()) setResumeCandidates(candidates);
         } catch (error) {
           console.error('Failed to load SSH resume candidates:', error);
-          setResumeCandidates([]);
+          if (isCurrent()) setResumeCandidates([]);
         } finally {
-          setIsLoadingResumeCandidates(false);
+          if (isCurrent()) setIsLoadingResumeCandidates(false);
         }
       } else {
         setResumeCandidates([]);
       }
     } catch (error) {
+      if (!isCurrent()) return;
       setTestResult({
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error',
       });
       setResumeCandidates([]);
     } finally {
-      setIsTesting(false);
+      if (isCurrent()) setIsTesting(false);
     }
   };
 
@@ -294,7 +333,12 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
   };
 
   const handleCreate = async () => {
-    if (!testResult?.success) {
+    if (isWorktreeMode && (!worktreeBranch.trim() || !worktreeRoot.trim())) {
+      setCreateError('Enter a new branch and a worktree root.');
+      setActiveTab('setup');
+      return;
+    }
+    if (!testResult?.success || successfulConnectionIdentity !== connectionIdentity) {
       setCreateError('Please test the connection first');
       return;
     }
@@ -310,7 +354,7 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
         privateKeyPath,
         remoteWorkdir,
         passphrase: passphrase || undefined,
-        worktreeScript: worktreeScript || undefined,
+        worktreeScript: isWorktreeMode ? undefined : worktreeScript || undefined,
         syncSettings,
         forwardGitHubCredentials,
       };
@@ -326,6 +370,7 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
         worktreeScript,
         syncSettings,
         forwardGitHubCredentials,
+        worktreeRoot,
       });
 
       // In teleport mode, call onTeleport instead of onConnect
@@ -334,8 +379,13 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
       } else {
         await onConnect(
           config,
-          sessionName || `SSH: ${host}`,
-          resumeMode === 'existing' ? selectedResumeSessionId : undefined
+          sessionName.trim() || (isWorktreeMode ? worktreeBranch.trim() : `SSH: ${host}`),
+          !isWorktreeMode && resumeMode === 'existing' ? selectedResumeSessionId : undefined,
+          isWorktreeMode ? {
+            branch: worktreeBranch.trim(),
+            baseRef: worktreeBaseRef.trim() || undefined,
+            rootPath: worktreeRoot.trim(),
+          } : undefined
         );
       }
     } catch (error) {
@@ -348,7 +398,9 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
   const isConnectionValid = host && username && privateKeyPath;
   const isSetupValid = remoteWorkdir;
   const canTest = isConnectionValid && isSetupValid;
-  const canCreate = !!testResult?.success && (resumeMode === 'new' || !!selectedResumeSessionId);
+  const canCreate = !!testResult?.success && successfulConnectionIdentity === connectionIdentity && !isTesting && (isWorktreeMode
+    ? !!worktreeBranch.trim() && !!worktreeRoot.trim()
+    : resumeMode === 'new' || !!selectedResumeSessionId);
 
   const tabs: { id: TabId; label: string; icon: React.ReactNode }[] = [
     { id: 'connection', label: 'Connection', icon: <Wifi size={12} /> },
@@ -358,7 +410,7 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
   // Action button text based on mode
   const actionButtonText = isTeleportMode
     ? (isCreating ? 'TELEPORTING...' : 'TELEPORT')
-    : (isCreating ? 'CREATING...' : 'CREATE SESSION');
+    : (isCreating ? 'CREATING...' : isWorktreeMode ? 'CREATE WORKTREE' : 'CREATE SESSION');
 
   // Show loading spinner while fetching saved config
   if (isLoading) {
@@ -371,7 +423,7 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
   }
 
   return (
-    <div className="flex flex-col h-full">
+    <fieldset disabled={isCreating} className="flex flex-col h-full min-w-0">
       {/* Teleport Source Info */}
       {isTeleportMode && teleportSource && (
         <div className="mb-3 p-3 bg-cyan-500/10 border border-cyan-500/30" style={{ borderRadius: 0 }}>
@@ -505,7 +557,7 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
             {/* Remote Working Directory */}
             <div>
               <label className="block text-[10px] font-bold mb-1 text-claude-text-secondary" style={{ letterSpacing: '0.1em' }}>
-                REMOTE WORKING DIRECTORY
+                {isWorktreeMode ? 'SOURCE REPOSITORY' : 'REMOTE WORKING DIRECTORY'}
               </label>
               <div className="flex gap-2">
                 <div className="flex-1 relative">
@@ -533,8 +585,30 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
                   <FolderSearch size={14} className="text-claude-text-secondary" />
                 </button>
               </div>
-              <p className="text-[9px] text-claude-text-secondary mt-1">Where remote harnesses will execute tools</p>
+              <p className="text-[9px] text-claude-text-secondary mt-1">{isWorktreeMode ? 'Existing Git repository on the remote server' : 'Where remote harnesses will execute tools'}</p>
             </div>
+
+            {isWorktreeMode && (
+              <div className="space-y-3 border border-claude-border p-3 bg-claude-bg/40">
+                <div>
+                  <label htmlFor="remote-worktree-branch" className="block text-[10px] font-bold mb-1 text-claude-text-secondary tracking-wider">NEW BRANCH</label>
+                  <input id="remote-worktree-branch" value={worktreeBranch} onChange={(event) => setWorktreeBranch(event.target.value)} placeholder="aj/my-feature" className="w-full px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-claude-accent bg-claude-bg border border-claude-border text-claude-text" />
+                </div>
+                <div>
+                  <label htmlFor="remote-worktree-base" className="block text-[10px] font-bold mb-1 text-claude-text-secondary tracking-wider">START FROM <span className="font-normal opacity-60">(optional)</span></label>
+                  <input id="remote-worktree-base" value={worktreeBaseRef} onChange={(event) => setWorktreeBaseRef(event.target.value)} placeholder="HEAD" className="w-full px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-claude-accent bg-claude-bg border border-claude-border text-claude-text" />
+                  <p className="text-[9px] text-claude-text-secondary mt-1">Branch, tag, or commit. Defaults to the source repository's current commit.</p>
+                </div>
+                <div>
+                  <label htmlFor="remote-worktree-root" className="block text-[10px] font-bold mb-1 text-claude-text-secondary tracking-wider">WORKTREE ROOT</label>
+                  <div className="flex gap-2">
+                    <input id="remote-worktree-root" value={worktreeRoot} onChange={(event) => setWorktreeRoot(event.target.value)} placeholder="~/.build/worktrees" className="w-full min-w-0 px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-claude-accent bg-claude-bg border border-claude-border text-claude-text" />
+                    <button type="button" disabled={!isConnectionValid} onClick={() => setShowRootBrowser(true)} title="Browse worktree root" aria-label="Browse worktree root" className="px-3 py-1.5 bg-claude-surface border border-claude-border hover:bg-claude-surface-hover disabled:opacity-30"><FolderSearch size={14} /></button>
+                  </div>
+                  <p className="text-[9px] text-claude-text-secondary mt-1">A new checkout will be created inside this folder. Saved for this host.</p>
+                </div>
+              </div>
+            )}
 
             {/* Session Name */}
             <div>
@@ -545,14 +619,14 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
                 type="text"
                 value={sessionName}
                 onChange={(e) => setSessionName(e.target.value)}
-                placeholder="Auto-generated from hostname"
+                placeholder={isWorktreeMode ? 'Use the new branch name' : 'Auto-generated from hostname'}
                 className="w-full px-3 py-1.5 text-sm focus:outline-none focus:border-claude-accent bg-claude-bg border border-claude-border text-claude-text"
                 style={{ borderRadius: 0 }}
               />
             </div>
 
             {/* Worktree Setup Script */}
-            <div>
+            {!isWorktreeMode && <div>
               <label className="block text-[10px] font-bold mb-1 text-claude-text-secondary" style={{ letterSpacing: '0.1em' }}>
                 SETUP SCRIPT <span className="font-normal opacity-60">(optional)</span>
               </label>
@@ -584,7 +658,7 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
                 </button>
               </div>
               <p className="text-[9px] text-claude-text-secondary mt-1">Runs before the agent starts (e.g., clone repo, create worktree)</p>
-            </div>
+            </div>}
 
             {/* Sync Settings */}
             <div className="flex items-center gap-2 py-1">
@@ -620,7 +694,7 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
               </label>
             </div>
 
-            {!isTeleportMode && (
+            {!isTeleportMode && !isWorktreeMode && (
               <div>
                 <label className="block text-[10px] font-bold mb-1 text-claude-text-secondary" style={{ letterSpacing: '0.1em' }}>
                   EXISTING SESSION
@@ -844,6 +918,15 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
       )}
 
       {/* Remote Directory Browser Dialog (for working directory) */}
+      {showRootBrowser && (
+        <RemoteFileBrowser
+          sshConfig={{ host, port: parseInt(port) || 22, username, privateKeyPath, passphrase, remoteWorkdir: remoteWorkdir || '~' }}
+          initialPath={worktreeRoot || '~'}
+          directoryMode
+          onSelect={(selectedPath) => { setWorktreeRoot(selectedPath); setShowRootBrowser(false); }}
+          onClose={() => setShowRootBrowser(false)}
+        />
+      )}
       {showDirBrowser && (
         <RemoteFileBrowser
           sshConfig={{
@@ -863,6 +946,6 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
           onClose={() => setShowDirBrowser(false)}
         />
       )}
-    </div>
+    </fieldset>
   );
 }

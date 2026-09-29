@@ -3,12 +3,17 @@ import type { FocusTask } from '../../shared/types';
 class LinearTaskService {
   private configured = false;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private removeListeners: (() => void) | null = null;
   async configure(apiKey: string, team: string): Promise<{ teamId: string; teamKey: string; teamName: string }> {
     const result = await window.electronAPI.tasks.configure(apiKey, team);
     this.configured = true;
     return result;
   }
   isConfigured(): boolean { return this.configured; }
+  async clearConfiguration(): Promise<void> {
+    this.configured = false;
+    await window.electronAPI.tasks.disconnect();
+  }
   listTasks(): Promise<FocusTask[]> { return window.electronAPI.tasks.list(); }
   createTask(title: string): Promise<FocusTask> { return window.electronAPI.tasks.create(title); }
   updateTask(task: FocusTask, updates: Partial<FocusTask>): Promise<FocusTask> { return window.electronAPI.tasks.update(task, updates); }
@@ -19,11 +24,22 @@ class LinearTaskService {
   deleteStep(taskId: string, stepId: string): Promise<void> { return window.electronAPI.tasks.deleteStep(taskId, stepId); }
   subscribe(onChange: () => void): void {
     if (this.pollTimer) clearInterval(this.pollTimer);
+    this.removeListeners?.();
     this.pollTimer = setInterval(onChange, 30_000);
+    window.addEventListener('focus', onChange);
+    window.addEventListener('online', onChange);
+    const unsubscribeChanges = window.electronAPI.tasks.onChanged?.(onChange);
+    this.removeListeners = () => {
+      window.removeEventListener('focus', onChange);
+      window.removeEventListener('online', onChange);
+      unsubscribeChanges?.();
+    };
   }
   disconnect(): void {
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = null;
+    this.removeListeners?.();
+    this.removeListeners = null;
     this.configured = false;
     void window.electronAPI.tasks.disconnect();
   }

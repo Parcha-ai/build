@@ -1,3 +1,4 @@
+import { preservedProjectName } from './session-project-name';
 import { EventEmitter } from 'events';
 import Store from 'electron-store';
 import { CachedStore } from '../cached-store';
@@ -108,6 +109,7 @@ export class SessionService extends EventEmitter {
             session.name = `${host}:${folderName}`;
           }
         }
+        session.projectName = preservedProjectName(session, true);
         this.discoveredSessionsCache.set(session.id, session);
       });
       if (retained.length < persistedSessions.length) {
@@ -285,6 +287,7 @@ Only return the title, nothing else.`
     const session: Session = {
       id: sessionId,
       name: config.name,
+      projectName: config.name,
       repoPath,
       worktreePath: repoPath, // Will use cloned repo directly (no separate worktree for GitHub clones)
       branch: config.branch,
@@ -396,11 +399,16 @@ Only return the title, nothing else.`
   async getSession(sessionId: string): Promise<Session | null> {
     // Check store first (for manually created sessions)
     const storedSession = this.store.get(`sessions.${sessionId}`) as Session | undefined;
-    if (storedSession) return storedSession;
+    if (storedSession) {
+      const projectName = preservedProjectName(storedSession);
+      if (projectName && !storedSession.projectName) this.store.set(`sessions.${sessionId}.projectName`, projectName);
+      return { ...storedSession, ...(projectName ? { projectName } : {}) };
+    }
 
     // Check discovered sessions cache
     if (this.discoveredSessionsCache.has(sessionId)) {
-      return this.discoveredSessionsCache.get(sessionId)!;
+      const discovered = this.discoveredSessionsCache.get(sessionId)!;
+      return { ...discovered, projectName: preservedProjectName(discovered, true) };
     }
 
     // If cache is stale, refresh discovery and check again
@@ -673,6 +681,10 @@ Only return the title, nothing else.`
     return Object.values(sessions)
       .filter(s => s.name && s.repoPath)
       .map(s => {
+        // Capture the saved Build label before applying chat-title overlays.
+        const projectName = preservedProjectName(s);
+        if (projectName && !s.projectName) this.store.set(`sessions.${s.id}.projectName`, projectName);
+        s = { ...s, ...(projectName ? { projectName } : {}) };
         const manualName = s.manualName?.replace(/\s+/g, ' ').trim();
         if (manualName) {
           return { ...s, name: manualName };
@@ -830,6 +842,7 @@ Only return the title, nothing else.`
               const session: Session = {
                 id: sessionId,
                 name: displayName,
+                projectName: path.basename(actualPath),
                 repoPath: actualPath,
                 worktreePath: actualPath,
                 branch,

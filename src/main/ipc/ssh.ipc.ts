@@ -12,6 +12,9 @@ import { IPC_CHANNELS } from '../../shared/constants/channels';
 import { sshService } from '../services/ssh.service';
 import type { SSHConfig, Session, SavedSSHConfig, DownloadSessionConfig, SSHResumeCandidate } from '../../shared/types';
 import { normalizeRemoteWorkdir } from '../../shared/utils/remote-workdir';
+import type { RemoteWorktreeConfig, RemoteProfile } from '../../shared/types';
+import { validateRemoteWorktreeConfig } from '../services/remote-worktree';
+import { migrateRemoteProfiles, sanitizeRemoteProfile } from '../services/remote-profiles';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const sessionStore: any = new CachedStore({ name: getSessionStoreName() });
@@ -196,12 +199,19 @@ export function registerSSHHandlers(ipcMain: IpcMain): void {
         sshConfig: SSHConfig;
         resumeSessionId?: string;
         parentSessionId?: string;
+        worktree?: RemoteWorktreeConfig;
       }
     ) => {
       console.log('[SSH IPC] Creating SSH session:', data.name);
 
       try {
         const sessionId = uuid();
+        if (data.worktree) {
+          if (data.resumeSessionId || data.sshConfig.worktreeScript?.trim()) {
+            throw new Error('A new remote Git worktree cannot also resume a session or run a worktree script.');
+          }
+          validateRemoteWorktreeConfig(data.sshConfig.remoteWorkdir, data.worktree, sessionId);
+        }
         const normalizedRemoteWorkdir = normalizeRemoteWorkdir(data.sshConfig.remoteWorkdir) || '~';
         const sshConfig = {
           ...data.sshConfig,
@@ -214,10 +224,11 @@ export function registerSSHHandlers(ipcMain: IpcMain): void {
         const defaultName = `${sshConfig.host}:${folderPath}`;
         const session: Session = {
           id: sessionId,
-          name: data.name || defaultName,
+          name: data.name || data.worktree?.branch || defaultName,
+          ...(!data.parentSessionId ? { projectName: data.name || data.worktree?.branch || defaultName } : {}),
           repoPath: normalizedRemoteWorkdir, // Remote path
           worktreePath: normalizedRemoteWorkdir,
-          branch: 'main', // We could detect this via SSH if needed
+          branch: data.worktree?.branch || 'main',
           sshConfig,
           status: 'creating',
           ports: { web: 0, api: 0, debug: 0 },
@@ -272,6 +283,29 @@ export function registerSSHHandlers(ipcMain: IpcMain): void {
           try {
           await sshService.connect(sessionId, sshConfig);
             sendSetupProgress(sessionId, 'running', 'Connected to remote host');
+            if (!sessionStore.get(`sessions.${sessionId}`)) {
+              sshService.disconnect(sessionId);
+              return;
+            }
+
+            if (data.worktree) {
+              sendSetupProgress(sessionId, 'running', 'Creating remote Git worktree...');
+              const created = await sshService.createRemoteWorktree(
+                sessionId, sshConfig, data.worktree,
+                (output) => sendSetupProgress(sessionId, 'running', undefined, output),
+              );
+              session.repoPath = created.repositoryPath;
+              session.parentRepoPath = created.repositoryPath;
+              session.worktreePath = created.workingDirectory;
+              session.branch = created.branch;
+              session.isWorktree = true;
+              sshConfig.remoteWorkdir = created.workingDirectory;
+              // Persist the created checkout before optional settings work.
+              if (sessionStore.get(`sessions.${sessionId}`)) {
+                sessionStore.set(`sessions.${sessionId}`, session);
+              }
+              sendSetupProgress(sessionId, 'running', `Worktree created: ${created.workingDirectory}`);
+            }
 
             if (sshConfig.worktreeScript || sshConfig.syncSettings !== false) {
               console.log('[SSH IPC] Running pre-session setup...');
@@ -287,19 +321,23 @@ export function registerSSHHandlers(ipcMain: IpcMain): void {
               if (!setupResult.success) {
                 console.error('[SSH IPC] Pre-session setup failed:', setupResult.error);
                 session.status = 'error';
-                session.errorMessage = setupResult.error;
-                sendSetupProgress(sessionId, 'error', undefined, undefined, setupResult.error);
+                session.errorMessage = session.isWorktree
+                  ? `${setupResult.error || 'Settings setup failed.'} The worktree was preserved at ${session.worktreePath} on branch ${session.branch}.`
+                  : setupResult.error;
+                sendSetupProgress(sessionId, 'error', undefined, undefined, session.errorMessage);
               } else {
                 if (setupResult.workingDirectory) {
                   console.log('[SSH IPC] Updating session worktreePath to:', setupResult.workingDirectory);
                   const workingDirectory = normalizeRemoteWorkdir(setupResult.workingDirectory);
                   session.worktreePath = workingDirectory;
-                  session.repoPath = workingDirectory;
+                  // Structured worktrees retain their canonical source repo;
+                  // setup changes the checkout cwd, not the repository identity.
+                  if (!data.worktree) session.repoPath = workingDirectory;
                   if (session.sshConfig) {
                     session.sshConfig.remoteWorkdir = workingDirectory;
                   }
                   const folderPath2 = getPathTail(workingDirectory, 2);
-                  session.name = `${sshConfig.host}:${folderPath2}`;
+                  if (!data.name && !data.worktree) session.name = `${sshConfig.host}:${folderPath2}`;
                 }
                 if (setupResult.setupOutput) {
                   session.setupOutput = setupResult.setupOutput;
@@ -320,12 +358,20 @@ export function registerSSHHandlers(ipcMain: IpcMain): void {
           } catch (connError) {
             console.error('[SSH IPC] Failed to establish SSH connection:', connError);
             session.status = 'error';
-            session.errorMessage = connError instanceof Error ? connError.message : 'Connection failed';
+            const detail = connError instanceof Error ? connError.message : 'Connection failed';
+            session.errorMessage = session.isWorktree
+              ? `${detail} The worktree was preserved at ${session.worktreePath} on branch ${session.branch}.`
+              : detail;
             sendSetupProgress(sessionId, 'error', undefined, undefined, session.errorMessage);
           } finally {
             session.updatedAt = new Date();
-            sessionStore.set(`sessions.${sessionId}`, session);
-            broadcastStatus();
+            // A deletion during setup must not resurrect the session record.
+            if (sessionStore.get(`sessions.${sessionId}`)) {
+              sessionStore.set(`sessions.${sessionId}`, session);
+              broadcastStatus();
+            } else {
+              sshService.disconnect(sessionId);
+            }
             console.log('[SSH IPC] SSH session setup finished:', sessionId, 'status:', session.status);
           }
         })();
@@ -402,6 +448,32 @@ export function registerSSHHandlers(ipcMain: IpcMain): void {
   );
 
   const normalizeHostKey = (host: string) => host.trim().toLowerCase();
+
+  // Existence, including an empty list, marks migration complete. Deleting a
+  // profile must not resurrect it from the legacy last-used configuration.
+  const readRemotes = (): RemoteProfile[] => {
+    const saved = settingsStore.get('remoteProfiles') as RemoteProfile[] | undefined;
+    if (Array.isArray(saved)) return saved;
+    const migrated = migrateRemoteProfiles(
+      settingsStore.get('sshConfigsByHost') as Record<string, SavedSSHConfig> | undefined,
+      settingsStore.get('lastSSHConfig') as SavedSSHConfig | undefined,
+    );
+    settingsStore.set('remoteProfiles', migrated);
+    return migrated;
+  };
+  ipcMain.handle(IPC_CHANNELS.SSH_LIST_REMOTES, async () => readRemotes());
+  ipcMain.handle(IPC_CHANNELS.SSH_SAVE_REMOTE, async (_event, value: Partial<RemoteProfile>) => {
+    if (!value || typeof value !== 'object') throw new Error('Invalid remote settings.');
+    const remotes = readRemotes();
+    if (value.id && !remotes.some(remote => remote.id === value.id)) throw new Error('This remote was removed. Reload Settings before editing it.');
+    const remote = sanitizeRemoteProfile(value, value.id || uuid());
+    settingsStore.set('remoteProfiles', [...remotes.filter(item => item.id !== remote.id), remote]);
+    return remote;
+  });
+  ipcMain.handle(IPC_CHANNELS.SSH_DELETE_REMOTE, async (_event, id: string) => {
+    if (typeof id !== 'string' || !id) throw new Error('Invalid remote identifier.');
+    settingsStore.set('remoteProfiles', readRemotes().filter(remote => remote.id !== id));
+  });
 
   /**
    * Get the last-used SSH configuration for a specific host.
@@ -563,6 +635,7 @@ export function registerSSHHandlers(ipcMain: IpcMain): void {
         const newSession: Session = {
           id: newSessionId,
           name: `${data.destinationConfig.host}:${folderPath}`,
+          projectName: sourceSession.projectName || `${data.destinationConfig.host}:${folderPath}`,
           repoPath: finalWorkdir,
           worktreePath: finalWorkdir,
           branch: sourceSession.branch || 'main',
@@ -890,6 +963,7 @@ export function registerSSHHandlers(ipcMain: IpcMain): void {
         const newSession: Session = {
           id: newSessionId,
           name: config.sessionName,
+          projectName: config.sessionName,
           repoPath: config.localRepoPath,
           worktreePath: worktreePath,
           branch: targetBranch,

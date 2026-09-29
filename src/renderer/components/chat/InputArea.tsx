@@ -638,8 +638,9 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   const autoRouteScope = autoRouteDecision
     ? autoRouteDecision.categoryLabel || autoRouteDecision.categoryId || autoRouteDecision.tier
     : undefined;
+  const isManagerWorkersActive = isAutoRouteActive && autoRouteDecision?.orchestration?.mode === 'manager-workers';
   const modelButtonTitle = isSending && actualActiveModelLabel
-    ? `Using ${actualActiveModelLabel}${isAutoRouteActive && autoRouteDecision && autoRouteScope ? `. Auto Build scope: ${autoRouteDecision.domain && autoRouteDecision.domain !== 'general' ? `${autoRouteScope}:${autoRouteDecision.domain}` : autoRouteScope}` : ''}`
+    ? `Using ${actualActiveModelLabel}${isManagerWorkersActive ? ". Manager + workers" : ""}${isAutoRouteActive && autoRouteDecision && autoRouteScope ? `. Auto Build scope: ${autoRouteDecision.domain && autoRouteDecision.domain !== 'general' ? `${autoRouteScope}:${autoRouteDecision.domain}` : autoRouteScope}` : ''}`
     : `${currentModelInfo.description || selectedModelLabel} (click to change)`;
 
   // Load available models on mount
@@ -2286,6 +2287,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
             ) : (
               <span className="font-mono">{isSending && actualActiveModelLabel ? actualActiveModelLabel : selectedModelLabel}</span>
             )}
+            {isManagerWorkersActive && <span className="shrink-0 text-[9px] text-purple-300">Manager + workers</span>}
           </button>
           {showModelDropdown && (() => {
             // Two-level menu: Harness → Models

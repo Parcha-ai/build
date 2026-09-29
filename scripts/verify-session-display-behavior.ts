@@ -103,7 +103,7 @@ const hiddenRoot = session({
   tabHidden: true,
 });
 assert.equal(getFirstVisibleTabSession(secondFork, [secondFork, firstFork, hiddenRoot]).id, firstFork.id);
-assert.equal(getSidebarSessionDisplayName(secondFork, [secondFork, firstFork, hiddenRoot]), 'First Fork');
+assert.equal(getSidebarSessionDisplayName(secondFork, [secondFork, firstFork, hiddenRoot]), 'root-name');
 
 const renamedRoot = session({
   ...hiddenRoot,

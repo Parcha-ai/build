@@ -2,9 +2,10 @@ import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X, Search, Loader2, GitBranch, Lock, Globe, Folder, Github, Zap, ChevronDown, AlertTriangle, Edit3, Eye, FileText, Terminal as TerminalIcon, Server } from 'lucide-react';
 import { useAuthStore } from '../../stores/auth.store';
+import { useUIStore } from '../../stores/ui.store';
 import { cloneSupplementalMessages, useSessionStore } from '../../stores/session.store';
 import SSHConfigForm from './SSHConfigForm';
-import type { GitHubRepo, SSHConfig } from '../../../shared/types';
+import type { GitHubRepo, SSHConfig, RemoteWorktreeConfig } from '../../../shared/types';
 
 interface NewSessionDialogProps {
   isOpen: boolean;
@@ -105,7 +106,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
   const { repos, loadRepos } = useAuthStore();
   const { createSession, setActiveSession, addSession } = useSessionStore();
 
-  const [step, setStep] = useState<'source' | 'repo' | 'folder' | 'config' | 'teleport' | 'ssh-config' | 'openclaw-config'>('source');
+  const [step, setStep] = useState<'source' | 'repo' | 'folder' | 'config' | 'teleport' | 'ssh-config' | 'ssh-worktree' | 'openclaw-config'>('source');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRepo, setSelectedRepo] = useState<GitHubRepo | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<string>('');
@@ -290,7 +291,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
     );
   }, [availableBranches, branchFilter]);
 
-  const handleSelectSource = (source: 'github' | 'local' | 'teleport' | 'ssh' | 'openclaw') => {
+  const handleSelectSource = (source: 'github' | 'local' | 'teleport' | 'ssh' | 'remote-worktree' | 'openclaw') => {
     if (source === 'github') {
       setRepoListError(null);
       setStep('repo');
@@ -298,6 +299,8 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
       setStep('teleport');
     } else if (source === 'ssh') {
       setStep('ssh-config');
+    } else if (source === 'remote-worktree') {
+      setStep('ssh-worktree');
     } else if (source === 'openclaw') {
       setStep('openclaw-config');
     } else {
@@ -429,7 +432,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
     }
   };
 
-  const handleSSHConnect = async (sshConfig: SSHConfig, name: string, resumeSessionId?: string) => {
+  const handleSSHConnect = async (sshConfig: SSHConfig, name: string, resumeSessionId?: string, worktree?: RemoteWorktreeConfig) => {
     setIsCreating(true);
     setCreateError(null);
 
@@ -438,6 +441,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
         name,
         sshConfig,
         resumeSessionId,
+        worktree,
       });
 
       if (session) {
@@ -607,7 +611,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
   };
 
   return (
-    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && handleClose()}>
+    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && !isCreating && handleClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/50" />
         <Dialog.Content
@@ -625,11 +629,13 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
               {step === 'folder' && 'SELECT FOLDER'}
               {step === 'config' && 'CONFIGURE SESSION'}
               {step === 'teleport' && 'TELEPORT SESSION'}
-              {step === 'ssh-config' && 'SSH REMOTE SESSION'}
+              {step === 'ssh-config' && 'REMOTE SESSION'}
+              {step === 'ssh-worktree' && 'REMOTE WORKTREE'}
               {step === 'openclaw-config' && 'CONNECT Q'}
             </Dialog.Title>
             <Dialog.Close asChild>
               <button
+                disabled={isCreating}
                 className="p-1 hover:bg-claude-bg transition-colors text-claude-text-secondary"
                 style={{ borderRadius: 0 }}
               >
@@ -639,7 +645,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
           </div>
 
           {/* Content */}
-          <div className="p-4">
+          <div className="p-4 max-h-[80vh] overflow-y-auto">
             {/* Live setup progress — shown for ANY step while creating (SSH, dev, teleport) */}
             {isCreating && (
               <div className="p-3 mb-4 bg-claude-bg border border-claude-border">
@@ -723,11 +729,27 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                       </div>
                       <div className="flex-1">
                         <h4 className="text-sm font-bold text-claude-text mb-1">
-                          Remote SSH Server
+                          Remote Session
                         </h4>
                         <p className="text-xs text-claude-text-secondary">
-                          Connect to a remote machine via SSH
+                          Start a session on a saved remote
                         </p>
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => handleSelectSource('remote-worktree')}
+                    className="w-full p-4 text-left hover:bg-claude-bg transition-colors border border-claude-border group"
+                    style={{ borderRadius: 0 }}
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="p-2 bg-claude-bg group-hover:bg-claude-surface transition-colors">
+                        <GitBranch size={20} className="text-blue-400" />
+                      </div>
+                      <div className="flex-1">
+                        <h4 className="text-sm font-bold text-claude-text mb-1">Remote Worktree</h4>
+                        <p className="text-xs text-claude-text-secondary">Start a new branch in a separate checkout on your SSH server</p>
                       </div>
                     </div>
                   </button>
@@ -799,10 +821,14 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                   )}
                 </div>
               </>
-            ) : step === 'ssh-config' ? (
+            ) : step === 'ssh-config' || step === 'ssh-worktree' ? (
               <SSHConfigForm
+                key={step}
+                mode={step === 'ssh-worktree' ? 'worktree' : 'session'}
                 onBack={() => setStep('source')}
                 onConnect={handleSSHConnect}
+                onManageRemotes={() => { handleClose(); useUIStore.getState().openSettings('remotes'); }}
+                onBusyChange={setIsCreating}
               />
             ) : step === 'openclaw-config' ? (
               <>
@@ -1545,7 +1571,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
           </div>
 
           {/* Footer - hide for ssh-config as it has its own footer */}
-          {step !== 'ssh-config' && (
+          {step !== 'ssh-config' && step !== 'ssh-worktree' && (
           <div className="flex items-center justify-between p-4 border-t border-claude-border">
             {step === 'config' && !initialPath && (
               <button

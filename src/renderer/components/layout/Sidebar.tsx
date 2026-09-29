@@ -42,7 +42,7 @@ export default function Sidebar() {
         style={{ width: sidebarWidth, minWidth: sidebarWidth, maxWidth: sidebarWidth }}
       >
       {/* Task List — above everything */}
-      <div className="max-h-[200px] flex-none overflow-hidden border-b border-claude-border">
+      <div className="flex-none border-b border-claude-border">
         <TaskList mode="snapshot" />
       </div>
 

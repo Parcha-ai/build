@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { v4 as uuid } from 'uuid';
-import type { AppSettings, FocusTask, FocusSubtask, PomodoroState } from '../../shared/types';
+import type { AppSettings, FocusTask, PomodoroState } from '../../shared/types';
+
+import { linearTaskService } from '../services/linear-task.service';
 
 export interface PomodoroSlotPlan {
   sessionId?: string;
@@ -22,6 +24,10 @@ interface TaskState {
   activeTaskId: string | null;
   pomodoroState: PomodoroState;
   isLoaded: boolean;
+  remoteConfigured: boolean;
+  remoteError: string | null;
+  isSyncing: boolean;
+  refreshTasks: () => Promise<void>;
 
   loadTasks: () => Promise<void>;
   addTask: (title: string) => Promise<void>;
@@ -45,173 +51,202 @@ interface TaskState {
 
 const persistTasks = async (tasks: FocusTask[], extras?: Record<string, unknown>) => {
   await window.electronAPI.settings.set({
-    focusTasks: tasks,
+    linearTaskCache: tasks,
     ...extras,
   });
 };
 
-export const useTaskStore = create<TaskState>((set, get) => ({
+let taskOperationQueue: Promise<unknown> = Promise.resolve();
+let configuredIdentity = '';
+let subscribed = false;
+let pendingRefresh: Promise<void> | null = null;
+let cachedTaskMetadata = new Map<string, Partial<FocusTask>>();
+
+function serializeTaskOperation<T>(operation: () => Promise<T>): Promise<T> {
+  const next = taskOperationQueue.then(operation, operation);
+  taskOperationQueue = next.catch(() => undefined);
+  return next;
+}
+
+const isLinearTask = (task: FocusTask): boolean => Boolean(task.externalIdentifier && task.externalUrl);
+const localMetadata = (task: FocusTask): Partial<FocusTask> => ({ sessionId: task.sessionId, pomodoroExternal: task.pomodoroExternal });
+
+export const useTaskStore = create<TaskState>((set, get) => {
+  const configure = async (force = false): Promise<AppSettings> => {
+    const settings = await window.electronAPI.settings.get() as AppSettings;
+    const key = settings.linearApiKey?.trim();
+    if (!key || settings.linearTasksEnabled === false) {
+      const needsDisconnect = Boolean(configuredIdentity || linearTaskService.isConfigured());
+      configuredIdentity = '';
+      cachedTaskMetadata.clear();
+      set({ remoteConfigured: false, tasks: [], activeTaskId: null, focusModeEnabled: false });
+      if (needsDisconnect) await linearTaskService.clearConfiguration();
+      throw new Error('Connect Linear in Settings to see your assigned issues.');
+    }
+    const identity = JSON.stringify([key, settings.linearTeam || '']);
+    if (force || identity !== configuredIdentity || !linearTaskService.isConfigured()) {
+      // A newly connected account must never inherit another account's cache.
+      if (configuredIdentity !== identity) {
+        if (configuredIdentity) cachedTaskMetadata.clear();
+        set({ tasks: [] });
+      }
+      set({ remoteConfigured: false });
+      await linearTaskService.configure(key, settings.linearTeam || '');
+      configuredIdentity = identity;
+    }
+    set({ remoteConfigured: true });
+    return settings;
+  };
+
+  const refresh = async (): Promise<void> => {
+    const remoteTasks = await linearTaskService.listTasks();
+    const old = new Map(get().tasks.map(task => [task.id, task]));
+    const tasks = remoteTasks.map(task => ({ ...task, ...(old.has(task.id) ? localMetadata(old.get(task.id)!) : cachedTaskMetadata.get(task.id) || {}) }));
+    cachedTaskMetadata = new Map(tasks.map(task => [task.id, localMetadata(task)]));
+    const activeTaskId = tasks.some(task => task.id === get().activeTaskId) ? get().activeTaskId : null;
+    set({ tasks, activeTaskId, focusModeEnabled: Boolean(activeTaskId && get().focusModeEnabled) });
+    await persistTasks(tasks, { focusModeActiveTaskId: activeTaskId, focusModeEnabled: Boolean(activeTaskId && get().focusModeEnabled) });
+  };
+
+  const remoteOperation = (operation: () => Promise<void>, reject = true): Promise<void> => serializeTaskOperation(async () => {
+    set({ isSyncing: true, remoteError: null });
+    try {
+      await configure();
+      await operation();
+    } catch (error) {
+      set({ remoteError: error instanceof Error ? error.message : String(error) });
+      if (reject) throw error;
+    } finally {
+      set({ isSyncing: false, isLoaded: true });
+    }
+  });
+
+  const requireTask = (id: string): FocusTask => {
+    const task = get().tasks.find(candidate => candidate.id === id && isLinearTask(candidate));
+    if (!task) throw new Error('This Linear issue is no longer in your assigned list. Refresh and try again.');
+    return task;
+  };
+
+  return {
   tasks: [],
   focusModeEnabled: false,
   activeTaskId: null,
   pomodoroState: DEFAULT_POMODORO_STATE,
   isLoaded: false,
+  remoteConfigured: false,
+  remoteError: null,
+  isSyncing: false,
 
   loadTasks: async () => {
-    const [settings, pomodoroState] = await Promise.all([
-      window.electronAPI.settings.get(),
-      window.electronAPI.pomodoro.getState(),
-    ]);
-    const appSettings = settings as AppSettings;
-    set({
-      tasks: appSettings.focusTasks || [],
-      focusModeEnabled: appSettings.focusModeEnabled || false,
-      activeTaskId: appSettings.focusModeActiveTaskId || null,
-      pomodoroState,
-      isLoaded: true,
+    if (!subscribed) {
+      subscribed = true;
+      linearTaskService.subscribe(() => { void get().refreshTasks(); });
+    }
+    return serializeTaskOperation(async () => {
+      set({ isSyncing: true, remoteError: null });
+      try {
+        const settings = await window.electronAPI.settings.get() as AppSettings & { linearTaskCache?: FocusTask[] };
+        if (!get().isLoaded) {
+          // Persisted issues may belong to a different account. Hydrate only
+          // local linkage metadata, applied after authoritative IDs are fetched.
+          cachedTaskMetadata = new Map((settings.linearTaskCache || settings.focusTasks || [])
+            .filter(isLinearTask).map(task => [task.id, localMetadata(task)]));
+          set({ tasks: [], focusModeEnabled: settings.focusModeEnabled || false, activeTaskId: settings.focusModeActiveTaskId || null });
+        }
+        set({ pomodoroState: await window.electronAPI.pomodoro.getState() });
+        await configure(true);
+        await refresh();
+      } catch (error) {
+        set({ remoteError: error instanceof Error ? error.message : String(error) });
+      } finally {
+        set({ isSyncing: false, isLoaded: true });
+      }
     });
   },
 
-  addTask: async (title) => {
-    const tasks = [...get().tasks];
-    const newTask: FocusTask = {
-      id: uuid(),
-      title,
-      order: tasks.length,
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-    };
-    tasks.push(newTask);
-    set({ tasks });
-    await persistTasks(tasks);
-  },
-
-  updateTask: async (id, updates) => {
-    const tasks = get().tasks.map(t => t.id === id ? { ...t, ...updates } : t);
-    set({ tasks });
-    await persistTasks(tasks);
-  },
-
-  deleteTask: async (id) => {
-    if (get().pomodoroState.taskId === id && get().pomodoroState.status !== 'idle') {
-      await get().stopPomodoro();
+  refreshTasks: () => {
+    if (!pendingRefresh) {
+      pendingRefresh = remoteOperation(refresh, false).finally(() => { pendingRefresh = null; });
     }
-    const tasks = get().tasks.filter(t => t.id !== id);
-    // Recompute order
-    tasks.forEach((t, i) => t.order = i);
-    set({ tasks });
-    await persistTasks(tasks);
+    return pendingRefresh;
   },
 
-  reorderTasks: async (reordered) => {
-    reordered.forEach((t, i) => t.order = i);
-    set({ tasks: reordered });
-    await persistTasks(reordered);
-  },
+  addTask: (title) => remoteOperation(async () => {
+    await linearTaskService.createTask(title.trim());
+    await refresh();
+  }),
 
-  setTasks: async (tasks) => {
-    tasks.forEach((t, i) => t.order = i);
+  updateTask: (id, updates) => remoteOperation(async () => {
+    const task = requireTask(id);
+    const remoteUpdates: Partial<FocusTask> = {};
+    for (const key of ['title', 'status', 'externalPriority', 'dueAt'] as const) {
+      if (key in updates) Object.assign(remoteUpdates, { [key]: updates[key] });
+    }
+    if (Object.keys(remoteUpdates).length) await linearTaskService.updateTask(task, remoteUpdates);
+    const tasks = get().tasks.map(candidate => candidate.id === id ? {
+      ...candidate,
+      ...('sessionId' in updates ? { sessionId: updates.sessionId } : {}),
+      ...('pomodoroExternal' in updates ? { pomodoroExternal: updates.pomodoroExternal } : {}),
+    } : candidate);
     set({ tasks });
-    await persistTasks(tasks);
-  },
+    if (Object.keys(remoteUpdates).length) await refresh();
+    else await persistTasks(tasks);
+  }),
+
+  deleteTask: (id) => remoteOperation(async () => {
+    await linearTaskService.archiveTask(requireTask(id));
+    if (get().pomodoroState.taskId === id && get().pomodoroState.status !== 'idle') await get().stopPomodoro();
+    await refresh();
+  }),
+
+  reorderTasks: (reordered) => remoteOperation(async () => {
+    const current = new Map(get().tasks.map(task => [task.id, task]));
+    const seen = new Set<string>();
+    const ordered = [...reordered, ...get().tasks].filter(task => {
+      if (!current.has(task.id) || seen.has(task.id)) return false;
+      seen.add(task.id);
+      return true;
+    }).map((task, order) => ({ ...current.get(task.id)!, order }));
+    await linearTaskService.reorderTasks(ordered);
+    await refresh();
+  }),
+
+  // Daily planning can reorder issues, but cannot replace the assigned Linear list.
+  setTasks: (tasks) => get().reorderTasks(tasks),
 
   toggleFocusMode: async () => {
-    const { focusModeEnabled, tasks } = get();
-    const newEnabled = !focusModeEnabled;
-
-    if (newEnabled) {
-      // Find first incomplete task (by order), with or without a session
-      const sorted = [...tasks].sort((a, b) => a.order - b.order);
-      const firstIncomplete = sorted.find(t => t.status !== 'done');
-      if (firstIncomplete) {
-        const activeId = firstIncomplete.id;
-        const updated = tasks.map(t =>
-          t.id === activeId ? { ...t, status: 'active' as const } : t
-        );
-        set({ tasks: updated, focusModeEnabled: true, activeTaskId: activeId });
-        await persistTasks(updated, { focusModeEnabled: true, focusModeActiveTaskId: activeId });
-
-        // Switch to the task's linked session if it has one
-        if (firstIncomplete.sessionId) {
-          const { useSessionStore } = await import('./session.store');
-          useSessionStore.getState().setActiveSession(firstIncomplete.sessionId);
-        }
-        return;
-      }
+    const enabled = !get().focusModeEnabled;
+    const first = enabled ? [...get().tasks].sort((a, b) => a.order - b.order).find(task => task.status !== 'done') : undefined;
+    set({ focusModeEnabled: Boolean(first), activeTaskId: first?.id || null });
+    await persistTasks(get().tasks, { focusModeEnabled: Boolean(first), focusModeActiveTaskId: first?.id || null });
+    if (first?.sessionId) {
+      const { useSessionStore } = await import('./session.store');
+      await useSessionStore.getState().setActiveSession(first.sessionId);
     }
-
-    // Disable focus mode — reset all active tasks back to pending
-    const updated = tasks.map(t =>
-      t.status === 'active' ? { ...t, status: 'pending' as const } : t
-    );
-    set({ tasks: updated, focusModeEnabled: false, activeTaskId: null });
-    await persistTasks(updated, { focusModeEnabled: false, focusModeActiveTaskId: undefined });
   },
 
   markTaskDone: async (id) => {
-    if (get().pomodoroState.taskId === id && get().pomodoroState.status !== 'idle') {
-      await get().stopPomodoro();
-    }
-    const { tasks, focusModeEnabled } = get();
-    const updated = tasks.map(t =>
-      t.id === id ? { ...t, status: 'done' as const, completedAt: new Date().toISOString() } : t
-    );
-
-    // Find next pending task with a session
-    let nextActiveId: string | null = null;
-    if (focusModeEnabled) {
-      const next = updated.find(t => t.status === 'pending' && (t.sessionId || t.pomodoroExternal));
-      if (next) {
-        nextActiveId = next.id;
-        const withNext = updated.map(t =>
-          t.id === next.id ? { ...t, status: 'active' as const } : t
-        );
-        set({ tasks: withNext, activeTaskId: nextActiveId });
-        await persistTasks(withNext, { focusModeActiveTaskId: nextActiveId });
-        return;
-      }
-      // All done - disable focus mode
-      set({ tasks: updated, focusModeEnabled: false, activeTaskId: null });
-      await persistTasks(updated, { focusModeEnabled: false, focusModeActiveTaskId: null });
-      return;
-    }
-
-    set({ tasks: updated });
-    await persistTasks(updated);
+    await get().updateTask(id, { status: 'done' });
+    if (get().pomodoroState.taskId === id && get().pomodoroState.status !== 'idle') await get().stopPomodoro();
   },
 
-  addSubtask: async (taskId, title) => {
-    const tasks = get().tasks.map(t => {
-      if (t.id !== taskId) return t;
-      const subtask: FocusSubtask = { id: uuid(), title, done: false };
-      return { ...t, subtasks: [...(t.subtasks || []), subtask] };
-    });
-    set({ tasks });
-    await persistTasks(tasks);
-  },
+  addSubtask: (taskId, title) => remoteOperation(async () => {
+    requireTask(taskId);
+    await linearTaskService.createStep(taskId, title.trim());
+    await refresh();
+  }),
 
-  toggleSubtask: async (taskId, subtaskId) => {
-    const tasks = get().tasks.map(t => {
-      if (t.id !== taskId) return t;
-      return {
-        ...t,
-        subtasks: (t.subtasks || []).map(st =>
-          st.id === subtaskId ? { ...st, done: !st.done } : st
-        ),
-      };
-    });
-    set({ tasks });
-    await persistTasks(tasks);
-  },
+  toggleSubtask: (taskId, subtaskId) => remoteOperation(async () => {
+    requireTask(taskId);
+    await linearTaskService.toggleStep(taskId, subtaskId);
+    await refresh();
+  }),
 
-  deleteSubtask: async (taskId, subtaskId) => {
-    const tasks = get().tasks.map(t => {
-      if (t.id !== taskId) return t;
-      return { ...t, subtasks: (t.subtasks || []).filter(st => st.id !== subtaskId) };
-    });
-    set({ tasks });
-    await persistTasks(tasks);
-  },
+  deleteSubtask: (taskId, subtaskId) => remoteOperation(async () => {
+    requireTask(taskId);
+    await linearTaskService.deleteStep(taskId, subtaskId);
+    await refresh();
+  }),
 
   startPomodoro: async (taskId, plan) => {
     const task = get().tasks.find(candidate => candidate.id === taskId);
@@ -220,20 +255,16 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     const subtaskTitle = plan.subtaskTitle.trim();
     if (!subtaskTitle) throw new Error('Describe the one subtask for this focus slot');
 
-    const subtask: FocusSubtask = { id: uuid(), title: subtaskTitle, done: false };
+    const subtask = { id: uuid(), title: subtaskTitle }; // Timer plan, not a Linear sub-issue.
     const tasks = get().tasks.map(candidate => {
       if (candidate.id === taskId) {
         return {
           ...candidate,
-          status: 'active' as const,
           sessionId: plan.external ? undefined : plan.sessionId,
           pomodoroExternal: plan.external,
-          subtasks: [...(candidate.subtasks || []), subtask],
         };
       }
-      return candidate.status === 'active'
-        ? { ...candidate, status: 'pending' as const }
-        : candidate;
+      return candidate;
     });
 
     set({ tasks, focusModeEnabled: true, activeTaskId: taskId });
@@ -284,9 +315,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
 
   stopPomodoro: async () => {
     const pomodoroState = await window.electronAPI.pomodoro.stop();
-    const tasks = get().tasks.map(task => task.status === 'active'
-      ? { ...task, status: 'pending' as const }
-      : task);
+    const tasks = get().tasks;
     set({ tasks, pomodoroState, focusModeEnabled: false, activeTaskId: null });
     await persistTasks(tasks, { focusModeEnabled: false, focusModeActiveTaskId: undefined });
   },
@@ -294,14 +323,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   finishPomodoroSubtask: async () => {
     const current = get().pomodoroState;
     if (!current.taskId || !current.subtaskId) return null;
-    const tasks = get().tasks.map(task => task.id !== current.taskId ? task : {
-      ...task,
-      subtasks: (task.subtasks || []).map(subtask => subtask.id === current.subtaskId
-        ? { ...subtask, done: true }
-        : subtask),
-    });
-    set({ tasks });
-    await persistTasks(tasks);
+    // A focus-slot plan is local timer metadata, not an issue/sub-issue status.
     await get().stopPomodoro();
     return current.taskId;
   },
@@ -309,13 +331,12 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   syncPomodoroState: (pomodoroState) => {
     const previous = get().pomodoroState;
     if (pomodoroState.status === 'idle' && previous.status !== 'idle') {
-      const tasks = get().tasks.map(task => task.status === 'active'
-        ? { ...task, status: 'pending' as const }
-        : task);
+      const tasks = get().tasks;
       set({ tasks, pomodoroState, focusModeEnabled: false, activeTaskId: null });
       void persistTasks(tasks, { focusModeEnabled: false, focusModeActiveTaskId: undefined });
       return;
     }
     set({ pomodoroState });
   },
-}));
+};
+});

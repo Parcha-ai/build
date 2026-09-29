@@ -1,3 +1,4 @@
+import { assertNativeManagerWorkersSupported, nativeManagerInstructions } from './native-manager-workers';
 import type {
   Harness,
   MetaHarnessPolicy,
@@ -184,6 +185,7 @@ export function translateHarnessPolicy(options: {
   permissionMode?: string;
 }): HarnessPolicyTranslation {
   const policy = options.policy || {};
+  if (policy.workflow === 'manager-workers') assertNativeManagerWorkersSupported(options.harness);
   const effort = normalizeMetaEffort(policy.effort);
   const env: Record<string, string> = {};
   if (effort) env.BUILD_META_EFFORT = effort;
@@ -200,7 +202,7 @@ export function translateHarnessPolicy(options: {
     ...(policy.workflow ? { workflow: policy.workflow } : {}),
     ...(policy.budgetUsd !== undefined ? { budgetUsd: policy.budgetUsd } : {}),
     ...(policy.verification ? { verification: policy.verification } : {}),
-    promptPreamble: buildPolicyPreamble({ ...policy, effort }, options.harness),
+    promptPreamble: [buildPolicyPreamble({ ...policy, effort }, options.harness), policy.workflow === 'manager-workers' ? nativeManagerInstructions(options.harness) : undefined].filter(Boolean).join('\n\n') || undefined,
     env,
   };
 

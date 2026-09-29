@@ -1,3 +1,5 @@
+import { claudeManagerAgents, nativeManagerInstructions } from './native-manager-workers';
+import { preservedProjectName } from './session-project-name';
 import { query, tool, createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk';
 import type { SDKMessage, SDKUserMessage, Query, SpawnedProcess, TerminalReason } from '@anthropic-ai/claude-agent-sdk';
 import type { ImageBlockParam, TextBlockParam } from '@anthropic-ai/sdk/resources';
@@ -3907,6 +3909,7 @@ ${leadContent.slice(0, leadContextLimit)}
           if (currentSession && storedName) {
             this.sessionStore.set(`sessions.${sessionId}`, {
               ...currentSession,
+              projectName: preservedProjectName(currentSession),
               name: storedName,
               aiGeneratedName: storedName,
               autoTitleGeneratedAt: new Date().toISOString(),
@@ -6469,6 +6472,9 @@ ${bundledPlaybook}`;
         policy: turnPolicy,
         permissionMode: autoBuildLeadPermissionMode,
       });
+      if (leadHarnessPolicy.workflow === 'manager-workers') {
+        autoOrchestrationContext += `\n\n${nativeManagerInstructions(leadHarnessPolicy.harness)}`;
+      }
       if (leadHarnessPolicy.effort) {
         thinkingMode = leadHarnessPolicy.effort;
       }
@@ -6683,8 +6689,13 @@ ${bundledPlaybook}`;
           }
         }
 
+        if (leadHarnessPolicy.workflow === 'manager-workers' && (session.sshConfig || !cursorApiKey || chatId)) {
+          throw new Error('Cursor Manager + workers requires a new local Cursor SDK session with a Cursor API key. SSH and existing CLI chats do not support this adapter. Choose Claude, Codex, OpenCode, or another workflow.');
+        }
         if (needsFreshChat) {
-          if (session.sshConfig) {
+          if (leadHarnessPolicy.workflow === 'manager-workers') {
+            // Leave chatId empty so the verified SDK path owns native agents.
+          } else if (session.sshConfig) {
             const remoteDir = session.worktreePath || session.sshConfig.remoteWorkdir || '~';
             chatId = await cursorCliService.createSshChat(session.sshConfig, remoteDir);
           } else {
@@ -7901,6 +7912,7 @@ Begin by creating the task structure now.
           ...(!settings.foundryEnabled && !selectedModel.startsWith('custom:') && !selectedModel.includes('sonnet-5') && !selectedModel.includes('fable-5') && !selectedModel.includes('opus-5') && !selectedModel.includes('opus-4-6') && !selectedModel.includes('sonnet-4-6')
             ? { betas: ['context-1m-2025-08-07' as const] }
             : {}),
+          ...(leadHarnessPolicy.workflow === 'manager-workers' ? { agents: claudeManagerAgents() } : {}),
           ...(claudePolicy?.thinking ? { thinking: claudePolicy.thinking } : {}),
           ...(claudePolicy?.effort ? { effort: claudePolicy.effort } : {}),
           ...(claudePolicy?.maxThinkingTokens ? { maxThinkingTokens: claudePolicy.maxThinkingTokens } : {}),
@@ -8504,6 +8516,7 @@ Begin by creating the task structure now.
                     if (currentSession) {
                       this.sessionStore.set(`sessions.${sessionId}`, {
                         ...currentSession,
+                        projectName: preservedProjectName(currentSession),
                         name: storedSummary,
                         aiGeneratedName: storedSummary,
                         autoTitleGeneratedAt: new Date().toISOString(),

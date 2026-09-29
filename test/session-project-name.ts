@@ -1,0 +1,16 @@
+import assert from 'assert';
+import type { Session } from '../src/shared/types';
+import { preservedProjectName } from '../src/main/services/session-project-name';
+const session = (values: Partial<Session>) => ({ id: 'root', name: 'Saved Build Project', repoPath: '/work/repo', worktreePath: '/work/repo', ...values } as Session);
+assert.equal(preservedProjectName(session({})), 'Saved Build Project');
+assert.equal(preservedProjectName(session({ projectName: 'Original', name: 'Chat changed', aiGeneratedName: 'Chat changed' })), 'Original');
+assert.equal(preservedProjectName(session({ name: 'Summarise logs', aiGeneratedName: 'Summarise logs' })), 'repo');
+assert.equal(preservedProjectName(session({ name: 'Claude transcript topic' }), true), 'repo');
+assert.equal(preservedProjectName(session({ parentSessionId: 'actual-root', name: 'Child topic' })), 'repo');
+assert.equal(preservedProjectName(session({ sshConfig: { remoteWorkdir: '/remote/project/' } as any, name: 'Generated', autoTitleGeneratedAt: '2026-09-28' })), 'project');
+assert.equal(preservedProjectName(session({ manualName: 'Autotuner', autoTitleGeneratedAt: '2026-09-01' })), 'Autotuner');
+assert.equal(preservedProjectName(session({ manualName: 'Imported project' }), true), 'Imported project');
+const original = session({});
+const projectName = preservedProjectName(original);
+assert.equal(preservedProjectName({ ...original, projectName, name: 'Automatic title', aiGeneratedName: 'Automatic title' }), 'Saved Build Project');
+console.log('Project name preservation verified.');

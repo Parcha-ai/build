@@ -122,6 +122,7 @@ function hasSameSessionListIdentity(current: Session[], next: Session[]): boolea
       a.updatedAt !== b.updatedAt ||
       a.branch !== b.branch ||
       a.name !== b.name ||
+      a.projectName !== b.projectName ||
       a.manualName !== b.manualName ||
       a.manuallyRenamedAt !== b.manuallyRenamedAt ||
       a.forkName !== b.forkName ||

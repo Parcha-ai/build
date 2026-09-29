@@ -29,6 +29,7 @@ export function registerOpenClawHandlers(ipcMain: IpcMain): void {
         const session: Session = {
           id: sessionId,
           name: data.name || 'OpenClaw',
+          projectName: data.name || 'OpenClaw',
           repoPath: '',
           worktreePath: '',
           branch: '',

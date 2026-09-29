@@ -1,13 +1,19 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { CheckSquare, Clock3, ListTodo, Pause, Play, Plus, Square, StopCircle } from 'lucide-react';
+import { Clock3, ListTodo, Pause, Play, Plus, StopCircle, RefreshCw, ChevronRight } from 'lucide-react';
+import { useUIStore } from '../../stores/ui.store';
 import { useTaskStore } from '../../stores/task.store';
 import { useSessionStore } from '../../stores/session.store';
 import { formatPomodoroTime } from '../../../shared/utils/pomodoro';
+import { getLinearFocusGroupLabel } from '../../../shared/utils/linear-focus';
+import { selectTaskPreview } from '../../../shared/utils/task-preview';
 import TaskItem from './TaskItem';
 import PomodoroCompletionDialog from './PomodoroCompletionDialog';
 import PomodoroSetupDialog from './PomodoroSetupDialog';
 
-export default function TaskList({ mode: _mode = 'workspace' }: { mode?: 'snapshot' | 'workspace' }) {
+export default function TaskList({ mode = 'workspace' }: { mode?: 'snapshot' | 'workspace' }) {
+  const isSnapshot = mode === 'snapshot';
+  const openTasksView = useUIStore(state => state.openTasksView);
+  const isTasksViewActive = useUIStore(state => state.isTasksViewActive);
   const {
     tasks,
     focusModeEnabled,
@@ -15,6 +21,10 @@ export default function TaskList({ mode: _mode = 'workspace' }: { mode?: 'snapsh
     pomodoroState,
     isLoaded,
     loadTasks,
+    refreshTasks,
+    remoteConfigured,
+    remoteError,
+    isSyncing,
     addTask,
     updateTask,
     deleteTask,
@@ -43,6 +53,7 @@ export default function TaskList({ mode: _mode = 'workspace' }: { mode?: 'snapsh
   }, [isLoaded, loadTasks]);
 
   useEffect(() => {
+    if (isSnapshot && isTasksViewActive) return;
     const stopStateListener = window.electronAPI.pomodoro.onStateChanged(syncPomodoroState);
     const stopUIListener = window.electronAPI.pomodoro.onUIRequested((request) => {
       if (request.sessionId) setActiveSession(request.sessionId);
@@ -51,6 +62,7 @@ export default function TaskList({ mode: _mode = 'workspace' }: { mode?: 'snapsh
           .sort((a, b) => a.order - b.order)
           .find((task) => task.status !== 'done');
         if (firstTask) setSetupTaskId(firstTask.id);
+        else if (isSnapshot) openTasksView();
         else setIsAdding(true);
       }
     });
@@ -58,14 +70,15 @@ export default function TaskList({ mode: _mode = 'workspace' }: { mode?: 'snapsh
       stopStateListener();
       stopUIListener();
     };
-  }, [setActiveSession, syncPomodoroState]);
+  }, [setActiveSession, syncPomodoroState, isSnapshot, isTasksViewActive, openTasksView]);
 
   const sortedTasks = [...tasks].sort((a, b) => a.order - b.order);
+  const assignedTaskIds = new Set(tasks.map(task => task.id));
 
   const handleAddTask = useCallback(async () => {
     const trimmed = newTaskTitle.trim();
     if (trimmed) {
-      await addTask(trimmed);
+      try { await addTask(trimmed); } catch { return; }
       setNewTaskTitle('');
       setIsAdding(false);
     }
@@ -86,9 +99,9 @@ export default function TaskList({ mode: _mode = 'workspace' }: { mode?: 'snapsh
 
     if (task.status === 'done') {
       // Un-complete: set back to pending
-      updateTask(id, { status: 'pending', completedAt: undefined });
+      void updateTask(id, { status: 'pending', completedAt: undefined }).catch(() => undefined);
     } else {
-      markTaskDone(id);
+      void markTaskDone(id).catch(() => undefined);
     }
   }, [tasks, updateTask, markTaskDone]);
 
@@ -117,7 +130,7 @@ export default function TaskList({ mode: _mode = 'workspace' }: { mode?: 'snapsh
 
   const handleDrop = useCallback((e: React.DragEvent, targetId: string) => {
     e.preventDefault();
-    if (!draggedId || draggedId === targetId) {
+    if (tasks.some(task => task.externalFocusGroup) || !draggedId || draggedId === targetId) {
       setDraggedId(null);
       setDragOverId(null);
       return;
@@ -132,7 +145,7 @@ export default function TaskList({ mode: _mode = 'workspace' }: { mode?: 'snapsh
     const [moved] = reordered.splice(fromIdx, 1);
     reordered.splice(toIdx, 0, moved);
 
-    reorderTasks(reordered);
+    void reorderTasks(reordered).catch(() => undefined);
     setDraggedId(null);
     setDragOverId(null);
   }, [draggedId, tasks, reorderTasks]);
@@ -160,19 +173,42 @@ export default function TaskList({ mode: _mode = 'workspace' }: { mode?: 'snapsh
     if (nextTask) setSetupTaskId(nextTask.id);
   }, [markTaskDone]);
 
+  if (isSnapshot) {
+    const preview = selectTaskPreview(tasks);
+    return <section aria-label="Task preview" className="py-2">
+      <button onClick={openTasksView} title="Open full task list" className="w-full flex items-center gap-2 px-3 pb-1.5 text-left text-[10px] font-bold uppercase tracking-wider text-claude-text-secondary hover:text-claude-text">
+        <ListTodo size={12} className="text-emerald-400" />
+        <span className="flex-1">Linear issues <span className="text-emerald-400">{tasks.length}</span></span>
+        <ChevronRight size={12} />
+      </button>
+      {preview.map(task => <button key={task.id} onClick={openTasksView} title={task.title} className="w-full flex min-w-0 items-center gap-2 px-3 py-1.5 text-left hover:bg-claude-surface-hover">
+        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${task.status === 'active' ? 'bg-emerald-400' : 'bg-claude-text-secondary'}`} />
+        <span className="truncate text-[11px] text-claude-text">{task.title}</span>
+      </button>)}
+      {!preview.length && <p className="px-3 py-1 text-[10px] text-claude-text-secondary">{isSyncing ? 'Loading issues…' : !remoteConfigured ? 'Connect Linear in Settings.' : 'No issues outside Backlog or Triage.'}</p>}
+      {remoteError && <p role="alert" className="px-3 text-[10px] text-amber-400">Linear sync needs attention.</p>}
+      <button onClick={openTasksView} className="px-3 pt-1.5 text-[10px] text-emerald-400 hover:underline">Show all issues ({tasks.length})</button>
+      {setupTask && <PomodoroSetupDialog task={setupTask} onClose={() => setSetupTaskId(null)} />}
+      {!isTasksViewActive && <PomodoroCompletionDialog onPlanNextSlot={setSetupTaskId} onFinishTask={taskId => { void finishTaskAndMoveNext(taskId).catch(() => undefined); }} />}
+    </section>;
+  }
+
   return (
     <div className="mb-3">
       {/* Header */}
       <div className="px-3 py-1.5 flex items-center gap-2">
         <ListTodo size={12} className="text-emerald-400" />
         <span className="text-[10px] font-bold text-claude-text-secondary uppercase tracking-wider flex-1">
-          Tasks
+          Linear issues
           {pendingCount > 0 && (
             <span className="ml-1.5 text-[9px] text-emerald-400">
               {pendingCount}
             </span>
           )}
         </span>
+        <button onClick={() => void refreshTasks().catch(() => undefined)} disabled={isSyncing || !remoteConfigured} title="Refresh Linear issues" className="p-0.5 text-claude-text-secondary disabled:opacity-40">
+          <RefreshCw size={12} className={isSyncing ? 'animate-spin' : ''} />
+        </button>
         <button
           onClick={startFirstTask}
           className={`p-0.5 transition-colors ${
@@ -186,12 +222,20 @@ export default function TaskList({ mode: _mode = 'workspace' }: { mode?: 'snapsh
         </button>
         <button
           onClick={() => setIsAdding(true)}
+          disabled={!remoteConfigured}
           className="p-0.5 text-claude-text-secondary hover:text-claude-text transition-colors"
-          title="Add Task"
+          title="Create Linear issue"
         >
           <Plus size={12} />
         </button>
       </div>
+
+      {!remoteConfigured && isLoaded && <div className="px-3 pb-2 text-[11px] text-claude-text-secondary">
+        Connect Linear to show your assigned issues.
+        <button className="ml-1 underline" onClick={() => useUIStore.getState().openSettings('general')}>Connect Linear</button>
+      </div>}
+      {remoteError && <p role="alert" className="px-3 pb-2 text-[11px] text-amber-400">Linear sync failed: {remoteError}</p>}
+      {remoteConfigured && !isSyncing && !remoteError && tasks.length === 0 && <p className="px-3 pb-2 text-[11px] text-claude-text-secondary">No open issues assigned to you.</p>}
 
       {/* Active timer — the same clock is also kept alive in the system menu bar. */}
       {pomodoroState.status !== 'idle' && (
@@ -235,44 +279,26 @@ export default function TaskList({ mode: _mode = 'workspace' }: { mode?: 'snapsh
 
       {/* Task list */}
       <div>
-        {sortedTasks.map((task) => {
+        {sortedTasks.map((task, index) => {
           const isCurrent = task.id === activeTaskId;
 
-          // In focus mode: active task is prominent, others are collapsed
-          if (focusModeEnabled && !isCurrent) {
-            return (
-              <div
-                key={task.id}
-                className="px-2 py-0.5 flex items-center gap-1.5 opacity-30"
-              >
-                {task.status === 'done' ? (
-                  <CheckSquare size={9} className="text-green-500/50 flex-shrink-0" />
-                ) : (
-                  <Square size={9} className="text-claude-text-secondary/50 flex-shrink-0" />
-                )}
-                <span className={`text-[9px] font-mono truncate ${
-                  task.status === 'done' ? 'line-through text-claude-text-secondary/30' : 'text-claude-text-secondary/50'
-                }`}>
-                  {task.title}
-                </span>
-              </div>
-            );
-          }
-
           return (
-            <div key={task.id} className={focusModeEnabled && isCurrent ? 'bg-green-500/5 border-l-2 border-green-500 py-1' : ''}>
+            <div key={task.id} className={`${task.externalParent ? 'ml-4' : ''} ${focusModeEnabled && isCurrent ? 'bg-green-500/5 border-l-2 border-green-500 py-1' : ''}`}>
+              {task.externalFocusGroup && task.externalFocusGroup !== sortedTasks[index - 1]?.externalFocusGroup && <h3 className="px-3 pt-4 pb-2 text-xs font-semibold text-claude-text-secondary">{getLinearFocusGroupLabel(task)}</h3>}
+              {task.externalParent && !sortedTasks.some(parent => parent.id === task.externalParent?.id && parent.externalFocusGroup === task.externalFocusGroup) && (task.externalParent.id !== sortedTasks[index - 1]?.externalParent?.id || task.externalFocusGroup !== sortedTasks[index - 1]?.externalFocusGroup) && <div className="px-3 py-1 text-xs text-claude-text-secondary" title="Parent issue (context)">{task.externalParent.identifier} · {task.externalParent.title}</div>}
               <TaskItem
                 task={task}
+                assignedTaskIds={assignedTaskIds}
                 isActive={isCurrent}
                 isDragging={draggedId === task.id}
                 isDragOver={dragOverId === task.id && draggedId !== task.id}
-                onUpdate={updateTask}
-                onDelete={deleteTask}
+                onUpdate={(id, updates) => { void updateTask(id, updates).catch(() => undefined); }}
+                onDelete={(id) => { void deleteTask(id).catch(() => undefined); }}
                 onToggleDone={handleToggleDone}
                 onStartPomodoro={setSetupTaskId}
-                onAddSubtask={addSubtask}
-                onToggleSubtask={toggleSubtask}
-                onDeleteSubtask={deleteSubtask}
+                onAddSubtask={(id, title) => { void addSubtask(id, title).catch(() => undefined); }}
+                onToggleSubtask={(id, subtaskId) => { void toggleSubtask(id, subtaskId).catch(() => undefined); }}
+                onDeleteSubtask={(id, subtaskId) => { void deleteSubtask(id, subtaskId).catch(() => undefined); }}
                 onDragStart={handleDragStart}
                 onDragEnd={handleDragEnd}
                 onDragOver={handleDragOver}
@@ -298,7 +324,7 @@ export default function TaskList({ mode: _mode = 'workspace' }: { mode?: 'snapsh
                 setIsAdding(false);
               }
             }}
-            placeholder="New task..."
+            placeholder="New Linear issue..."
             className="w-full bg-transparent text-[11px] font-mono text-claude-text placeholder:text-claude-text-secondary focus:outline-none border-b border-claude-border focus:border-emerald-500"
             autoFocus
           />

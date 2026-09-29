@@ -40,6 +40,13 @@ export interface ManagedJobRoom {
   updatedAt: string;
 }
 
+/** One-time request to create a new branch and checkout on an SSH host. */
+export interface RemoteWorktreeConfig {
+  branch: string;
+  baseRef?: string;
+  rootPath: string;
+}
+
 // SSH configuration for remote execution
 export interface SSHConfig {
   host: string;
@@ -55,6 +62,20 @@ export interface SSHConfig {
   forwardGitHubCredentials?: boolean;
 }
 
+/** Reusable SSH connection managed in Settings. Secrets are never persisted here. */
+export interface RemoteProfile {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  privateKeyPath: string;
+  defaultDirectory: string;
+  worktreeRoot: string;
+  syncSettings: boolean;
+  forwardGitHubCredentials: boolean;
+}
+
 // Saved SSH config (persisted to electron-store, no passphrase)
 export interface SavedSSHConfig {
   host: string;
@@ -64,6 +85,7 @@ export interface SavedSSHConfig {
   remoteWorkdir: string;
   sessionName: string;
   worktreeScript: string;
+  worktreeRoot?: string;
   syncSettings: boolean;
   forwardGitHubCredentials?: boolean;
 }
@@ -99,6 +121,8 @@ export interface PullRequestStatusResult {
 export interface Session {
   id: string;
   name: string;
+  /** Durable project/sidebar label, independent of conversation titles. */
+  projectName?: string;
   repoPath: string;
   worktreePath: string;
   branch: string;
@@ -189,7 +213,7 @@ export type Harness = 'claude' | 'codex' | 'cursor' | 'gemini' | 'opencode' | 'p
 export type TaskTier = 'plan' | 'build' | 'verify' | 'refine';
 export type TaskDomain = 'copy' | 'frontend' | 'backend' | 'fullstack' | 'debug' | 'ops' | 'docs' | 'data' | 'general';
 export type MetaHarnessSpeed = 'auto' | 'standard' | 'fast';
-export type MetaWorkflowMode = 'auto' | 'single' | 'lead-with-delegates' | 'sequential' | 'dynamic';
+export type MetaWorkflowMode = 'auto' | 'single' | 'lead-with-delegates' | 'sequential' | 'dynamic' | 'manager-workers';
 export type MetaVerificationMode = 'auto' | 'none' | 'optional' | 'required';
 export type PlanningGateAction = 'none' | 'suggest' | 'start';
 export type PlanningGateChangeKind = 'feature' | 'bug' | 'update' | 'migration' | 'general';
@@ -244,7 +268,7 @@ export interface OrchestrationStage extends MetaHarnessPolicy {
 }
 
 export interface OrchestrationPlan {
-  mode: 'single' | 'lead-with-delegates' | 'sequential';
+  mode: 'single' | 'lead-with-delegates' | 'sequential' | 'manager-workers';
   leadHarness: Harness;
   leadModel: string;
   stages: OrchestrationStage[];
@@ -624,6 +648,8 @@ export interface FocusTask {
   manuallyPinned?: boolean;
   externalIdentifier?: string;
   externalUrl?: string;
+  externalStateType?: string;
+  externalStateName?: string;
   externalTeamId?: string;
   externalTeamKey?: string;
   externalTeamName?: string;
@@ -631,6 +657,12 @@ export interface FocusTask {
   externalProjectName?: string;
   externalPriority?: number;
   externalPriorityLabel?: string;
+  externalPrioritySortOrder?: number;
+  externalSortOrder?: number;
+  externalFocusGroup?: 'urgent' | 'cycle' | 'active' | 'triage' | 'backlog' | 'completed';
+  /** Context for a nested assigned issue; never an actionable assigned task itself. */
+  externalParent?: { id: string; identifier: string; title: string; url: string; priority?: number; createdAt?: string; stateType?: string };
+  externalCycleIsActive?: boolean;
   externalLabels?: Array<{ id: string; name: string; color?: string }>;
   externalCycleId?: string;
   externalCycleName?: string;
@@ -763,6 +795,7 @@ export interface AppSettings {
   // API key is supported for this single-user development slice.
   linearTasksEnabled?: boolean;
   linearApiKey?: string;
+  linearTaskCache?: FocusTask[];
   linearTeam?: string;
   googleCalendarEnabled?: boolean;
   googleCalendarClientId?: string;

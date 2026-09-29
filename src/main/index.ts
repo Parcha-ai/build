@@ -98,6 +98,7 @@ import { registerDesignHandlers } from './ipc/design.ipc';
 import { registerOpenClawHandlers } from './ipc/openclaw.ipc';
 import { registerAnalyticsHandlers } from './ipc/analytics.ipc';
 import { registerQueueHandlers } from './ipc/queue.ipc';
+import { registerTaskHandlers } from './ipc/tasks.ipc';
 import { registerPomodoroHandlers } from './ipc/pomodoro.ipc';
 import { getGStackModes, isGStackInstalled, installGStack, upgradeGStack } from './services/gstack.service';
 import { designService } from './services/design.service';
@@ -953,6 +954,7 @@ function registerIPCHandlers(): void {
   registerAnalyticsHandlers(ipcMain);
   registerQueueHandlers(ipcMain);
   registerPomodoroHandlers(ipcMain);
+  registerTaskHandlers(ipcMain);
 
   // Wakeup scheduler — fires timers for ScheduleWakeup/CronCreate and sends
   // the prompt back to the renderer so it flows through the normal sendMessage path.

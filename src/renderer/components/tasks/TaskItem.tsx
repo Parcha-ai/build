@@ -5,6 +5,7 @@ import TaskSessionPicker from './TaskSessionPicker';
 
 interface TaskItemProps {
   task: FocusTask;
+  assignedTaskIds?: Set<string>;
   isActive: boolean;
   onUpdate: (id: string, updates: Partial<FocusTask>) => void;
   onDelete: (id: string) => void;
@@ -25,6 +26,7 @@ interface TaskItemProps {
 
 export default function TaskItem({
   task,
+  assignedTaskIds,
   isActive,
   onUpdate,
   onDelete,
@@ -44,7 +46,7 @@ export default function TaskItem({
 }: TaskItemProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState(task.title);
-  const [showSubtasks, setShowSubtasks] = useState(false);
+  const [showSubtasks, setShowSubtasks] = useState(Boolean(task.externalFocusGroup));
   const [addingSubtask, setAddingSubtask] = useState(false);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -76,11 +78,13 @@ export default function TaskItem({
   };
 
   const isDone = task.status === 'done';
+  // Assigned children already have their own full rows in the Focus list.
+  const visibleSubtasks = (task.subtasks || []).filter(child => !assignedTaskIds?.has(child.id));
 
   return (
     <>
     <div
-      draggable
+      draggable={!task.externalFocusGroup}
       onDragStart={(e) => onDragStart(e, task.id)}
       onDragEnd={onDragEnd}
       onDragOver={onDragOver}
@@ -94,7 +98,7 @@ export default function TaskItem({
       }`}
     >
       {/* Drag handle */}
-      <div className="cursor-grab opacity-0 group-hover:opacity-40 transition-opacity flex-shrink-0">
+      <div className={`${task.externalFocusGroup ? 'invisible' : 'cursor-grab opacity-0 group-hover:opacity-40'} transition-opacity flex-shrink-0`}>
         <GripVertical size={10} className="text-claude-text-secondary" />
       </div>
 
@@ -111,7 +115,7 @@ export default function TaskItem({
       </button>
 
       {/* Subtask expand toggle */}
-      {(task.subtasks?.length || 0) > 0 && (
+      {visibleSubtasks.length > 0 && (
         <button
           onClick={(e) => { e.stopPropagation(); setShowSubtasks(!showSubtasks); }}
           className="flex-shrink-0 text-claude-text-secondary hover:text-claude-text"
@@ -141,6 +145,7 @@ export default function TaskItem({
           }`}
         >
           {task.title}
+          {task.externalIdentifier && <span className="ml-1 text-[9px] text-claude-text-secondary">{task.externalIdentifier}</span>}
           {(task.subtasks?.length || 0) > 0 && (
             <span className="ml-1 text-[9px] text-claude-text-secondary">
               {(task.subtasks || []).filter(st => st.done).length}/{(task.subtasks || []).length}
@@ -187,6 +192,7 @@ export default function TaskItem({
       {/* Delete button */}
       <button
         onClick={() => onDelete(task.id)}
+        title="Archive issue in Linear"
         className="flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity text-claude-text-secondary hover:text-red-400"
       >
         <X size={10} />
@@ -194,9 +200,9 @@ export default function TaskItem({
     </div>
 
     {/* Subtasks */}
-    {showSubtasks && (task.subtasks?.length || addingSubtask) && (
+    {showSubtasks && (visibleSubtasks.length > 0 || addingSubtask) && (
       <div className="ml-8 border-l border-claude-border/30 pl-2 pb-1">
-        {(task.subtasks || []).map(st => (
+        {visibleSubtasks.map(st => (
           <div key={st.id} className="group/sub flex items-center gap-1.5 py-0.5">
             <button
               onClick={() => onToggleSubtask(task.id, st.id)}
@@ -213,6 +219,7 @@ export default function TaskItem({
             </span>
             <button
               onClick={() => onDeleteSubtask(task.id, st.id)}
+              title="Archive sub-issue in Linear"
               className="opacity-0 group-hover/sub:opacity-100 text-claude-text-secondary hover:text-red-400"
             >
               <X size={8} />

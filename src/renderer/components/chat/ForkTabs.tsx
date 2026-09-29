@@ -110,6 +110,8 @@ export default function ForkTabs({ sessionId, isJobRoomOpen = false, onToggleJob
       toRemove.forEach(k => localStorage.removeItem(k));
       try { localStorage.setItem(storageKey, JSON.stringify([...overflowIds])); } catch { /* give up */ }
     }
+    // Sidebar readers must observe the persisted visibility, not the previous render.
+    window.dispatchEvent(new CustomEvent('grep-session-tabs-changed'));
   }, [overflowIds, storageKey]);
 
   useEffect(() => {
@@ -206,7 +208,7 @@ export default function ForkTabs({ sessionId, isJobRoomOpen = false, onToggleJob
         next.delete(activeSessionId);
         return next;
       });
-      window.electronAPI.sessions.update(activeSessionId, { tabHidden: false } as any).catch((error) => {
+      useSessionStore.getState().updateSession(activeSessionId, { tabHidden: false }).catch((error) => {
         console.warn('[ForkTabs] Failed to unhide active tab:', error);
       });
       notifySessionTabsChanged();
@@ -246,7 +248,7 @@ export default function ForkTabs({ sessionId, isJobRoomOpen = false, onToggleJob
     e.stopPropagation();
     setOverflowIds(prev => new Set(prev).add(forkId));
     // Persist to backend so it survives restart
-    window.electronAPI.sessions.update(forkId, { tabHidden: true } as any).catch((error) => {
+    useSessionStore.getState().updateSession(forkId, { tabHidden: true }).catch((error) => {
       console.warn('[ForkTabs] Failed to hide tab:', error);
     });
     notifySessionTabsChanged();
@@ -266,7 +268,7 @@ export default function ForkTabs({ sessionId, isJobRoomOpen = false, onToggleJob
       return next;
     });
     // Clear backend hidden flag
-    window.electronAPI.sessions.update(forkId, { tabHidden: false } as any).catch((error) => {
+    useSessionStore.getState().updateSession(forkId, { tabHidden: false }).catch((error) => {
       console.warn('[ForkTabs] Failed to restore tab:', error);
     });
     notifySessionTabsChanged();

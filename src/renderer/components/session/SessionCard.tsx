@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { Play, Square, Trash2, GitBranch, GitFork, Server, Upload, Pencil, Star, Download, RefreshCw, LayoutGrid } from 'lucide-react';
+import { Play, Square, Trash2, GitBranch, GitFork, Server, Upload, Pencil, Star, Download, RefreshCw, LayoutGrid, Folder, MessageSquare } from 'lucide-react';
 import { useSessionStore } from '../../stores/session.store';
 import type { Session } from '../../../shared/types';
 import { GSTACK_MODE_META } from '../../../shared/types';
@@ -39,11 +39,13 @@ interface SessionCardProps {
   onClick: () => void;
   isFork?: boolean;
   displayName?: string;
+  compact?: boolean;
+  projectHeader?: boolean;
   onTeleportRequest?: (session: Session) => void;
   onDownload?: (session: Session) => void;
 }
 
-export default function SessionCard({ session, isActive, onClick, isFork = false, displayName, onTeleportRequest, onDownload }: SessionCardProps) {
+export default function SessionCard({ session, isActive, onClick, isFork = false, displayName, compact = false, projectHeader = false, onTeleportRequest, onDownload }: SessionCardProps) {
   const sessions = useSessionStore((s) => s.sessions);
   const startSession = useSessionStore((s) => s.startSession);
   const stopSession = useSessionStore((s) => s.stopSession);
@@ -59,8 +61,10 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
   const isInCommandCenter = useMemo(() => {
     let rootId = session.id;
     let s = sessions.find(x => x.id === rootId);
-    while (s?.parentSessionId) {
+    const seen = new Set<string>([rootId]);
+    while (s?.parentSessionId && !seen.has(s.parentSessionId)) {
       rootId = s.parentSessionId;
+      seen.add(rootId);
       s = sessions.find(x => x.id === rootId);
     }
     return commandCenterSessionIds.includes(rootId);
@@ -182,12 +186,12 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
   const saveRename = async () => {
     const trimmedName = editedName.trim();
     if (trimmedName && trimmedName !== resolvedDisplayName) {
-      const updates: Partial<Session> = {
+      const updates: Partial<Session> = projectHeader ? { projectName: trimmedName } : {
         name: trimmedName,
         manualName: trimmedName,
         manuallyRenamedAt: new Date().toISOString(),
       };
-      if (isFork || session.forkName) {
+      if (!projectHeader && (isFork || session.forkName)) {
         updates.forkName = trimmedName;
       }
       await updateSession(session.id, updates);
@@ -255,12 +259,22 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
   return (
     <div
       onClick={onClick}
+      role="button"
+      tabIndex={0}
+      aria-current={isActive ? 'page' : undefined}
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          onClick();
+        }
+      }}
+      title={projectHeader ? `${session.sshConfig ? `${session.sshConfig.username}@${session.sshConfig.host}:${session.sshConfig.port || 22}:` : ''}${session.sshConfig?.remoteWorkdir || session.worktreePath || session.repoPath}` : resolvedDisplayName}
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData('text/session-id', session.id);
         e.dataTransfer.effectAllowed = 'copy';
       }}
-      className={`relative px-3 py-2 cursor-pointer transition-colors group font-mono ${
+      className={`relative ${compact ? 'px-2 py-1.5 rounded-md' : 'px-3 py-2 font-mono'} cursor-pointer transition-colors group ${
         isActive
           ? 'bg-claude-accent/20'
           : 'hover:bg-claude-bg'
@@ -271,16 +285,16 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
           : isActive ? '2px solid var(--claude-accent)' : '2px solid transparent',
       }}
     >
-      <div className="flex items-start gap-2">
+      <div className={`flex ${compact ? 'items-center' : 'items-start'} gap-2`}>
         {/* Status indicator - shape varies by type */}
-        <div
+        {compact ? (projectHeader ? (isSSH ? <Server size={14} className="flex-shrink-0 text-claude-text-secondary" /> : <Folder size={14} className="flex-shrink-0 text-claude-text-secondary" />) : <MessageSquare size={12} className="flex-shrink-0 text-claude-text-secondary/60" />) : <div
           className={`w-2 h-2 mt-1 flex-shrink-0 ${getStatusColor()} ${isAnimating ? 'animate-pulse' : ''}`}
           style={{
             borderRadius: isSSH ? '50%' : (isWorktree ? '2px' : '0'),
             transform: isWorktree ? 'rotate(45deg)' : 'none'
           }}
           title={isSSH ? 'SSH Session' : (isWorktree ? 'Worktree' : 'Project')}
-        />
+        />}
 
         {/* Content — takes full width */}
         <div className="flex-1 min-w-0">
@@ -299,7 +313,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
           ) : (
             <div className="flex items-center gap-1 group/name">
               <h4
-                className={`text-xs font-bold truncate ${isActive ? 'text-claude-text' : 'text-claude-text-secondary'} cursor-text`}
+                className={`text-xs ${!compact || projectHeader ? 'font-semibold' : 'font-normal'} truncate ${isActive ? 'text-claude-text' : 'text-claude-text-secondary'} cursor-text`}
                 onDoubleClick={handleDoubleClick}
               >
                 {resolvedDisplayName}
@@ -319,7 +333,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
               )}
               <button
                 onClick={handleEditClick}
-                className="opacity-0 group-hover/name:opacity-100 p-0.5 hover:bg-claude-accent/20 transition-opacity flex-shrink-0"
+                className="opacity-0 group-hover/name:opacity-100 focus:opacity-100 p-0.5 hover:bg-claude-accent/20 transition-opacity flex-shrink-0"
                 style={{ borderRadius: 0 }}
                 title="Rename session"
               >
@@ -327,7 +341,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
               </button>
             </div>
           )}
-          <div className="flex items-center gap-1 mt-0.5 text-claude-text-secondary">
+          {!compact && <div className="flex items-center gap-1 mt-0.5 text-claude-text-secondary">
             {getSessionIcon()}
             {session.gstackMode && GSTACK_MODE_META[session.gstackMode] && (
               <span
@@ -344,8 +358,8 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
             <span className="text-[10px] text-claude-text-secondary/60 flex-shrink-0">
               · {formatRelativeDate(new Date(session.updatedAt))}
             </span>
-          </div>
-          {isSSH && session.sshConfig?.remoteWorkdir && (
+          </div>}
+          {!compact && isSSH && session.sshConfig?.remoteWorkdir && (
             <div className="mt-0.5">
               <span className="text-[9px] text-claude-text-secondary/50 truncate block" title={session.sshConfig.remoteWorkdir}>
                 {truncatePath(session.sshConfig.remoteWorkdir)}
@@ -354,6 +368,9 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
           )}
         </div>
 
+        {compact && !projectHeader && (session.status === 'running' || session.status === 'error' || isAnimating) && (
+          <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${getStatusColor()} ${isAnimating ? 'animate-pulse' : ''}`} title={session.status} />
+        )}
         {/* Starred indicator — visible when starred, no layout impact */}
         {session.isStarred && (
           <button
@@ -369,7 +386,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
 
       {/* Hover overlay — star + actions float over text on hover */}
       <div
-        className="absolute right-1 top-1 hidden group-hover:flex items-center gap-0.5 px-1 py-0.5"
+        className="absolute right-1 top-1 hidden group-hover:flex group-focus-within:flex items-center gap-0.5 px-1 py-0.5"
         style={{
           background: isActive ? 'var(--claude-accent-bg, rgba(var(--claude-accent-rgb, 139, 92, 246), 0.2))' : 'var(--claude-bg)',
           borderRadius: 0,

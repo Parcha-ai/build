@@ -1,3 +1,4 @@
+import { codexManagerConfigArgs } from './native-manager-workers';
 import Store from 'electron-store';
 import { spawn, ChildProcess } from 'child_process';
 import * as path from 'path';
@@ -807,6 +808,7 @@ class CodexServiceImpl {
     // 0.124.0) exit immediately with "unexpected argument '--stdio'".
     const args = ['app-server'];
     this.appendProviderConfigArgs(args, codexModel);
+    args.push(...codexManagerConfigArgs(executionMode?.policy?.workflow));
     const env: Record<string, string> = { ...process.env as Record<string, string> };
     this.applyProviderEnv(env, apiKey, codexModel);
     Object.assign(env, executionMode?.policy?.env || {});
@@ -1201,6 +1203,7 @@ class CodexServiceImpl {
     ];
     this.appendExecutionModeArgs(args, executionMode);
     this.appendProviderConfigArgs(args, codexModel);
+    args.push(...codexManagerConfigArgs(executionMode?.policy?.workflow));
     if (codexModel) {
       args.push('--model', codexModel);
     }
@@ -1324,6 +1327,7 @@ class CodexServiceImpl {
     const codexArgs = ['exec', '--json', '--skip-git-repo-check'];
     this.appendExecutionModeArgs(codexArgs, executionMode);
     this.appendProviderConfigArgs(codexArgs, codexModel);
+    codexArgs.push(...codexManagerConfigArgs(executionMode?.policy?.workflow));
     if (codexModel) {
       codexArgs.push('--model', codexModel);
     }

@@ -13,6 +13,9 @@ import type {
   TTSRequest,
   AudioSettings,
   SSHConfig,
+  SavedSSHConfig,
+  RemoteWorktreeConfig,
+  RemoteProfile,
   SSHResumeCandidate,
   DownloadSessionConfig,
   MCPServerInfo,
@@ -919,43 +922,16 @@ const electronAPI = {
       output: string;
       capabilities: RemoteCliCapabilities;
     }> => ipcRenderer.invoke(IPC_CHANNELS.SSH_INSTALL_CLI, config, harness),
-    createSession: (data: { name: string; sshConfig: SSHConfig; resumeSessionId?: string; parentSessionId?: string }): Promise<Session> =>
+    createSession: (data: { name: string; sshConfig: SSHConfig; resumeSessionId?: string; parentSessionId?: string; worktree?: RemoteWorktreeConfig }): Promise<Session> =>
       ipcRenderer.invoke(IPC_CHANNELS.SSH_CREATE_SESSION, data),
     listResumeCandidates: (config: SSHConfig): Promise<SSHResumeCandidate[]> =>
       ipcRenderer.invoke(IPC_CHANNELS.SSH_LIST_RESUME_CANDIDATES, config),
-    getSavedConfig: (): Promise<{
-      host: string;
-      port: string;
-      username: string;
-      privateKeyPath: string;
-      remoteWorkdir: string;
-      sessionName: string;
-      worktreeScript: string;
-      syncSettings: boolean;
-      forwardGitHubCredentials?: boolean;
-    } | null> => ipcRenderer.invoke(IPC_CHANNELS.SSH_GET_SAVED_CONFIG),
-    getHostConfig: (host: string): Promise<{
-      host: string;
-      port: string;
-      username: string;
-      privateKeyPath: string;
-      remoteWorkdir: string;
-      sessionName: string;
-      worktreeScript: string;
-      syncSettings: boolean;
-      forwardGitHubCredentials?: boolean;
-    } | null> => ipcRenderer.invoke(IPC_CHANNELS.SSH_GET_HOST_CONFIG, host),
-    saveConfig: (config: {
-      host: string;
-      port: string;
-      username: string;
-      privateKeyPath: string;
-      remoteWorkdir: string;
-      sessionName: string;
-      worktreeScript: string;
-      syncSettings: boolean;
-      forwardGitHubCredentials: boolean;
-    }): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.SSH_SAVE_CONFIG, config),
+    getSavedConfig: (): Promise<SavedSSHConfig | null> => ipcRenderer.invoke(IPC_CHANNELS.SSH_GET_SAVED_CONFIG),
+    getHostConfig: (host: string): Promise<SavedSSHConfig | null> => ipcRenderer.invoke(IPC_CHANNELS.SSH_GET_HOST_CONFIG, host),
+    saveConfig: (config: SavedSSHConfig): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.SSH_SAVE_CONFIG, config),
+    listRemotes: (): Promise<RemoteProfile[]> => ipcRenderer.invoke(IPC_CHANNELS.SSH_LIST_REMOTES),
+    saveRemote: (profile: Omit<RemoteProfile, 'id'> & { id?: string }): Promise<RemoteProfile> => ipcRenderer.invoke(IPC_CHANNELS.SSH_SAVE_REMOTE, profile),
+    deleteRemote: (id: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.SSH_DELETE_REMOTE, id),
     onSetupProgress: (callback: (data: { sessionId: string; status: 'running' | 'completed' | 'error'; message?: string; output?: string; error?: string }) => void) => {
       const handler = (_: IpcRendererEvent, data: { sessionId: string; status: 'running' | 'completed' | 'error'; message?: string; output?: string; error?: string }) => callback(data);
       ipcRenderer.on(IPC_CHANNELS.SSH_SETUP_PROGRESS, handler);

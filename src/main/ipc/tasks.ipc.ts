@@ -1,9 +1,14 @@
-import type { IpcMain } from 'electron';
+import { BrowserWindow, type IpcMain } from 'electron';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 import type { FocusTask } from '../../shared/types';
 import { linearTaskService } from '../services/linear-task.service';
 
 export function registerTaskHandlers(ipcMain: IpcMain): void {
+  linearTaskService.on('changed', () => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) window.webContents.send(IPC_CHANNELS.TASKS_CHANGED);
+    }
+  });
   ipcMain.handle(IPC_CHANNELS.TASKS_CONFIGURE, async (_event, apiKey: string, team: string) => {
     return linearTaskService.configure(apiKey, team);
   });

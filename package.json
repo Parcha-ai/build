@@ -11,6 +11,7 @@
     "make": "npm run clean:build && electron-forge make",
     "publish": "electron-forge publish",
     "lint": "eslint --ext .ts,.tsx .",
+    "verify:auto-build:manager-workers": "node -r ts-node/register/transpile-only test/auto-build-manager-routing.ts && node -r ts-node/register/transpile-only test/native-manager-workers.ts && node -r ts-node/register/transpile-only test/native-manager-other-harnesses.ts && node -r ts-node/register/transpile-only test/native-manager-sdk-transport.ts",
     "verify:auto-router:attachments": "npx ts-node scripts/verify-auto-router-attachments.ts",
     "verify:auto-router:controller-confidence": "npx ts-node scripts/verify-auto-router-controller-confidence.ts",
     "verify:auto-router:continuity-bias": "npx ts-node scripts/verify-auto-router-continuity-bias.ts",
