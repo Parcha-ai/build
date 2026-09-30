@@ -1,3 +1,4 @@
+import { sessionService } from './session.ipc';
 import { IpcMain, BrowserWindow } from 'electron';
 import { v4 as uuid } from 'uuid';
 import Store from 'electron-store';
@@ -468,11 +469,13 @@ export function registerSSHHandlers(ipcMain: IpcMain): void {
     if (value.id && !remotes.some(remote => remote.id === value.id)) throw new Error('This remote was removed. Reload Settings before editing it.');
     const remote = sanitizeRemoteProfile(value, value.id || uuid());
     settingsStore.set('remoteProfiles', [...remotes.filter(item => item.id !== remote.id), remote]);
+    void sessionService.refreshRemoteSessions(true);
     return remote;
   });
   ipcMain.handle(IPC_CHANNELS.SSH_DELETE_REMOTE, async (_event, id: string) => {
     if (typeof id !== 'string' || !id) throw new Error('Invalid remote identifier.');
     settingsStore.set('remoteProfiles', readRemotes().filter(remote => remote.id !== id));
+    void sessionService.refreshRemoteSessions(true);
   });
 
   /**

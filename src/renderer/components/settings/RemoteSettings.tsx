@@ -38,7 +38,7 @@ export default function RemoteSettings() {
       setRemotes(items => [...items.filter(item => item.id !== saved.id), saved]);
       setDraft(saved);
       setPassphrase('');
-      setMessage('Remote saved. Choose it when starting a new session.');
+      setMessage('Remote saved. Claude and Codex session discovery runs in the background; projects appear in the sidebar as they are found.');
     } catch (error) { setError(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(null); }
   };
@@ -69,7 +69,7 @@ export default function RemoteSettings() {
   };
 
   return <div className="space-y-5 text-claude-text">
-    <div><h3 className="text-[14px] font-semibold tracking-tight">Remote connections</h3><p className="mt-1 text-xs text-claude-text-secondary">Save your SSH servers here, then choose a remote when starting a session or worktree.</p></div>
+    <div><h3 className="text-[14px] font-semibold tracking-tight">Remote connections</h3><p className="mt-1 text-xs text-claude-text-secondary">Save an SSH server to discover its Claude and Codex conversations automatically. The sidebar groups them by remote project directory. You can also start a new session or worktree.</p></div>
     <fieldset disabled={!!busy} className="min-w-0 space-y-4">
       <div className="space-y-2">
         {remotes.map(remote => <button key={remote.id} onClick={() => edit(remote)} className={`w-full text-left border p-3 ${draft?.id === remote.id ? 'border-claude-accent bg-ink-0' : 'border-line hover:bg-ink-3'}`}>

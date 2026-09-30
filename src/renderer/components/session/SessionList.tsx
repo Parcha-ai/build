@@ -6,7 +6,7 @@ import TeleportDialog from './TeleportDialog';
 import DownloadSessionDialog from './DownloadSessionDialog';
 import { useUIStore } from '../../stores/ui.store';
 import { useTaskStore } from '../../stores/task.store';
-import { getSessionDisplayName, getSidebarSessionGroups, getProjectDisplayName } from '../../utils/session-display';
+import { getSessionDisplayName, getSidebarSessionGroups, getProjectDisplayName, compareSidebarSessionGroups } from '../../utils/session-display';
 import type { Session } from '../../../shared/types';
 
 export default function SessionList() {
@@ -39,19 +39,7 @@ export default function SessionList() {
     };
   }, []);
 
-  const groups = useMemo(() => {
-    const latest = (group: { root: Session; tabs: Session[] }) =>
-      Math.max(...[group.root, ...group.tabs].map(s => new Date(s.updatedAt).getTime() || 0));
-    return getSidebarSessionGroups(sessions).sort((a, b) => {
-      const starred = Number(!!b.root.isStarred) - Number(!!a.root.isStarred);
-      if (starred) return starred;
-      if (a.root.isStarred && b.root.isStarred) {
-        const order = (new Date(a.root.starredAt || 0).getTime() || 0) - (new Date(b.root.starredAt || 0).getTime() || 0);
-        if (order) return order;
-      }
-      return latest(b) - latest(a);
-    });
-  }, [sessions, tabRevision]);
+  const groups = useMemo(() => getSidebarSessionGroups(sessions).sort(compareSidebarSessionGroups), [sessions, tabRevision]);
 
   const setActiveSession = useCallback((sessionId: string) => {
     const ui = useUIStore.getState();
@@ -126,7 +114,7 @@ export default function SessionList() {
         onClick={() => setActiveSession(focusSession.id)} />
     </div>}
     <div className={focusModeEnabled ? 'opacity-20 pointer-events-none' : ''} ref={element => { if (focusModeEnabled) element?.setAttribute('inert', ''); else element?.removeAttribute('inert'); }}>
-      {groups.map(({ root, tabs }) => {
+      {groups.map(({ root, tabs, isStarred, projectStarSessionId }) => {
         const isCollapsed = collapsed.has(root.id);
         const isShowingAll = showAll.has(root.id);
         const projectName = getProjectDisplayName(root);
@@ -138,7 +126,7 @@ export default function SessionList() {
               {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
             </button>
             <div className="flex-1 min-w-0">
-              <SessionCard compact projectHeader session={root} displayName={projectName} isActive={false}
+              <SessionCard compact projectHeader projectIsStarred={isStarred} projectStarSessionId={projectStarSessionId} session={root} displayName={projectName} isActive={false}
                 onClick={() => setActiveSession((tabs[0] || root).id)}
                 onTeleportRequest={setTeleportSession} onDownload={setDownloadSession} />
             </div>

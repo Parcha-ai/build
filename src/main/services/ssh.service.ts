@@ -1,3 +1,4 @@
+import { REMOTE_SESSION_SCAN, parseRemoteSessionScan, RemoteSessionScanResult } from './remote-session-scan';
 import { Client, ClientChannel, ConnectConfig } from 'ssh2';
 import { Readable, Writable, PassThrough } from 'stream';
 import { EventEmitter } from 'events';
@@ -4025,7 +4026,8 @@ done
     remoteWorkdir: string,
     options?: { full?: boolean }
   ): Promise<string | null> {
-    const cacheKey = `${config.host}:${sdkSessionId}:${options?.full ? 'full' : 'recent'}`;
+    if (!/^[a-zA-Z0-9_-]{8,128}$/.test(sdkSessionId)) throw new Error('Invalid Claude session ID.');
+    const cacheKey = JSON.stringify([config.host.toLowerCase(), config.username, config.port || 22, sdkSessionId, options?.full ? 'full' : 'recent']);
 
     // Check cache first (performance optimization)
     const cached = this.sshTranscriptCache.get(cacheKey);
@@ -4041,20 +4043,20 @@ done
       // Claude Code stores transcripts in ~/.claude/projects/<escaped-path>/<session-id>.jsonl
       // The escaped path replaces / with - and uses the absolute workdir path
       const escapedPath = remoteWorkdir.replace(/\//g, '-').replace(/^-/, '-');
-      const transcriptPath = `~/.claude/projects/${escapedPath}/${sdkSessionId}.jsonl`;
+      const transcriptPath = `"$HOME"/${this.quoteForShell(`.claude/projects/${escapedPath}/${sdkSessionId}.jsonl`)}`;
 
       console.log('[SSH Service] Fetching remote transcript:', transcriptPath);
 
       const readCommand = options?.full
-        ? `cat "${transcriptPath}" 2>/dev/null || echo "___TRANSCRIPT_NOT_FOUND___"`
-        : `tail -n 500 "${transcriptPath}" 2>/dev/null || echo "___TRANSCRIPT_NOT_FOUND___"`;
+        ? `cat ${transcriptPath} 2>/dev/null || echo "___TRANSCRIPT_NOT_FOUND___"`
+        : `tail -n 500 ${transcriptPath} 2>/dev/null || echo "___TRANSCRIPT_NOT_FOUND___"`;
       // Reads are idempotent — use execWithRetry so we skip the liveness probe
       // but still survive a stale connection by auto-reconnecting once.
       const result = await this.execWithRetry(sessionId, config, readCommand);
 
       if (result.includes('___TRANSCRIPT_NOT_FOUND___')) {
         // Try alternative path format (just the directory name)
-        const altPath = `~/.claude/projects/*/${sdkSessionId}.jsonl`;
+        const altPath = `"$HOME"/.claude/projects/*/${this.quoteForShell(`${sdkSessionId}.jsonl`)}`;
         console.log('[SSH Service] Trying alternative transcript path:', altPath);
 
         const altReadCommand = options?.full
@@ -4095,6 +4097,54 @@ done
    * List available transcript files on the remote machine for a given workdir
    * Returns array of {filename, mtime} sorted by most recent
    */
+  async scanRemoteSessions(sessionId: string, config: SSHConfig): Promise<RemoteSessionScanResult> {
+    return parseRemoteSessionScan(await this.execDiscoveryCommand(sessionId, config, `python3 -c ${this.quoteForShell(REMOTE_SESSION_SCAN)}`, 90000));
+  }
+
+  private async execDiscoveryCommand(sessionId: string, config: SSHConfig, command: string, timeoutMs = 30000): Promise<string> {
+    const client = await this.getConnection(sessionId, config);
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let output = ''; let errors = ''; let channel: any;
+      const finish = (error?: Error) => { if (settled) return; settled = true; clearTimeout(timer); channel?.close(); error ? reject(error) : resolve(output); };
+      const timer = setTimeout(() => finish(new Error('Remote discovery timed out.')), timeoutMs);
+      client.exec(command, (error, stream) => {
+        channel = stream;
+        if (settled) { stream?.close(); return; }
+        if (error) { finish(error); return; }
+        stream.setEncoding('utf8'); stream.stderr.setEncoding('utf8');
+        stream.on('data', (data: string) => {
+          output += data;
+          if (/^(?:Login incorrect\s*)?login:\s*$/i.test(output.trim())) { finish(new Error('This SSH endpoint opens an interactive login prompt instead of executing commands. Check the saved remote username and SSH server configuration.')); return; }
+          if (output.length > 8 * 1024 * 1024) finish(new Error('Remote discovery output exceeded its limit.'));
+        });
+        stream.stderr.on('data', (data: string) => { errors = (errors + data).slice(-2000); });
+        stream.on('error', finish);
+        stream.on('close', (code: number) => finish(code === 0 ? undefined : new Error(`Remote discovery failed (${code}): ${errors}`)));
+      });
+    });
+  }
+
+  async fetchRemoteCodexTranscript(sessionId: string, config: SSHConfig, nativeId: string, options?: { full?: boolean }): Promise<string> {
+    if (!/^[a-zA-Z0-9_-]{8,128}$/.test(nativeId)) throw new Error('Invalid Codex thread ID.');
+    const script = `import os,glob,json,sys
+root=os.path.join(os.environ.get('CODEX_HOME',os.path.expanduser('~/.codex')),'sessions')
+for p in glob.iglob(os.path.join(root,'**','*.jsonl'),recursive=True):
+ try:
+  with open(p,'rb') as f:
+   first=f.readline(262144)
+   r=json.loads(first)
+   if r.get('type')!='session_meta' or r.get('payload',{}).get('id')!=sys.argv[1]:continue
+   f.seek(0,2); size=f.tell()
+   if sys.argv[2]=='full' and size>8000000:sys.stderr.write('Full Codex transcript exceeds the 8 MB limit.');sys.exit(2)
+   f.seek(0 if sys.argv[2]=='full' else max(0,size-4000000))
+   if f.tell():f.readline()
+   sys.stdout.buffer.write(f.read(8000000));break
+ except (OSError,ValueError):pass
+`;
+    return this.execDiscoveryCommand(sessionId, config, `python3 -c ${this.quoteForShell(script)} ${this.quoteForShell(nativeId)} ${options?.full ? 'full' : 'tail'}`);
+  }
+
   async listRemoteTranscripts(
     sessionId: string,
     config: SSHConfig,
@@ -4103,7 +4153,7 @@ done
     try {
       // Construct the expected path to the transcripts directory
       const escapedPath = remoteWorkdir.replace(/\//g, '-').replace(/^-/, '-');
-      const transcriptsDir = `~/.claude/projects/${escapedPath}`;
+      const transcriptsDir = `"$HOME"/${this.quoteForShell(`.claude/projects/${escapedPath}`)}`;
 
       console.log('[SSH Service] Listing remote transcripts in:', transcriptsDir);
 

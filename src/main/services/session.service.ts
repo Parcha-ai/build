@@ -1,3 +1,9 @@
+import { findDesktopProjectMetadata } from './desktop-project-metadata';
+import { migrateRemoteProfiles } from './remote-profiles';
+import { sshService } from './ssh.service';
+import { remoteEndpoint, remoteMetadataToSession } from './remote-session-discovery';
+import { remoteProfileToSSHConfig } from '../../shared/utils/remote-profile';
+import type { RemoteProfile } from '../../shared/types';
 import { preservedProjectName } from './session-project-name';
 import { EventEmitter } from 'events';
 import Store from 'electron-store';
@@ -61,6 +67,10 @@ export class SessionService extends EventEmitter {
   private sessionsPath: string;
   private discoveredSessionsCache: Map<string, Session> = new Map();
   private lastDiscoveryTime = 0;
+  private remoteDiscoveryPromise: Promise<void> | undefined;
+  private remoteDiscoveryAt = 0;
+  private projectMetadataPromise: Promise<void> | undefined;
+  private projectMetadataAt = 0;
   private readonly DISCOVERY_CACHE_TTL = 10 * 60 * 1000;
   private lastListSessionsLogKey = '';
   private lastListSessionsLogTime = 0;
@@ -422,6 +432,8 @@ Only return the title, nothing else.`
   }
 
   async listSessions(): Promise<Session[]> {
+    void this.refreshRemoteSessions();
+    void this.refreshNativeProjectMetadata();
     // If we have cached sessions, return them immediately
     // and trigger background discovery for updates (non-blocking)
     if (this.discoveredSessionsCache.size > 0) {
@@ -459,7 +471,7 @@ Only return the title, nothing else.`
     let pruned = 0;
     for (const [sid, s] of Object.entries(sessions)) {
       if (!s || typeof s !== 'object') continue;
-      if ((s as any).isStarred) continue;
+      if (s.isStarred || s.remoteProfileId || s.nativeProjectPinned || s.projectNameManuallySet || s.projectStarredOverride !== undefined) continue;
       const updated = (s as any).updatedAt;
       const ts = updated ? new Date(updated).getTime() : 0;
       if (ts < cutoff) {
@@ -499,6 +511,7 @@ Only return the title, nothing else.`
         nextCache.set(s.id, s);
       });
       this.discoveredSessionsCache = nextCache;
+      void this.refreshNativeProjectMetadata(true);
 
       this.lastDiscoveryTime = Date.now();
       this.persistDiscoveredSessions();
@@ -526,6 +539,126 @@ Only return the title, nothing else.`
         this.emit('sessionsUpdated', this.getMergedSessions());
       }
     })();
+  }
+
+  public refreshNativeProjectMetadata(force = false): Promise<void> {
+    if (this.projectMetadataPromise) return this.projectMetadataPromise;
+    if (!force && Date.now() - this.projectMetadataAt < 60000) return Promise.resolve();
+    this.projectMetadataAt = Date.now();
+    const stored = (this.store.get('sessions') || {}) as Record<string, Session>;
+    const candidates = [...Object.values(stored), ...this.discoveredSessionsCache.values()];
+    this.projectMetadataPromise = (async () => {
+      let changed = false;
+      const locations = new Map<string, Promise<{ name?: string; pinned?: boolean; projectPath?: string } | undefined>>();
+      await Promise.all(candidates.map(async session => {
+        const cwd = session.sshConfig?.remoteWorkdir || session.worktreePath || session.repoPath;
+        if (!cwd) return;
+        const location = session.sshConfig ? { host: session.sshConfig.host, username: session.sshConfig.username, port: session.sshConfig.port, cwd } : { host: 'local', cwd };
+        const key = JSON.stringify(location);
+        if (!locations.has(key)) locations.set(key, findDesktopProjectMetadata(location));
+        const metadata = await locations.get(key);
+        if (!metadata) return;
+        const current = (this.store.get(`sessions.${session.id}`) || this.discoveredSessionsCache.get(session.id)) as Session | undefined;
+        if (!current || current.nativeProjectName === metadata.name && current.nativeProjectPinned === metadata.pinned && current.nativeProjectPath === metadata.projectPath) return;
+        const next = { ...current, nativeProjectName: metadata.name, nativeProjectPath: metadata.projectPath, nativeProjectPinned: metadata.pinned };
+        if (this.store.get(`sessions.${session.id}`)) this.store.set(`sessions.${session.id}`, next);
+        else this.discoveredSessionsCache.set(session.id, next);
+        changed = true;
+      }));
+      if (changed) { this.persistDiscoveredSessions(); this.emit('sessionsUpdated', this.getMergedSessions()); }
+    })().catch(error => { console.warn('[Project metadata] Refresh failed', error instanceof Error ? error.message : String(error)); }).finally(() => { this.projectMetadataPromise = undefined; });
+    return this.projectMetadataPromise;
+  }
+
+  public refreshRemoteSessions(force = false): Promise<void> {
+    if (this.remoteDiscoveryPromise) return force ? this.remoteDiscoveryPromise.then(() => this.refreshRemoteSessions(true)) : this.remoteDiscoveryPromise;
+    if (!force && Date.now() - this.remoteDiscoveryAt < 60000) return Promise.resolve();
+    this.remoteDiscoveryAt = Date.now();
+    const settings: any = new Store({ name: 'claudette-settings' });
+    const readProfiles = (): RemoteProfile[] => {
+      const existing = settings.get('remoteProfiles');
+      if (Array.isArray(existing)) return existing;
+      const migrated = migrateRemoteProfiles(settings.get('sshConfigsByHost'), settings.get('lastSSHConfig'));
+      settings.set('remoteProfiles', migrated);
+      return migrated;
+    };
+    const profiles = readProfiles();
+    const current = () => (this.store.get('sessions') || {}) as Record<string, Session>;
+    // Remove only imported cache records for deleted/changed endpoints; saved Build sessions stay.
+    for (const session of Object.values(current())) {
+      if (!session.remoteProfileId || !session.remoteNativeSessionId) continue;
+      const profile = profiles.find(p => p.id === session.remoteProfileId);
+      if (!profile || !session.sshConfig || remoteEndpoint(profile) !== remoteEndpoint(session.sshConfig)) {
+        if (session.status === 'running') continue;
+        this.store.delete(`sessions.${session.id}`);
+        this.store.delete(`sdkSessionMappings.${session.id}`);
+        this.store.delete(`harnessState.${session.id}`);
+        this.store.delete(`remoteDiscoveryLabels.${session.id}`);
+      }
+    }
+    this.remoteDiscoveryPromise = (async () => {
+      for (const profile of profiles) {
+        const probe = `discovery-${profile.id}`;
+        try {
+          const scan = await sshService.scanRemoteSessions(probe, remoteProfileToSSHConfig(profile));
+          const freshProfile = readProfiles().find(p => p.id === profile.id);
+          if (!freshProfile || remoteEndpoint(freshProfile) !== remoteEndpoint(profile)) continue;
+          const imported = await Promise.all(scan.sessions.map(row => remoteMetadataToSession(freshProfile, row, scan.remoteHome)));
+          const finalProfile = readProfiles().find(p => p.id === profile.id);
+          if (!finalProfile || remoteEndpoint(finalProfile) !== remoteEndpoint(profile)) continue;
+          const stored = current();
+          const remoteHome = scan.remoteHome;
+          const expandRemotePath = (value: string): string => remoteHome && (value === '~' || value.startsWith('~/')) ? path.posix.normalize(`${remoteHome}/${value.slice(2)}`) : value;
+          const nativeByPath = new Map(imported.map(item => [item.sshConfig!.remoteWorkdir, item]));
+          for (const saved of Object.values(stored)) {
+            if (!saved.sshConfig || remoteEndpoint(saved.sshConfig) !== remoteEndpoint(profile)) continue;
+            const cwd = expandRemotePath(saved.sshConfig.remoteWorkdir);
+            const source = nativeByPath.get(cwd);
+            const next = { ...saved, sshConfig: { ...saved.sshConfig, remoteWorkdir: cwd }, worktreePath: expandRemotePath(saved.worktreePath), repoPath: expandRemotePath(saved.repoPath), ...(source ? { nativeProjectName: source.nativeProjectName, nativeProjectPath: source.nativeProjectPath, nativeProjectPinned: source.nativeProjectPinned } : {}) };
+            stored[saved.id] = next;
+            this.store.set(`sessions.${saved.id}`, next);
+          }
+          const sdkMappings = this.store.get('sdkSessionMappings') || {};
+          const matchedIds = new Set<string>();
+          for (const incoming of imported) {
+            const existing = stored[incoming.id] || Object.values(stored).find(s => s.sshConfig && remoteEndpoint(s.sshConfig) === remoteEndpoint(incoming.sshConfig!) &&
+              (incoming.remoteHarness === 'codex'
+                ? this.store.get(`harnessState.${s.id}.codexThreadId`) === incoming.remoteNativeSessionId
+                : !s.model?.startsWith('codex:') && (s.sdkSessionId || sdkMappings[s.id]) === incoming.remoteNativeSessionId));
+            const id = existing?.id || incoming.id;
+            matchedIds.add(id);
+            if (existing && !existing.remoteProfileId) {
+              this.store.set(`sessions.${id}`, { ...existing, remoteHarness: incoming.remoteHarness, remoteNativeSessionId: incoming.remoteNativeSessionId, nativeProjectName: incoming.nativeProjectName, nativeProjectPath: incoming.nativeProjectPath, nativeProjectPinned: incoming.nativeProjectPinned });
+              continue; // Existing Build ownership is authoritative.
+            }
+            const priorLabels = this.store.get(`remoteDiscoveryLabels.${id}`) as { name?: string; projectName?: string } | undefined;
+            const preserveProject = existing?.projectNameManuallySet || (existing?.projectName && priorLabels?.projectName && existing.projectName !== priorLabels.projectName);
+            const session = { ...incoming, ...existing, id, name: existing?.manualName || incoming.name, projectName: preserveProject ? existing.projectName : incoming.projectName, remoteImportedProjectName: incoming.projectName, nativeProjectName: incoming.nativeProjectName, nativeProjectPath: incoming.nativeProjectPath, nativeProjectPinned: incoming.nativeProjectPinned, updatedAt: incoming.updatedAt, sshConfig: incoming.sshConfig };
+            this.store.set(`remoteDiscoveryLabels.${id}`, { name: incoming.name, projectName: incoming.projectName });
+            this.store.set(`sessions.${id}`, session);
+            if (!existing) {
+              if (incoming.remoteHarness === 'claude') this.store.set(`sdkSessionMappings.${id}`, incoming.remoteNativeSessionId);
+              else this.store.set(`harnessState.${id}.codexThreadId`, incoming.remoteNativeSessionId);
+              this.store.set(`harnessState.${id}.lastAssistantHarness`, incoming.remoteHarness);
+            }
+          }
+          const discoveredIds = matchedIds;
+          for (const old of Object.values(stored)) {
+            const labels = this.store.get(`remoteDiscoveryLabels.${old.id}`) as { projectName?: string } | undefined;
+            const locallyModified = old.manualName || old.isStarred || old.projectNameManuallySet || old.projectStarredOverride !== undefined || (labels?.projectName && labels.projectName !== old.projectName);
+            if (scan.complete && old.remoteProfileId === profile.id && old.remoteNativeSessionId && !discoveredIds.has(old.id) && old.status !== 'running' && !locallyModified) {
+              this.store.delete(`sessions.${old.id}`); this.store.delete(`sdkSessionMappings.${old.id}`); this.store.delete(`harnessState.${old.id}`); this.store.delete(`remoteDiscoveryLabels.${old.id}`);
+            }
+          }
+          this.emit('sessionsUpdated', this.getMergedSessions());
+        } catch (error) {
+          // Offline/auth failures must not destroy a previously usable imported list.
+          console.warn('[Remote discovery] Scan failed for profile', profile.id, error instanceof Error ? error.message : String(error));
+        } finally { sshService.disconnect(probe); }
+      }
+      this.emit('sessionsUpdated', this.getMergedSessions());
+    })().finally(() => { this.remoteDiscoveryPromise = undefined; });
+    return this.remoteDiscoveryPromise;
   }
 
   public refreshSessionList(): void {
@@ -606,6 +739,8 @@ Only return the title, nothing else.`
       return discoveredId;
     }
 
+    if (discoveredSession.sshConfig) return discoveredId;
+    sessionMap = new Map([...sessionMap].filter(([, value]) => !value.sshConfig));
     const discoveredIds = new Set<string>();
     const add = (id: unknown): void => {
       if (typeof id === 'string' && id.trim()) {

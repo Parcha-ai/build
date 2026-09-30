@@ -1,5 +1,6 @@
 import { claudeManagerAgents, nativeManagerInstructions } from './native-manager-workers';
 import { preservedProjectName } from './session-project-name';
+import { parseRemoteCodexHistory } from './remote-codex-history';
 import { query, tool, createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk';
 import type { SDKMessage, SDKUserMessage, Query, SpawnedProcess, TerminalReason } from '@anthropic-ai/claude-agent-sdk';
 import type { ImageBlockParam, TextBlockParam } from '@anthropic-ai/sdk/resources';
@@ -11687,6 +11688,24 @@ Begin by creating the task structure now.
     if (session?.isTeleported) {
       console.log('[Claude] Teleported session - no local transcript, will resume from remote:', sessionId);
       return [];
+    }
+
+    if (session?.sshConfig && session.remoteHarness === 'codex' && session.remoteNativeSessionId) {
+      const cachedHistory = () => {
+        const messages = this.messageCacheStore.get(sessionId) as ChatMessage[] || [];
+        return limit > 0 ? messages.slice(-limit) : messages;
+      };
+      try {
+        const content = await sshService.fetchRemoteCodexTranscript(sessionId, session.sshConfig,
+          codexService.getThreadId(sessionId) || session.remoteNativeSessionId, { full: limit <= 0 });
+        const messages = parseRemoteCodexHistory(content);
+        const limited = limit > 0 ? messages.slice(-limit) : messages;
+        if (limited.length) this.messageCacheStore.set(sessionId, limited);
+        return limited.length ? limited : cachedHistory();
+      } catch (error) {
+        console.warn('[Codex] Remote history unavailable:', error);
+        return cachedHistory();
+      }
     }
 
     // Get the stored SDK session ID for this session

@@ -8,7 +8,7 @@ import { buildCompletedStreamMessage } from '../../shared/utils/stream-finalizat
 import { extractContentBlockText, stringifyToolResultForDisplay } from '../../shared/utils/content-block-text';
 import { PARABLE_MODE_ID } from '../../shared/config/parable';
 import { CASCADE_MODE_ID } from '../../shared/config/cascade';
-import { getSessionDisplayName } from '../utils/session-display';
+import { getSessionDisplayName, getRemoteSessionProjectKey } from '../utils/session-display';
 
 // Check if running in Electron environment
 const hasElectronAPI = typeof window !== 'undefined' && !!window.electronAPI;
@@ -123,11 +123,28 @@ function hasSameSessionListIdentity(current: Session[], next: Session[]): boolea
       a.branch !== b.branch ||
       a.name !== b.name ||
       a.projectName !== b.projectName ||
+      a.nativeProjectName !== b.nativeProjectName ||
+      a.nativeProjectPath !== b.nativeProjectPath ||
+      a.nativeProjectPinned !== b.nativeProjectPinned ||
+      a.projectNameManuallySet !== b.projectNameManuallySet ||
+      a.projectStarredOverride !== b.projectStarredOverride ||
+      a.remoteImportedProjectName !== b.remoteImportedProjectName ||
       a.manualName !== b.manualName ||
       a.manuallyRenamedAt !== b.manuallyRenamedAt ||
       a.forkName !== b.forkName ||
       a.aiGeneratedName !== b.aiGeneratedName ||
-      a.lastBrowserUrl !== b.lastBrowserUrl
+      a.lastBrowserUrl !== b.lastBrowserUrl ||
+      a.parentSessionId !== b.parentSessionId ||
+      a.tabHidden !== b.tabHidden ||
+      a.isStarred !== b.isStarred ||
+      a.starredAt !== b.starredAt ||
+      a.model !== b.model ||
+      a.remoteHarness !== b.remoteHarness ||
+      a.remoteNativeSessionId !== b.remoteNativeSessionId ||
+      a.remoteProfileId !== b.remoteProfileId ||
+      a.repoPath !== b.repoPath ||
+      a.worktreePath !== b.worktreePath ||
+      getRemoteSessionProjectKey(a) !== getRemoteSessionProjectKey(b)
     ) {
       return false;
     }
@@ -2209,9 +2226,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   subscribeToSessionChanges: () => {
     if (!hasElectronAPI) return noop;
 
+    let discoveryRevision = 0;
     // Subscribe to individual session status changes
     const unsubscribeStatus = window.electronAPI.sessions.onStatusChanged((session) => {
       if (!session?.id) return;
+      discoveryRevision += 1;
       set((state) => ({
         sessions: state.sessions.map((s) => (s.id === session.id ? session : s)),
         htmlRenderMode: session.htmlRenderMode === 'md' || session.htmlRenderMode === 'html'
@@ -2225,6 +2244,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
     // Subscribe to full session list updates (from background discovery)
     const unsubscribeList = window.electronAPI.sessions.onListUpdated((sessions) => {
+      discoveryRevision += 1;
       const current = get();
       if (hasSameSessionListIdentity(current.sessions, sessions)) {
         if (current.isLoadingSessions) {
@@ -2236,7 +2256,27 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       set({ sessions, isLoadingSessions: false, htmlRenderMode: collectSessionHtmlRenderModes(sessions) });
     });
 
+    let refreshing = false;
+    let disposed = false;
+    const refreshDiscovery = async () => {
+      if (refreshing || disposed) return;
+      refreshing = true;
+      const revision = discoveryRevision;
+      const previous = get().sessions;
+      try {
+        const sessions = await window.electronAPI.sessions.list();
+        if (!disposed && revision === discoveryRevision && get().sessions === previous && !hasSameSessionListIdentity(previous, sessions)) {
+          set({ sessions, htmlRenderMode: collectSessionHtmlRenderModes(sessions) });
+        }
+      } catch (error) { console.warn('[SessionStore] Session refresh failed:', error); }
+      finally { refreshing = false; }
+    };
+    window.addEventListener('focus', refreshDiscovery);
+    const discoveryTimer = setInterval(refreshDiscovery, 60_000);
     return () => {
+      disposed = true;
+      clearInterval(discoveryTimer);
+      window.removeEventListener('focus', refreshDiscovery);
       unsubscribeStatus();
       unsubscribeList();
     };
@@ -6044,21 +6084,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     if (!currentSession) return [];
 
     const currentWorkdir = currentSession.worktreePath || currentSession.repoPath || '';
-    const currentHost = (currentSession as any).sshConfig?.host;
-
-    // Match sessions with the exact same worktreePath (same working directory).
-    // For SSH: also requires same host.
+    const remoteKey = getRemoteSessionProjectKey(currentSession);
     const matches = sessions.filter(s => {
       if (s.id === sessionId) return false;
-      const sWorkdir = s.worktreePath || s.repoPath || '';
-      if (!sWorkdir || !currentWorkdir) return false;
-
-      if (currentHost) {
-        const sHost = (s as any).sshConfig?.host;
-        return sHost === currentHost && sWorkdir === currentWorkdir;
-      } else {
-        return sWorkdir === currentWorkdir;
-      }
+      if (currentSession.sshConfig) return Boolean(remoteKey && getRemoteSessionProjectKey(s) === remoteKey);
+      return !s.sshConfig && Boolean(currentWorkdir) && (s.worktreePath || s.repoPath || '') === currentWorkdir;
     });
 
     // Sort by most recently updated

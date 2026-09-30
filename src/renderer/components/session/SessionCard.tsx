@@ -32,11 +32,13 @@ interface SessionCardProps {
   displayName?: string;
   compact?: boolean;
   projectHeader?: boolean;
+  projectIsStarred?: boolean;
+  projectStarSessionId?: string;
   onTeleportRequest?: (session: Session) => void;
   onDownload?: (session: Session) => void;
 }
 
-export default function SessionCard({ session, isActive, onClick, isFork = false, displayName, compact = false, projectHeader = false, onTeleportRequest, onDownload }: SessionCardProps) {
+export default function SessionCard({ session, isActive, onClick, isFork = false, displayName, compact = false, projectHeader = false, projectIsStarred, projectStarSessionId, onTeleportRequest, onDownload }: SessionCardProps) {
   const sessions = useSessionStore((s) => s.sessions);
   const startSession = useSessionStore((s) => s.startSession);
   const stopSession = useSessionStore((s) => s.stopSession);
@@ -47,6 +49,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
   const commandCenterSessionIds = useSessionStore((s) => s.commandCenterSessionIds);
   const loadMessages = useSessionStore((s) => s.loadMessages);
   const activity = useSessionStore((s) => s.sessionActivity[session.id]);
+  const isStarred = projectHeader ? (projectIsStarred ?? session.isStarred) : session.isStarred;
   const resolvedDisplayName = displayName || getSessionDisplayName(session);
   // Check if this session (or its root) is in the command center
   const isInCommandCenter = useMemo(() => {
@@ -145,7 +148,11 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
 
   const handleStarToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (session.isStarred) {
+    if (projectHeader) {
+      updateSession(projectStarSessionId || session.id, { projectStarredOverride: !isStarred });
+      return;
+    }
+    if (isStarred) {
       updateSession(session.id, { isStarred: false, starredAt: undefined });
     } else {
       updateSession(session.id, { isStarred: true, starredAt: new Date() });
@@ -160,7 +167,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
   const saveRename = async () => {
     const trimmedName = editedName.trim();
     if (trimmedName && trimmedName !== resolvedDisplayName) {
-      const updates: Partial<Session> = projectHeader ? { projectName: trimmedName } : {
+      const updates: Partial<Session> = projectHeader ? { projectName: trimmedName, projectNameManuallySet: true } : {
         name: trimmedName,
         manualName: trimmedName,
         manuallyRenamedAt: new Date().toISOString(),
@@ -391,7 +398,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
           </div>}
         </div>
         <div className="flex items-center gap-1 flex-shrink-0">
-          {session.isStarred && <button onClick={handleStarToggle} className="text-amber/80 hover:text-amber" title="Unstar session"><Star size={8} fill="currentColor" strokeWidth={0} /></button>}
+          {isStarred && <button onClick={handleStarToggle} className="text-amber/80 hover:text-amber" title={projectHeader ? 'Unstar project' : 'Unstar session'}><Star size={8} fill="currentColor" strokeWidth={0} /></button>}
           {!projectHeader && <span className="font-mono text-[10.5px] text-fg-4">{formatRelativeDate(new Date(session.updatedAt))}</span>}
         </div>
       </div>
@@ -399,13 +406,13 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
         <button
           onClick={handleStarToggle}
           className={`p-1 transition-all ${
-            session.isStarred
+            isStarred
               ? 'text-amber hover:bg-amber/20'
               : 'text-fg-4 hover:text-fg-2 hover:bg-[#262626]'
           }`}
-          title={session.isStarred ? 'Unstar session' : 'Star session'}
+          title={isStarred ? `Unstar ${projectHeader ? 'project' : 'session'}` : `Star ${projectHeader ? 'project' : 'session'}`}
         >
-          <Star size={12} fill={session.isStarred ? 'currentColor' : 'none'} />
+          <Star size={12} fill={isStarred ? 'currentColor' : 'none'} />
         </button>
         {session.status === 'stopped' && (
           <button

@@ -92,42 +92,105 @@ function getRootSession(session: Session, sessions: Session[]): Session {
   return root;
 }
 
-/** A project is a conversation family, not a matching path or SSH host. */
-export function getSidebarSessionGroups(sessions: Session[]): { root: Session; tabs: Session[] }[] {
+/** Exact remote endpoint and native project root (or canonical cwd); local paths never share this key. */
+export function getRemoteSessionProjectKey(session: Session): string | null {
+  const ssh = session.sshConfig;
+  const cwd = session.nativeProjectPath?.trim() || ssh?.remoteWorkdir || session.worktreePath || session.repoPath;
+  if (!ssh || !cwd) return null;
+  const path = cwd.replace(/\/+/g, '/').replace(/\/$/, '') || '/';
+  return JSON.stringify([ssh.host.trim().toLowerCase(), ssh.username.trim(), ssh.port || 22, path]);
+}
+
+function getNativeSidebarProjectKey(session: Session): string | null {
+  const remote = getRemoteSessionProjectKey(session);
+  if (remote) return `remote:${remote}`;
+  const path = session.nativeProjectPath?.trim().replace(/\/+/g, '/').replace(/\/$/, '') || (session.nativeProjectPath === '/' ? '/' : '');
+  return path ? `local:${path}` : null;
+}
+
+function hasExplicitProjectName(session: Session): boolean {
+  return !!session.projectName?.trim() && (session.projectNameManuallySet === true
+    || !!session.remoteImportedProjectName && session.projectName !== session.remoteImportedProjectName);
+}
+
+export interface SidebarSessionGroup {
+  root: Session;
+  tabs: Session[];
+  isStarred: boolean;
+  projectStarSessionId: string;
+}
+
+export function compareSidebarSessionGroups(a: SidebarSessionGroup, b: SidebarSessionGroup): number {
+  const starred = Number(b.isStarred) - Number(a.isStarred);
+  if (starred) return starred;
+  if (a.isStarred && b.isStarred) {
+    const order = asTime(a.root.starredAt) - asTime(b.root.starredAt);
+    if (order) return order;
+  }
+  const latest = (group: SidebarSessionGroup) => Math.max(...[group.root, ...group.tabs].map(s => asTime(s.updatedAt)));
+  return latest(b) - latest(a);
+}
+
+/** Saved native projects aggregate by identity; local sessions without metadata retain their families. */
+export function getSidebarSessionGroups(sessions: Session[]): SidebarSessionGroup[] {
   const byId = new Map(sessions.map(session => [session.id, session]));
-  const families = new Map<string, { root: Session; tabs: Session[] }>();
+  const families = new Map<string, { root: Session; tabs: Session[]; preferenceRoots: Set<string> }>();
+  const rank = (session: Session) => {
+    if (hasExplicitProjectName(session)) return 0;
+    if (session.nativeProjectName?.trim()) return 1;
+    if (!session.remoteNativeSessionId && !session.parentSessionId) return 2;
+    if (session.projectName?.trim()) return 3;
+    return 4;
+  };
+  const preferredRoot = (a: Session, b: Session) => rank(a) - rank(b)
+    || asTime(a.createdAt) - asTime(b.createdAt) || a.id.localeCompare(b.id);
   for (const session of sessions) {
     let root = session;
     const chain: Session[] = [];
     const seen = new Map<string, number>();
+    const projectKey = getNativeSidebarProjectKey(session);
     while (true) {
       const cycleIndex = seen.get(root.id);
       if (cycleIndex !== undefined) {
-        // Malformed cyclic metadata still produces one stable, reachable group.
         root = chain.slice(cycleIndex).sort((a, b) => a.id.localeCompare(b.id))[0];
         break;
       }
       seen.set(root.id, chain.length);
       chain.push(root);
       const parent = root.parentSessionId ? byId.get(root.parentSessionId) : undefined;
-      if (!parent) break;
+      if (!parent || getNativeSidebarProjectKey(parent) !== projectKey) break;
       root = parent;
     }
-    const family = families.get(root.id) || { root, tabs: [] };
+    const key = projectKey || `family:${root.id}`;
+    const family = families.get(key) || { root, tabs: [], preferenceRoots: new Set<string>() };
+    if (projectKey && preferredRoot(root, family.root) < 0) family.root = root;
+    family.preferenceRoots.add(root.id);
     family.tabs.push(session);
-    families.set(root.id, family);
+    families.set(key, family);
   }
-  return [...families.values()].map(({ root, tabs }) => {
-    const hidden = new Set(readJsonArray(`grep-overflow-forks-${root.id}`));
-    const order = new Map(readJsonArray(`grep-tab-order-${root.id}`).map((id, index) => [id, index]));
+  return [...families.values()].map(({ root, tabs, preferenceRoots }) => {
+    const hidden = new Set<string>();
+    const orderIds: string[] = [];
+    for (const id of [root.id, ...[...preferenceRoots].filter(id => id !== root.id).sort()]) {
+      for (const hiddenId of readJsonArray(`grep-overflow-forks-${id}`)) hidden.add(hiddenId);
+      orderIds.push(...readJsonArray(`grep-tab-order-${id}`));
+    }
+    const order = new Map([...new Set(orderIds)].map((id, index) => [id, index]));
+    // An override belongs to this project, even if native metadata later changes its representative.
+    const override = tabs.filter(tab => typeof tab.projectStarredOverride === 'boolean')
+      .sort((a, b) => asTime(b.updatedAt) - asTime(a.updatedAt) || a.id.localeCompare(b.id))[0];
     return {
       root,
+      isStarred: override?.projectStarredOverride ?? (tabs.some(tab => tab.nativeProjectPinned === true)
+        || [...preferenceRoots].some(id => byId.get(id)?.isStarred === true)),
+      projectStarSessionId: override?.id || root.id,
       tabs: tabs.filter(tab => !tab.tabHidden && !hidden.has(tab.id)).sort((a, b) => {
         const managerOrder = Number(b.managedAgentRole === 'manager') - Number(a.managedAgentRole === 'manager');
         if (managerOrder) return managerOrder;
         const aOrder = order.get(a.id) ?? Infinity;
         const bOrder = order.get(b.id) ?? Infinity;
         if (aOrder !== bOrder) return aOrder - bOrder;
+        if (getNativeSidebarProjectKey(root)) return asTime(b.updatedAt || b.createdAt) - asTime(a.updatedAt || a.createdAt);
         return asTime(a.forkCreatedAt || a.createdAt) - asTime(b.forkCreatedAt || b.createdAt);
       }),
     };
@@ -158,7 +221,8 @@ export function getFirstVisibleTabSession(session: Session, sessions: Session[])
 
 /** Project labels are stable workspace names; tab ordering and titles cannot rename them. */
 export function getProjectDisplayName(session: Session): string {
-  return session.projectName?.trim() || manualSessionName(session) || session.name?.trim()
+  return (hasExplicitProjectName(session) ? session.projectName?.trim() : session.nativeProjectName?.trim())
+    || session.projectName?.trim() || manualSessionName(session) || session.name?.trim()
     || fallbackNameFromPath(session) || 'Untitled project';
 }
 

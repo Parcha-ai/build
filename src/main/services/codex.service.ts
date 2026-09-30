@@ -261,7 +261,9 @@ class CodexServiceImpl {
       threadId?: string;
       version?: number;
     } | undefined;
-    if (seeded?.threadId !== stored || seeded.version !== this.CODEX_DEVELOPER_INSTRUCTIONS_VERSION) {
+    const imported = this.sessionStore.get(`sessions.${sessionId}`) as { remoteHarness?: string; remoteNativeSessionId?: string } | undefined;
+    const isImportedThread = imported?.remoteHarness === 'codex' && imported.remoteNativeSessionId === stored;
+    if (!isImportedThread && (seeded?.threadId !== stored || seeded.version !== this.CODEX_DEVELOPER_INSTRUCTIONS_VERSION)) {
       this.clearThreadId(sessionId);
       console.log(
         `[Codex Service] Retired pre-v${this.CODEX_DEVELOPER_INSTRUCTIONS_VERSION} native thread `

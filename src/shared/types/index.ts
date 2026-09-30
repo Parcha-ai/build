@@ -123,6 +123,16 @@ export interface Session {
   name: string;
   /** Durable project/sidebar label, independent of conversation titles. */
   projectName?: string;
+  nativeProjectName?: string;
+  nativeProjectPath?: string;
+  nativeProjectPinned?: boolean;
+  projectNameManuallySet?: boolean;
+  projectStarredOverride?: boolean;
+  /** Origin of a conversation discovered on a saved SSH remote. */
+  remoteImportedProjectName?: string;
+  remoteProfileId?: string;
+  remoteNativeSessionId?: string;
+  remoteHarness?: 'claude' | 'codex';
   repoPath: string;
   worktreePath: string;
   branch: string;
