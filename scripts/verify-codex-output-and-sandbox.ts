@@ -50,7 +50,7 @@ assert.match(
 );
 assert.match(
   claudeService,
-  /routerConfig\.fallbackModel,\s*tierFallbackModel,\s*'claude-sonnet-5'/,
+  /routerConfig\.fallbackModel,\s*tierFallbackModel,\s*'claude-sonnet-5-5'/,
   'SSH sandbox failure must prefer a compatible configured fallback and then Sonnet',
 );
 assert.doesNotMatch(

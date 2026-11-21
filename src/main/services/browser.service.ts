@@ -3,6 +3,18 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
 import { cdpProxyService } from './cdp-proxy.service';
+import type { BrowserFillCredentialsResult } from '../../shared/types';
+import type { OnePasswordCredential } from './onepassword.service';
+import {
+  FIELD_COLLECTOR_SOURCE,
+  buildFocusFieldSource,
+  describeItemSites,
+  isPageAllowedForItem,
+  pickLoginFields,
+  siteIdentity,
+  type LoginFieldDescriptor,
+  type LoginFieldPlan,
+} from './onepassword-match';
 
 export interface BrowserSnapshot {
   url: string;
@@ -1159,6 +1171,131 @@ export class BrowserService {
     await fs.writeFile(filepath, buffer);
 
     return filepath;
+  }
+
+  /**
+   * The exact guest webContents registered for a browser session. Unlike
+   * getWebContents() this never falls back to another session's webview:
+   * credentials must land only in the tab the user is looking at.
+   */
+  getRegisteredWebview(sessionId: string, webContentsId: number): Electron.WebContents | null {
+    if (this.webContentsToSession.get(webContentsId) !== sessionId) return null;
+    const wc = webContents.fromId(webContentsId);
+    if (!wc || wc.isDestroyed() || wc.getType() !== 'webview') return null;
+    return wc;
+  }
+
+  private async collectLoginFields(wc: Electron.WebContents): Promise<{ href: string; fields: LoginFieldDescriptor[] }> {
+    const result = await wc.executeJavaScript(FIELD_COLLECTOR_SOURCE, true) as { href?: unknown; fields?: unknown };
+    return {
+      href: typeof result?.href === 'string' ? result.href : '',
+      fields: Array.isArray(result?.fields) ? result.fields as LoginFieldDescriptor[] : [],
+    };
+  }
+
+  /**
+   * Fill a 1Password login into the page. Secrets arrive via resolveCredential
+   * (only called once the page has been checked) and go straight into the
+   * focused fields with webContents.insertText, which produces trusted
+   * beforeinput/input events so React/Vue controlled inputs update. Nothing
+   * here logs or returns secret values.
+   *
+   * Anti-phishing: the page must share a registrable site (eTLD+1) with one of
+   * the item's URLs, checked against the cached list before prompting for
+   * Touch ID, against the authoritative item after, and the page origin must
+   * not change at any point during the fill.
+   */
+  async fillCredentials(
+    target: { sessionId: string; webContentsId: number },
+    listedItemUrls: string[],
+    resolveCredential: () => Promise<OnePasswordCredential>,
+    options: { submit?: boolean; allowSiteMismatch?: boolean } = {},
+  ): Promise<BrowserFillCredentialsResult> {
+    const filled: BrowserFillCredentialsResult['filled'] = [];
+    const wc = this.getRegisteredWebview(target.sessionId, target.webContentsId);
+    if (!wc) return { success: false, filled, error: 'This browser tab is no longer available.' };
+
+    const startUrl = wc.getURL();
+    const startIdentity = siteIdentity(startUrl);
+    if (!startIdentity) return { success: false, filled, error: 'Logins can only be filled on http(s) pages.' };
+
+    const mismatch = (urls: string[]): BrowserFillCredentialsResult => ({
+      success: false,
+      filled,
+      siteMismatch: true,
+      itemSites: describeItemSites(urls),
+      error: urls.length === 0
+        ? `This login has no website saved, so Build won't fill it on ${startIdentity.host} automatically.`
+        : `This login is saved for ${describeItemSites(urls).join(', ')}, not ${startIdentity.host}.`,
+    });
+    if (!options.allowSiteMismatch && !isPageAllowedForItem(listedItemUrls, startUrl)) return mismatch(listedItemUrls);
+
+    // Cheap pre-check so we don't raise a Touch ID prompt for a page with no form.
+    const preflight = await this.collectLoginFields(wc);
+    const prePlan = pickLoginFields(preflight.fields, { wantOtp: true });
+    if (prePlan.usernameIndex === undefined && prePlan.passwordIndex === undefined && !prePlan.otpIndices) {
+      return { success: false, filled, error: 'No login fields found on this page.' };
+    }
+
+    const credential = await resolveCredential();
+
+    const sameOrigin = (href: string): boolean => siteIdentity(href)?.origin === startIdentity.origin;
+    if (wc.isDestroyed() || !sameOrigin(wc.getURL())) {
+      return { success: false, filled, error: 'The page changed while waiting for 1Password. Nothing was filled.' };
+    }
+    if (!options.allowSiteMismatch && !isPageAllowedForItem(credential.urls, wc.getURL())) return mismatch(credential.urls);
+
+    const { href, fields } = await this.collectLoginFields(wc);
+    if (!sameOrigin(href)) {
+      return { success: false, filled, error: 'The page changed while waiting for 1Password. Nothing was filled.' };
+    }
+    const plan: LoginFieldPlan = pickLoginFields(fields, { wantOtp: Boolean(credential.totp) });
+    const typeOf = (index: number) => fields.find((field) => field.index === index)?.type || 'text';
+
+    const fillOne = async (index: number, value: string): Promise<boolean> => {
+      const focus = await wc.executeJavaScript(buildFocusFieldSource(index, typeOf(index)), true) as { ok?: boolean; href?: string };
+      if (!focus?.ok || typeof focus.href !== 'string' || !sameOrigin(focus.href)) return false;
+      await wc.insertText(value);
+      return true;
+    };
+
+    try {
+      wc.focus();
+      if (plan.usernameIndex !== undefined && credential.username) {
+        if (await fillOne(plan.usernameIndex, credential.username)) filled.push('username');
+      }
+      if (plan.passwordIndex !== undefined && credential.password) {
+        if (await fillOne(plan.passwordIndex, credential.password)) filled.push('password');
+      }
+      if (plan.otpIndices && credential.totp) {
+        const code = credential.totp;
+        let ok = true;
+        if (plan.otpIndices.length === 1) {
+          ok = await fillOne(plan.otpIndices[0], code);
+        } else {
+          for (let i = 0; i < plan.otpIndices.length && i < code.length && ok; i++) {
+            ok = await fillOne(plan.otpIndices[i], code[i]);
+          }
+        }
+        if (ok) filled.push('one-time-code');
+      }
+
+      if (filled.length === 0) {
+        return { success: false, filled, error: 'Found the login form, but this item has nothing to fill into it.' };
+      }
+
+      if (options.submit && sameOrigin(wc.getURL())) {
+        wc.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+        wc.sendInputEvent({ type: 'char', keyCode: '\r' });
+        wc.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+      }
+      console.log(`[Browser Service] 1Password fill on ${startIdentity.host}: ${filled.join(', ')}`);
+      return { success: true, filled };
+    } catch (error) {
+      // Error messages come from Electron/page script, never from the credential.
+      console.error('[Browser Service] 1Password fill failed:', error instanceof Error ? error.message : String(error));
+      return { success: false, filled, error: 'Could not fill the login on this page.' };
+    }
   }
 }
 

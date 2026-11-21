@@ -503,7 +503,7 @@ export default function MessageList({
                             const isBlock = String(children).includes('\n') || match;
                             if (isBlock) {
                               return (
-                                <div className="not-prose my-3 overflow-hidden bg-[#0B0B0B] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]">
+                                <div className="not-prose my-3 overflow-hidden rounded-xl bg-[#0B0B0B] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]">
                                   {match && (
                                     <div className="px-3 py-1.5 font-mono text-[10.5px] uppercase text-fg-5 border-b border-white/[0.05]" style={{ letterSpacing: '0.04em' }}>
                                       {match[1].toUpperCase()}
@@ -561,7 +561,7 @@ export default function MessageList({
           {queuedMessages.map((queuedMsg, index) => (
             <div
               key={queuedMsg.id}
-              className="ml-auto flex max-w-[440px] items-start gap-2.5 bg-[#262626]/60 px-3.5 py-2.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)]"
+              className="ml-auto flex max-w-[440px] items-start gap-2.5 rounded-[18px] bg-[#262626]/60 px-3.5 py-2.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)]"
             >
               <div className="flex-shrink-0">
                 <div className="flex h-5 w-5 items-center justify-center bg-ink-4">

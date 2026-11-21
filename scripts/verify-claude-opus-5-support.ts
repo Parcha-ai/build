@@ -63,23 +63,23 @@ assert.match(
 );
 assert.match(
   modelPricing,
-  /if \(normalized\.includes\('opus'\)\) return MODEL_PRICING\['claude-opus-5'\]/,
-  'Analytics pricing fallback must prefer Opus 5 for Opus aliases',
+  /if \(normalized\.includes\('opus'\)\) return MODEL_PRICING\['claude-opus-5-5'\]/,
+  'Analytics pricing fallback must prefer the current Opus (5.5) for Opus aliases',
 );
 assert.match(
   analyticsService,
-  /if \(\/\\b\(opus\)\\b\/\.test\(lower\)\) return 'claude-opus-5'/,
-  'Historical override inference must map Opus requests to Opus 5',
+  /if \(\/\\b\(opus\)\\b\/\.test\(lower\)\) return 'claude-opus-5-5'/,
+  'Historical override inference must map Opus requests to the current Opus (5.5)',
 );
 assert.match(
   analyticsIpc,
-  /topModel\(selectedByTier\.plan, 'claude-opus-5'\)/,
-  'Analytics defaults must report Opus 5 as the current Opus planning model',
+  /topModel\(selectedByTier\.plan, 'claude-opus-5-5'\)/,
+  'Analytics defaults must report Opus 5.5 as the current Opus planning model',
 );
 assert.match(
   tokenDashboard,
-  /if \(model\.includes\('opus-5'\)\) return 'Opus 5'/,
-  'Token dashboard must display a clean Opus 5 label',
+  /return formatModelLabel\(model\) \|\| model;/,
+  'Token dashboard must use the shared model label formatter (verify-model-catalog covers the labels)',
 );
 assert.match(
   parableConfig,

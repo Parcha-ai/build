@@ -138,7 +138,6 @@ export function LazyMonacoEditor({
         className="bg-[#0B0B0B] flex items-center justify-center"
         style={{
           height: numericHeight,
-          borderRadius: 0,
           minHeight: numericHeight,
         }}
       >
@@ -306,7 +305,6 @@ export function LazyDiffEditor({
         className="bg-[#0B0B0B] flex items-center justify-center"
         style={{
           height: boundedHeight,
-          borderRadius: 0,
           minHeight: boundedHeight,
           maxHeight: boundedHeight,
           maxWidth: '100%',
@@ -340,7 +338,6 @@ export function LazyDiffEditor({
           className="bg-[#0B0B0B] flex items-center justify-center"
           style={{
             height: boundedHeight,
-            borderRadius: 0,
             minHeight: boundedHeight,
             maxHeight: boundedHeight,
             maxWidth: '100%',

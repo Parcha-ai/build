@@ -88,7 +88,7 @@ function TextContentBlock({
 
               if (isBlock) {
                 return (
-                  <div className="not-prose my-3 overflow-hidden bg-[#0B0B0B] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]">
+                  <div className="not-prose my-3 overflow-hidden rounded-xl bg-[#0B0B0B] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]">
                     {match && (
                       <div
                         className="px-3 py-1.5 font-mono text-[10.5px] uppercase text-fg-5 border-b border-white/[0.05]"
@@ -124,7 +124,7 @@ function TextContentBlock({
                       e.stopPropagation();
                       openFile(filePath, lineNumber);
                     }}
-                    className="px-1 py-px font-mono text-[0.86em] bg-[#1E1E1E] text-accent-text hover:text-[#B5D3FF] hover:bg-[#262626] cursor-pointer"
+                    className="rounded-[5px] px-1 py-px font-mono text-[0.86em] bg-[#1E1E1E] text-accent-text hover:text-[#B5D3FF] hover:bg-[#262626] cursor-pointer"
                     title={`Open ${filePath}${lineNumber ? ` at line ${lineNumber}` : ''}`}
                   >
                     {fileName}
@@ -385,7 +385,7 @@ function MessageBubble({
                 SETUP OUTPUT
               </span>
             </div>
-            <div className="p-3 max-h-96 overflow-y-auto bg-[#0B0B0B]">
+            <div className="p-3 max-h-96 overflow-y-auto rounded-lg bg-[#0B0B0B]">
               <div className="prose prose-invert max-w-none font-mono text-[12px] leading-[1.6] text-fg-3">
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>
                   {message.content || ''}
@@ -396,7 +396,7 @@ function MessageBubble({
         ) : isUser ? (
           // User messages - right-aligned graphite bubble
           <div className="flex justify-end">
-          <div className="relative group max-w-[440px] min-w-0 bg-[#262626] px-3.5 py-2.5">
+          <div className="relative group max-w-[440px] min-w-0 rounded-[18px] bg-[#262626] px-3.5 py-2.5">
             {/* Rewind button - appears on hover in top-right */}
             {showRewindButton && (
               <button
@@ -688,7 +688,7 @@ function MessageBubble({
 
                       if (isBlock) {
                         return (
-                          <div className="not-prose my-3 overflow-hidden bg-[#0B0B0B] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]">
+                          <div className="not-prose my-3 overflow-hidden rounded-xl bg-[#0B0B0B] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]">
                             {match && (
                               <div
                                 className="px-3 py-1.5 font-mono text-[10.5px] uppercase text-fg-5 border-b border-white/[0.05]"
@@ -725,7 +725,7 @@ function MessageBubble({
                               e.stopPropagation();
                               openFile(filePath, lineNumber);
                             }}
-                            className="px-1 py-px font-mono text-[0.86em] bg-[#1E1E1E] text-accent-text hover:text-[#B5D3FF] hover:bg-[#262626] cursor-pointer"
+                            className="rounded-[5px] px-1 py-px font-mono text-[0.86em] bg-[#1E1E1E] text-accent-text hover:text-[#B5D3FF] hover:bg-[#262626] cursor-pointer"
                             title={`Open ${filePath}${lineNumber ? ` at line ${lineNumber}` : ''}`}
                           >
                             {fileName}{lineNumber ? `:${lineNumber}` : ''}

@@ -1,4 +1,5 @@
 import { IpcMain } from 'electron';
+import { isCaptainSession, parseCaptainMessage } from '../../shared/utils/captain';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 import { Session } from '../../shared/types';
 import { SessionService } from '../services/session.service';
@@ -11,6 +12,8 @@ import { v4 as uuid } from 'uuid';
 import { getSessionStoreName } from '../store-names';
 import { CachedStore } from '../cached-store';
 import { updateInitialSessionTitle } from '../services/session-title.service';
+import { stripPassphrase } from '../services/machine-secrets.service';
+import { codexThreadImportEvents } from '../services/codex-threads.service';
 
 const sessionService = new SessionService();
 
@@ -26,6 +29,9 @@ export function registerSessionHandlers(ipcMain: IpcMain): void {
   sessionService.on('sessionsUpdated', (sessions) => {
     broadcastToAll(IPC_CHANNELS.SESSION_LIST_UPDATED, sessions);
   });
+
+  // Codex desktop threads imported into Build (codex-threads.service).
+  codexThreadImportEvents.on('imported', () => sessionService.refreshSessionList());
 
   ipcMain.handle(IPC_CHANNELS.SESSION_CREATE, async (_, config) => {
     return sessionService.createSession(config);
@@ -61,6 +67,8 @@ export function registerSessionHandlers(ipcMain: IpcMain): void {
   ipcMain.handle(IPC_CHANNELS.SESSION_AUTO_TITLE, async (_, sessionId: string, userMessage: string) => {
     const session = await sessionService.getSession(sessionId);
     if (!session) return;
+    // The Captain keeps its name, and a Captain nudge is not the chat's task.
+    if (isCaptainSession(session) || parseCaptainMessage(userMessage)) return;
     await updateInitialSessionTitle({
       sessionId,
       session,
@@ -149,6 +157,7 @@ export function registerSessionHandlers(ipcMain: IpcMain): void {
 
         const newSession: Session = {
           ...session,
+          sshConfig: stripPassphrase(session.sshConfig),
           id: t.sessionId,
           name: `Session ${t.sessionId.substring(0, 8)}`,
           sdkSessionId: t.sessionId,

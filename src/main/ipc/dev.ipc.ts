@@ -1,6 +1,5 @@
 import { IpcMain, dialog } from 'electron';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
-import { v4 as uuid } from 'uuid';
 import Store from 'electron-store';
 import { CachedStore } from '../cached-store';
 import { getSessionStoreName } from '../store-names';
@@ -10,10 +9,10 @@ import fs from 'fs/promises';
 import fsSync from 'fs';
 import path from 'path';
 import os from 'os';
-import crypto from 'crypto';
 import { exec, execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { findUsableLocalExecutable } from '../utils/local-executable';
+import { createLocalSession, type LocalSessionInput } from '../services/session-factory';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -41,44 +40,6 @@ async function checkClaudeCli(): Promise<{ installed: boolean; path: string | nu
     console.log('[CLI Check] Claude CLI found but version check failed:', error);
     return { installed: true, path: cliPath, version: null };
   }
-}
-
-/**
- * Resolve a path to its main git repository.
- * If the path is inside a worktree, returns the main repo path.
- * Otherwise returns the path as-is.
- */
-async function getMainRepoPath(repoPath: string): Promise<string> {
-  const git = simpleGit(repoPath);
-  try {
-    // Check if this is a worktree by looking at the git dir
-    const gitDir = await git.raw(['rev-parse', '--git-dir']);
-    const trimmedGitDir = gitDir.trim();
-
-    // If git-dir contains '.git/worktrees/', this is a worktree
-    if (trimmedGitDir.includes('.git/worktrees/') || trimmedGitDir.includes('/.git/worktrees/')) {
-      // Get the common (main) git dir
-      const commonGitDir = await git.raw(['rev-parse', '--git-common-dir']);
-      const trimmedCommonDir = commonGitDir.trim();
-
-      // The main repo path is the parent of the .git directory
-      // commonGitDir returns something like "/path/to/main/repo/.git"
-      const mainRepoPath = path.dirname(trimmedCommonDir);
-      console.log(`[Worktree] Resolved worktree at ${repoPath} to main repo at ${mainRepoPath}`);
-      return mainRepoPath;
-    }
-  } catch (error) {
-    // Not a worktree or error - use as-is
-    console.log(`[Worktree] Path ${repoPath} is not a worktree, using as main repo`);
-  }
-  return repoPath;
-}
-
-/**
- * Generate a stable hash for a path to use as directory name
- */
-function getPathHash(repoPath: string): string {
-  return crypto.createHash('md5').update(repoPath).digest('hex').substring(0, 8);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -278,114 +239,10 @@ export function registerDevHandlers(ipcMain: IpcMain): void {
     }
   });
 
-  // Create a dev session from local repo (no Docker, no cloning)
-  ipcMain.handle(IPC_CHANNELS.DEV_CREATE_SESSION, async (_event, data: {
-    name: string;
-    repoPath: string;
-    branch: string;
-    createWorktree?: boolean;
-  }) => {
-    const sessionId = uuid();
-    let worktreePath = data.repoPath;
-    let worktreeInstructions: string | undefined;
-    let isWorktree = false;
-    let parentRepoPath: string | undefined;
-    let forkName: string | undefined;
-
-    // If creating a worktree, set up a new worktree directory
-    if (data.createWorktree) {
-      try {
-        // IMPORTANT: Always resolve to the main repo to avoid nested worktrees
-        const mainRepoPath = await getMainRepoPath(data.repoPath);
-        const git = simpleGit(mainRepoPath);
-        const isGit = await git.checkIsRepo();
-
-        if (isGit) {
-          // Use the session ID prefix for the worktree directory name
-          const worktreeDirName = `wt-${sessionId.substring(0, 8)}`;
-
-          // Use central location: ~/.claudette/worktrees/{repo-hash}/{worktree-dir}
-          const repoHash = getPathHash(mainRepoPath);
-          const centralWorktreesDir = path.join(os.homedir(), '.claudette', 'worktrees', repoHash);
-          worktreePath = path.join(centralWorktreesDir, worktreeDirName);
-
-          // Ensure the central directory exists
-          await fs.mkdir(centralWorktreesDir, { recursive: true });
-
-          // Create the worktree FROM THE MAIN REPO (prevents nesting issues)
-          console.log(`[Worktree] Creating worktree at ${worktreePath} from main repo ${mainRepoPath}`);
-          await git.raw(['worktree', 'add', worktreePath, data.branch]);
-
-          // Track the worktree relationship
-          isWorktree = true;
-          parentRepoPath = mainRepoPath;
-
-          // Execute worktree setup if configured
-          const claudetteDir = path.join(data.repoPath, '.claudette');
-          const scriptPath = path.join(claudetteDir, 'worktree-setup.sh');
-          const instructionsPath = path.join(claudetteDir, 'worktree-setup.md');
-
-          const [scriptExists, instructionsExist] = await Promise.all([
-            fs.access(scriptPath).then(() => true).catch(() => false),
-            fs.access(instructionsPath).then(() => true).catch(() => false),
-          ]);
-
-          if (scriptExists) {
-            console.log(`[Worktree Setup] Executing script: ${scriptPath}`);
-            try {
-              const { stdout, stderr } = await execAsync(`bash "${scriptPath}"`, {
-                cwd: worktreePath,
-                env: { ...process.env, WORKTREE_PATH: worktreePath, REPO_PATH: data.repoPath },
-              });
-              console.log(`[Worktree Setup] Script output:`, stdout);
-              if (stderr) console.warn(`[Worktree Setup] Script stderr:`, stderr);
-            } catch (error) {
-              console.error(`[Worktree Setup] Script execution failed:`, error);
-            }
-          } else if (instructionsExist) {
-            // Read instructions to store on the session - they'll be sent as the first message
-            worktreeInstructions = await fs.readFile(instructionsPath, 'utf-8');
-            console.log(`[Worktree Setup] Instructions loaded (will be sent as first message):`, worktreeInstructions.substring(0, 100) + '...');
-          }
-        }
-      } catch (error) {
-        console.error('Failed to create worktree:', error);
-        // Fall back to using the main repo path
-        worktreePath = data.repoPath;
-      }
-    }
-
-    // For worktrees, use the fork name as the session name
-    const sessionName = isWorktree && forkName ? forkName : data.name;
-
-    const session: Session = {
-      id: sessionId,
-      name: sessionName,
-      repoPath: data.repoPath,
-      worktreePath: worktreePath,
-      branch: data.branch,
-      status: 'running', // Dev sessions are always "running"
-      ports: {
-        web: 3000,
-        api: 8080,
-        debug: 9229,
-      },
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      setupScript: '',
-      isDevMode: true, // Flag for dev mode sessions
-      worktreeInstructions, // Setup instructions to send to Claude
-      worktreeInstructionsSent: false, // Track if instructions have been sent
-      // Fork/worktree tracking
-      isWorktree,
-      parentRepoPath,
-      forkName,
-    };
-
-    // Save session
-    store.set(`sessions.${sessionId}`, session);
-
-    return session;
+  // Create a dev session from local repo (no Docker, no cloning).
+  // Body lives in session-factory so workspace chats share it.
+  ipcMain.handle(IPC_CHANNELS.DEV_CREATE_SESSION, async (_event, data: LocalSessionInput) => {
+    return createLocalSession(data);
   });
 
   // Check if worktree setup files exist in project

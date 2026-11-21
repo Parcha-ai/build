@@ -55,16 +55,18 @@ module.exports = {
           DEFAULT: '#F0B429',
         },
       },
-      // Square corners everywhere; only true circles (status dots) stay round.
+      // Squircles (aj/design-refresh v2). Values are tuned for
+      // `corner-shape: squircle` (set globally in globals.css), which draws a
+      // tighter curve than a circular arc of the same radius.
       borderRadius: {
         none: '0',
-        sm: '0',
-        DEFAULT: '0',
-        md: '0',
-        lg: '0',
-        xl: '0',
-        '2xl': '0',
-        '3xl': '0',
+        sm: '6px',
+        DEFAULT: '8px',
+        md: '10px',
+        lg: '12px',
+        xl: '16px',
+        '2xl': '20px',
+        '3xl': '26px',
         full: '9999px',
       },
       fontFamily: {

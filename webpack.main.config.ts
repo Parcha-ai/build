@@ -24,6 +24,11 @@ export const mainConfig: Configuration = {
     '@anthropic-ai/sdk': 'commonjs @anthropic-ai/sdk',
     '@cursor/sdk': 'commonjs @cursor/sdk',
     'docx': 'commonjs docx',
+    // Chrome extension support resolves its own preload files next to its
+    // install location, so it must stay a real node_modules package.
+    'electron-chrome-extensions': 'commonjs electron-chrome-extensions',
+    'electron-chrome-extensions/browser-action': 'commonjs electron-chrome-extensions/browser-action',
+    'electron-chrome-web-store': 'commonjs electron-chrome-web-store',
     // codex-sdk not used — binary spawned directly by codex.service.ts
   },
 };

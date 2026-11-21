@@ -1,4 +1,5 @@
 import React from 'react';
+import { formatModelLabel } from '../../../shared/utils/model-labels';
 
 interface AutoRouteBadgeProps {
   tier: string;
@@ -25,6 +26,8 @@ export const HARNESS_LABELS: Record<string, string> = {
   claude: 'Claude',
   cursor: 'Cursor',
   codex: 'Codex',
+  antigravity: 'Antigravity',
+  // Retired Gemini CLI harness (old transcripts).
   gemini: 'Gemini',
   opencode: 'OpenCode',
   prime: 'Prime Agent',
@@ -35,7 +38,7 @@ export function inferHarnessFromModel(model?: string): string | undefined {
   if (!model || model === 'auto') return undefined;
   if (model.startsWith('codex:')) return 'codex';
   if (model.startsWith('cursor:')) return 'cursor';
-  if (model.startsWith('gemini:')) return 'gemini';
+  if (model.startsWith('antigravity:') || model.startsWith('gemini:')) return 'antigravity';
   if (model.startsWith('opencode:')) return 'opencode';
   if (model.startsWith('prime:')) return 'prime';
   if (model.startsWith('custom:')) return 'custom';
@@ -43,22 +46,13 @@ export function inferHarnessFromModel(model?: string): string | undefined {
 }
 
 export function formatModelId(model?: string): string | undefined {
-  if (!model) return undefined;
-  const raw = model.includes(':') ? model.split(':').slice(1).join(':') : model;
-  return raw
-    .replace(/^claude-/, '')
-    .replace(/^gemini-/, '')
-    .replace(/-codex$/, '')
-    .split(/[-_:]+/)
-    .filter(Boolean)
-    .map((part) => part.length <= 3 ? part.toUpperCase() : part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
+  return formatModelLabel(model);
 }
 
 function normalizeModelLabel(label?: string): string | undefined {
   return label
-    ?.replace(/ \((Claude|Cursor|Codex|Gemini|OpenCode|Prime Agent|Custom)\)$/i, '')
-    .replace(/ \[(Claude|Cursor|Codex|Gemini|OpenCode|Prime Agent|Custom)\]$/i, '')
+    ?.replace(/ \((Claude|Cursor|Codex|Antigravity|Gemini|OpenCode|Prime Agent|Custom)\)$/i, '')
+    .replace(/ \[(Claude|Cursor|Codex|Antigravity|Gemini|OpenCode|Prime Agent|Custom)\]$/i, '')
     .trim();
 }
 
@@ -66,6 +60,10 @@ export function formatHarnessModelLabel(harness?: string, model?: string, modelL
   const resolvedHarness = harness || inferHarnessFromModel(model);
   const harnessLabel = resolvedHarness ? HARNESS_LABELS[resolvedHarness] || resolvedHarness : undefined;
   const displayModel = normalizeModelLabel(modelLabel) || formatModelId(model);
+  // Avoid "Gemini Gemini 4 Neon" when the model label already names the harness.
+  if (harnessLabel && displayModel?.toLowerCase().startsWith(`${harnessLabel.toLowerCase()} `)) {
+    return displayModel;
+  }
   return [harnessLabel, displayModel].filter(Boolean).join(' ') || undefined;
 }
 

@@ -9,6 +9,10 @@ export const IPC_CHANNELS = {
   AUTH_STATUS: 'auth:status',
   AUTH_CHECK_PROVIDERS: 'auth:check-providers',
   AUTH_SETUP_PROVIDER: 'auth:setup-provider',
+  ANTIGRAVITY_SIGNIN_START: 'antigravity:signin-start',
+  ANTIGRAVITY_SIGNIN_SUBMIT: 'antigravity:signin-submit',
+  ANTIGRAVITY_SIGNIN_CANCEL: 'antigravity:signin-cancel',
+  ANTIGRAVITY_SIGNIN_STATUS: 'antigravity:signin-status',
 
   // Parable subscription setup
   PARABLE_GET_STATUS: 'parable:get-status',
@@ -69,6 +73,7 @@ export const IPC_CHANNELS = {
   GIT_UNWATCH_BRANCH: 'git:unwatch-branch',
   GIT_BRANCH_CHANGED: 'git:branch-changed',
   GIT_PULL_REQUEST_STATUS: 'git:pull-request-status',
+  GIT_PULL_REQUEST_BOARD: 'git:pull-request-board',
 
   // Claude channels
   CLAUDE_SEND_MESSAGE: 'claude:send-message',
@@ -127,6 +132,10 @@ export const IPC_CHANNELS = {
   BROWSER_OPEN_PANEL: 'browser:open-panel', // Request to open browser panel
   BROWSER_REGISTER: 'browser:register', // Webview registration from renderer
   BROWSER_CHAT_INSERT: 'browser:chat-insert', // Browser renderer -> main app composer
+  BROWSER_FILL_CREDENTIALS: 'browser:fill-credentials', // App renderer -> main: fill a 1Password login into a webview
+  ONEPASSWORD_STATUS: 'onepassword:status',
+  ONEPASSWORD_LIST_FOR_URL: 'onepassword:list-for-url',
+  ONEPASSWORD_FILL_SHORTCUT: 'onepassword:fill-shortcut', // Main -> renderer: Cmd+Backslash pressed inside a webview
 
   // Design mode (Open Design integration) channels
   DESIGN_OPEN_PANEL: 'design:open-panel', // Main -> renderer: open design panel for a session
@@ -283,6 +292,20 @@ export const IPC_CHANNELS = {
   POMODORO_STOP: 'pomodoro:stop',
   POMODORO_STATE_CHANGED: 'pomodoro:state-changed',
   POMODORO_UI_REQUESTED: 'pomodoro:ui-requested',
+
+  // Roma task tracker (hosted MCP at api.roma.app)
+  ROMA_STATUS: 'roma:status',
+  ROMA_CONNECT: 'roma:connect',
+  ROMA_CANCEL_CONNECT: 'roma:cancel-connect',
+  ROMA_DISCONNECT: 'roma:disconnect',
+  ROMA_SELECT_LIST: 'roma:select-list',
+  ROMA_LIST_TASKS: 'roma:list-tasks',
+  ROMA_CREATE_TASK: 'roma:create-task',
+  ROMA_CREATE_TASKS: 'roma:create-tasks',
+  ROMA_UPDATE_TASK: 'roma:update-task',
+  ROMA_DELETE_TASK: 'roma:delete-task',
+  ROMA_OPEN: 'roma:open',
+  ROMA_CHANGED: 'roma:changed',
 
   // Plugin channels (plugin marketplace management)
   PLUGIN_GET_POPULAR_MARKETPLACES: 'plugin:get-popular-marketplaces',

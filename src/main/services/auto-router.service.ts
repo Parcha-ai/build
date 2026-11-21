@@ -29,13 +29,14 @@ import {
   ZAI_GLM_CLAUDE_MODEL_PICKER_ID,
   isZaiGlmCodexModel,
 } from '../../shared/config/zai-glm';
+import { ANTIGRAVITY_DEFAULT_MODEL, migrateLegacyGeminiModel } from '../../shared/utils/antigravity';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const settingsStore = new Store({ name: 'claudette-settings' }) as any;
 let codexCliAvailableCache: boolean | undefined;
 let cursorCliAvailableCache: boolean | undefined;
 let cursorCliAuthCache: { checkedAt: number; loggedIn: boolean } | undefined;
-let geminiCliAvailableCache: boolean | undefined;
+let antigravityCliAvailableCache: boolean | undefined;
 let openCodeCliAvailableCache: boolean | undefined;
 let primeAgentCliAvailableCache: boolean | undefined;
 let settingsObjectCache: { expiresAt: number; value: Record<string, unknown> } | undefined;
@@ -43,16 +44,16 @@ let settingsObjectCache: { expiresAt: number; value: Record<string, unknown> } |
 const DEFAULT_CONFIG: AutoRouterConfig = {
   enabled: true,
   prePlanEnabled: true,
-  prePlanModel: 'claude-fable-5',
-  prModel: 'claude-fable-5',
+  prePlanModel: 'claude-fable-5-2',
+  prModel: 'claude-fable-5-2',
   prEffort: 'max',
   prWorkflow: 'single',
   prVerification: 'none',
-  planModel: 'claude-sonnet-4-6',
-  buildModel: 'codex:gpt-5.6-sol',
-  verifyModel: 'codex:gpt-5.6-sol',
+  planModel: 'claude-sonnet-5-5',
+  buildModel: 'codex:gpt-6.2-sol',
+  verifyModel: 'codex:gpt-6.2-sol',
   refineModel: 'cursor:composer-2.5',
-  fallbackModel: 'claude-sonnet-4-6',
+  fallbackModel: 'claude-sonnet-5-5',
   costAware: true,
   costThresholdPercent: 80,
 };
@@ -275,7 +276,7 @@ interface RemoteCliCapabilities {
   claude?: boolean;
   codex?: boolean;
   cursor?: boolean;
-  gemini?: boolean;
+  antigravity?: boolean;
   opencode?: boolean;
   prime?: boolean;
 }
@@ -520,7 +521,7 @@ function inferCategoryTier(category: AutoRouterCategoryConfig): TaskTier | undef
 
   const model = category.model || '';
   if (model.startsWith('cursor:')) return 'refine';
-  if (model.startsWith('gemini:')) return 'verify';
+  if (model.startsWith('antigravity:') || model.startsWith('gemini:')) return 'verify';
   if (model.startsWith('codex:')) return 'build';
   if (model.startsWith('claude-')) return 'plan';
   return undefined;
@@ -597,7 +598,9 @@ function matchedCustomCategory(
 function harnessFromModel(model: string): Harness {
   if (model.startsWith('codex:')) return 'codex';
   if (model.startsWith('cursor:')) return 'cursor';
-  if (model.startsWith('gemini:')) return 'gemini';
+  if (model.startsWith('antigravity:')) return 'antigravity';
+  // Retired Gemini CLI ids run on Antigravity.
+  if (model.startsWith('gemini:')) return 'antigravity';
   if (model.startsWith('opencode:')) return 'opencode';
   if (model.startsWith('prime:')) return 'prime';
   if (model.startsWith('custom:')) return 'custom';
@@ -809,19 +812,18 @@ function clearRecoveredCursorAuthCooldown(sessionId: string | undefined): void {
   }
 }
 
-function hasGeminiCli(): boolean {
-  if (geminiCliAvailableCache !== undefined) return geminiCliAvailableCache;
+function hasAntigravityCli(): boolean {
+  if (antigravityCliAvailableCache !== undefined) return antigravityCliAvailableCache;
   const home = os.homedir();
-  geminiCliAvailableCache = binaryExistsInPath(
-    ['gemini'],
+  antigravityCliAvailableCache = binaryExistsInPath(
+    ['agy'],
     [
-      '/usr/local/bin/gemini',
-      `${home}/.local/bin/gemini`,
-      `${home}/.npm-global/bin/gemini`,
-      '/opt/homebrew/bin/gemini',
+      '/opt/homebrew/bin/agy',
+      `${home}/.local/bin/agy`,
+      '/usr/local/bin/agy',
     ],
   );
-  return geminiCliAvailableCache;
+  return antigravityCliAvailableCache;
 }
 
 function hasOpenCodeRunner(): boolean {
@@ -859,7 +861,7 @@ function hasPrimeAgentRunner(): boolean {
 function hasRemoteCliForModel(model: string, capabilities?: RemoteCliCapabilities): boolean {
   if (model.startsWith('codex:')) return capabilities?.codex === true;
   if (model.startsWith('cursor:')) return capabilities?.cursor === true;
-  if (model.startsWith('gemini:')) return capabilities?.gemini === true;
+  if (model.startsWith('antigravity:') || model.startsWith('gemini:')) return capabilities?.antigravity === true;
   if (model.startsWith('opencode:')) return capabilities?.opencode === true;
   if (model.startsWith('prime:')) return capabilities?.prime === true;
   if (model.startsWith('custom:')) return true;
@@ -925,13 +927,11 @@ function hasConfiguredCredentialForModel(model: string, options?: ModelAvailabil
     ) && (options?.isSSH ? true : hasCodexCli());
   }
 
-  if (model.startsWith('gemini:')) {
-    return !!(
-      settings.geminiApiKey ||
-      settingsStore.get('googleApiKey') ||
-      process.env.GEMINI_API_KEY ||
-      process.env.GOOGLE_API_KEY
-    ) && (options?.isSSH ? true : hasGeminiCli());
+  if (model.startsWith('antigravity:') || model.startsWith('gemini:')) {
+    // Antigravity signs in with a Google account (OAuth, cached by agy) or an
+    // API key in its own settings. Like Cursor, let the CLI wrapper validate
+    // auth at execution time; an auth failure cools the harness down.
+    return options?.isSSH ? true : hasAntigravityCli();
   }
 
   if (model.startsWith('cursor:')) {
@@ -1219,6 +1219,14 @@ function getConfig(): AutoRouterConfig {
     if (typeof saved.verifyModel === 'string') config.verifyModel = saved.verifyModel;
     if (typeof saved.refineModel === 'string') config.refineModel = saved.refineModel;
     if (typeof saved.fallbackModel === 'string') config.fallbackModel = saved.fallbackModel;
+    // The Gemini CLI harness was replaced by Antigravity: carry saved picks over.
+    config.prePlanModel = migrateLegacyGeminiModel(config.prePlanModel);
+    config.prModel = migrateLegacyGeminiModel(config.prModel);
+    config.planModel = migrateLegacyGeminiModel(config.planModel);
+    config.buildModel = migrateLegacyGeminiModel(config.buildModel);
+    config.verifyModel = migrateLegacyGeminiModel(config.verifyModel);
+    config.refineModel = migrateLegacyGeminiModel(config.refineModel);
+    config.fallbackModel = migrateLegacyGeminiModel(config.fallbackModel);
 
     if (typeof saved.prEffort === 'string') config.prEffort = saved.prEffort;
     if (typeof saved.planEffort === 'string') config.planEffort = saved.planEffort;
@@ -1413,7 +1421,7 @@ function applyCostAwareDowngrade(
   // unless the user has explicitly chosen Fable/Opus for this tier.
   if (tier === 'plan' && /^claude-(?:fable|opus)/i.test(configured)) {
     if (isUserConfiguredModel('plan')) return configured;
-    return 'claude-sonnet-5';
+    return 'claude-sonnet-5-5';
   }
   return configured;
 }
@@ -1422,14 +1430,17 @@ function firstAvailable(candidates: string[], fallbackModel: string, options?: M
   for (const candidate of candidates) {
     if (hasConfiguredCredentialForModel(candidate, options)) return candidate;
   }
-  return hasConfiguredCredentialForModel(fallbackModel, options) ? fallbackModel : 'claude-sonnet-5';
+  return hasConfiguredCredentialForModel(fallbackModel, options) ? fallbackModel : 'claude-sonnet-5-5';
 }
 
 const HARNESS_REQUEST_PATTERNS: Record<Harness, RegExp> = {
   claude: /\bclaude(?:\s+code)?\b/i,
   codex: /\bcodex\b/i,
   cursor: /\bcursor(?:\s+(?:agent|composer))?\b/i,
-  gemini: /\bgemini\b/i,
+  // "gemini" still routes to Google's harness, which is now Antigravity.
+  antigravity: /\b(?:anti\s*gravity|agy|gemini)\b/i,
+  // Retired Gemini CLI harness: never matched on its own.
+  gemini: /(?!)/,
   opencode: /\bopen\s*code\b|\bopencode\b/i,
   prime: /\bprime(?:\s+agent)?\b/i,
   custom: /\bcustom\s+(?:model|harness|agent)\b/i,
@@ -1442,7 +1453,8 @@ const HARNESS_NAME_PATTERN_SOURCES: Record<Harness, string> = {
   claude: 'claude(?:\\s+code)?',
   codex: 'codex',
   cursor: 'cursor(?:\\s+(?:agent|composer))?',
-  gemini: 'gemini',
+  antigravity: '(?:anti\\s*gravity|agy|gemini)',
+  gemini: '(?!)',
   opencode: '(?:open\\s*code|opencode)',
   prime: 'prime(?:\\s+agent)?',
   custom: 'custom\\s+(?:model|harness|agent)',
@@ -1573,9 +1585,11 @@ function chooseModelForExplicitHarness(
     ...candidateModelsForTier(tier, config, signals, options),
     ...configuredModelsForTier(tier, config),
     config.fallbackModel,
+    // "use antigravity" should work even when no tier is configured for it.
+    ...(requestedHarness === 'antigravity' ? [ANTIGRAVITY_DEFAULT_MODEL] : []),
+    'claude-sonnet-5-5',
     'claude-sonnet-5',
-    'claude-sonnet-4-6',
-  ];
+  ].map((model) => migrateLegacyGeminiModel(model));
   const chosen = candidates.find((model) => (
     harnessFromModel(model) === requestedHarness
     && hasConfiguredCredentialForModel(model, options)
@@ -1605,7 +1619,7 @@ function needsFrontierReasoning(tier: TaskTier, signals: TaskSignals): boolean {
 }
 
 function isFableModel(model?: string): boolean {
-  return /^claude-fable-5$/i.test(model || '');
+  return /^claude-fable-5(?:-\d+)?$/i.test(model || '');
 }
 
 function frontierClaudeCandidatesForTier(tier: TaskTier, config: AutoRouterConfig): string[] {
@@ -1648,17 +1662,17 @@ function researchPriorModelCandidates(
     case 'plan':
       if (needsFrontierReasoning(tier, signals)) {
         addFrontierClaude();
-        candidates.push(config.planModel, 'claude-sonnet-5', 'claude-sonnet-4-6');
+        candidates.push(config.planModel, 'claude-sonnet-5-5', 'claude-sonnet-5');
       }
       break;
     case 'build':
-      candidates.push(config.buildModel, 'codex:gpt-5.6-sol');
+      candidates.push(config.buildModel, 'codex:gpt-6.2-sol');
       if (signals.large || signals.asksForArchitecture || signals.asksForMultiHarness) {
         candidates.push(...frontierClaudeCandidatesForTier(tier, config));
       }
       break;
     case 'verify':
-      candidates.push(config.verifyModel, 'codex:gpt-5.6-sol');
+      candidates.push(config.verifyModel, 'codex:gpt-6.2-sol');
       if (signals.asksForCapabilityEscalation || (signals.hasErrorLog && (signals.large || signals.likelyNeedsProjectContext))) {
         addFrontierClaude();
       }
@@ -1741,19 +1755,19 @@ function domainModelCandidates(
 ): string[] {
   const candidates: string[] = [];
   if (signals.domain === 'copy') {
-    candidates.push('claude-sonnet-5', 'claude-sonnet-4-6');
+    candidates.push('claude-sonnet-5-5', 'claude-sonnet-5');
     if (tier === 'build' || tier === 'refine') {
       candidates.push(config.refineModel, 'cursor:composer-2.5');
     }
   } else if (signals.domain === 'frontend') {
     candidates.push(config.refineModel, 'cursor:composer-2.5', config.buildModel);
   } else if (signals.domain === 'backend' || signals.domain === 'fullstack') {
-    candidates.push(config.buildModel, config.verifyModel, 'codex:gpt-5.6-sol');
+    candidates.push(config.buildModel, config.verifyModel, 'codex:gpt-6.2-sol');
   } else if (signals.domain === 'ops' || signals.domain === 'debug') {
     candidates.push(config.verifyModel, config.buildModel);
   }
   if (tier === 'plan') {
-    candidates.unshift(config.planModel, 'claude-sonnet-5', 'claude-sonnet-4-6');
+    candidates.unshift(config.planModel, 'claude-sonnet-5-5', 'claude-sonnet-5');
   }
   return Array.from(new Set(candidates.filter(Boolean)));
 }
@@ -1808,7 +1822,7 @@ function canRunMutatingStages(permissionMode?: string): boolean {
 }
 
 function isExecutableDelegateHarness(harness: Harness): boolean {
-  return harness === 'codex' || harness === 'cursor' || harness === 'gemini' || harness === 'opencode' || harness === 'prime';
+  return harness === 'codex' || harness === 'cursor' || harness === 'antigravity' || harness === 'opencode' || harness === 'prime';
 }
 
 function pickDelegateStageModel(
@@ -2369,6 +2383,7 @@ function restoreWorkflowFailuresFromMetadata(sessionId: string, message: ChatMes
       failure.harness === 'claude' ||
       failure.harness === 'codex' ||
       failure.harness === 'cursor' ||
+      failure.harness === 'antigravity' ||
       failure.harness === 'gemini' ||
       failure.harness === 'opencode' ||
       failure.harness === 'prime' ||
@@ -2553,7 +2568,7 @@ function inferHarnessFailuresFromMessages(sessionId: string, messages?: ChatMess
     restoreWorkflowFailuresFromMetadata(sessionId, message);
     const content = message.content || '';
 
-    const leadFailurePattern = /Lead error:\s*(codex|cursor|gemini|opencode|custom):([^\n]+?)\s+-\s*([^\n]*)/gi;
+    const leadFailurePattern = /Lead error:\s*(codex|cursor|antigravity|gemini|opencode|custom):([^\n]+?)\s+-\s*([^\n]*)/gi;
     for (const match of content.matchAll(leadFailurePattern)) {
       restoreHarnessFailure(
         sessionId,
@@ -2566,7 +2581,7 @@ function inferHarnessFailuresFromMessages(sessionId: string, messages?: ChatMess
 
     if (!/Auto Build helper (?:could not complete|skipped)/i.test(content)) continue;
 
-    const stageFailurePattern = /Auto Build\s+(?:PLAN|BUILD|VERIFY|REFINE)\s+via\s+(codex|cursor|gemini|opencode|custom):([^\n]+)[\s\S]{0,2500}?Auto Build helper (?:could not complete|skipped):?\s*([^\n]*)/gi;
+    const stageFailurePattern = /Auto Build\s+(?:PLAN|BUILD|VERIFY|REFINE)\s+via\s+(codex|cursor|antigravity|gemini|opencode|custom):([^\n]+)[\s\S]{0,2500}?Auto Build helper (?:could not complete|skipped):?\s*([^\n]*)/gi;
     for (const match of content.matchAll(stageFailurePattern)) {
       restoreHarnessFailure(
         sessionId,

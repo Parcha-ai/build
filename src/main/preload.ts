@@ -23,9 +23,14 @@ import type {
   MarketplacePlugin,
   OpenClawConfig,
   PullRequestStatusResult,
+  BoardPullRequestResult,
   BrowserChatInsertPayload,
   ArcBrowserProfile,
   ArcCookieImportResult,
+  BrowserFillCredentialsRequest,
+  BrowserFillCredentialsResult,
+  OnePasswordListResult,
+  OnePasswordStatus,
   RealtimeVoiceSessionRequest,
   RealtimeVoiceSessionResult,
   RealtimeVoiceConfiguration,
@@ -40,7 +45,21 @@ import type {
   PomodoroStartRequest,
   PomodoroState,
   PomodoroUIRequest,
+  RomaStatus,
 } from '../shared/types';
+import type { RomaTask } from '../shared/utils/roma-mapping';
+import { WORKSPACE_CHANNELS } from '../shared/types/workspace';
+import type {
+  WorkspaceSnapshot,
+  DiscoveredSshHost,
+  Machine,
+  MachineDraft,
+  MachineStatus,
+  Project,
+  RemoteDirEntry,
+  CreateChatInProjectOptions,
+  AgentBusLogEntry,
+} from '../shared/types/workspace';
 
 // Dev instance name from environment variable (set by scripts/dev.sh)
 const DEV_INSTANCE_NAME = process.env.DEV_INSTANCE_NAME || null;
@@ -60,7 +79,7 @@ type RemoteCliCapabilities = {
   claude: boolean;
   codex: boolean;
   cursor: boolean;
-  gemini: boolean;
+  antigravity: boolean;
   opencode: boolean;
   prime: boolean;
 };
@@ -89,12 +108,21 @@ const electronAPI = {
       claude: ProviderStatus;
       codex: ProviderStatus;
       cursor: ProviderStatus;
-      gemini: ProviderStatus;
+      antigravity: ProviderStatus;
       opencode: ProviderStatus;
       prime: ProviderStatus;
     }> => ipcRenderer.invoke(IPC_CHANNELS.AUTH_CHECK_PROVIDERS),
     setupProvider: (provider: 'prime'): Promise<{ success: boolean; output: string; status: ProviderStatus }> =>
       ipcRenderer.invoke(IPC_CHANNELS.AUTH_SETUP_PROVIDER, provider),
+    antigravitySignIn: {
+      start: (machineId?: string): Promise<{ ok: true; loginId?: string; url?: string; alreadySignedIn?: boolean } | { ok: false; error: string }> =>
+        ipcRenderer.invoke(IPC_CHANNELS.ANTIGRAVITY_SIGNIN_START, machineId),
+      submit: (loginId: string, code: string): Promise<{ ok: true; signedIn: boolean; installed: boolean; detail?: string } | { ok: false; error: string }> =>
+        ipcRenderer.invoke(IPC_CHANNELS.ANTIGRAVITY_SIGNIN_SUBMIT, loginId, code),
+      cancel: (loginId: string): Promise<{ ok: true }> => ipcRenderer.invoke(IPC_CHANNELS.ANTIGRAVITY_SIGNIN_CANCEL, loginId),
+      status: (machineId?: string): Promise<{ ok: true; signedIn: boolean; installed: boolean; detail?: string } | { ok: false; error: string }> =>
+        ipcRenderer.invoke(IPC_CHANNELS.ANTIGRAVITY_SIGNIN_STATUS, machineId),
+    },
     onOAuthCallback: (callback: (data: { code: string }) => void) => {
       const handler = (_: IpcRendererEvent, data: { code: string }) => callback(data);
       ipcRenderer.on('auth:oauth-callback', handler);
@@ -228,6 +256,9 @@ const electronAPI = {
     },
     getPullRequestStatus: (sessionId: string): Promise<PullRequestStatusResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_PULL_REQUEST_STATUS, sessionId),
+    /** Software Factory: any-state PR (open/merged/closed) per session, cached ~60s in main. */
+    getPullRequestBoard: (sessionIds: string[]): Promise<Record<string, BoardPullRequestResult>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_PULL_REQUEST_BOARD, sessionIds),
   },
 
   // Claude
@@ -507,6 +538,20 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_LIST_ARC_PROFILES),
     importArcCookies: (partitionId: string, profileId: string): Promise<ArcCookieImportResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_IMPORT_ARC_COOKIES, partitionId, profileId),
+    // 1Password: metadata only crosses IPC; secrets stay in the main process.
+    onePasswordStatus: (): Promise<OnePasswordStatus> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ONEPASSWORD_STATUS),
+    onePasswordListForUrl: (pageUrl: string, options?: { includeAll?: boolean; refresh?: boolean }): Promise<OnePasswordListResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ONEPASSWORD_LIST_FOR_URL, pageUrl, options),
+    fillCredentials: (request: BrowserFillCredentialsRequest): Promise<BrowserFillCredentialsResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_FILL_CREDENTIALS, request),
+    onOnePasswordFillShortcut: (callback: (data: { webContentsId: number }) => void) => {
+      const handler = (_: IpcRendererEvent, data: { webContentsId: number }) => callback(data);
+      ipcRenderer.on(IPC_CHANNELS.ONEPASSWORD_FILL_SHORTCUT, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.ONEPASSWORD_FILL_SHORTCUT, handler);
+      };
+    },
     registerWebview: (sessionId: string, webContentsId: number, partitionName?: string) => {
       ipcRenderer.send('browser:register-webview', { sessionId, webContentsId, partitionName });
     },
@@ -587,6 +632,37 @@ const electronAPI = {
       const handler = (_event: IpcRendererEvent, request: PomodoroUIRequest) => callback(request);
       ipcRenderer.on(IPC_CHANNELS.POMODORO_UI_REQUESTED, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.POMODORO_UI_REQUESTED, handler);
+    },
+  },
+
+  // Roma task tracker (roma.app) — Build's to-do list can live in Roma.
+  roma: {
+    status: (opts?: { refresh?: boolean; noFetch?: boolean }): Promise<RomaStatus> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ROMA_STATUS, opts),
+    connect: (): Promise<RomaStatus> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ROMA_CONNECT),
+    cancelConnect: (): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ROMA_CANCEL_CONNECT),
+    disconnect: (): Promise<RomaStatus> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ROMA_DISCONNECT),
+    selectList: (listId: string): Promise<RomaStatus> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ROMA_SELECT_LIST, listId),
+    listTasks: (): Promise<RomaTask[]> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ROMA_LIST_TASKS),
+    createTask: (title: string): Promise<RomaTask> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ROMA_CREATE_TASK, title),
+    createTasks: (entries: { title: string; externalId?: string }[]): Promise<(RomaTask | null)[]> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ROMA_CREATE_TASKS, entries),
+    updateTask: (itemId: string, changes: { title?: string; completed?: boolean }): Promise<RomaTask | null> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ROMA_UPDATE_TASK, itemId, changes),
+    deleteTask: (itemId: string): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ROMA_DELETE_TASK, itemId),
+    open: (url?: string): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ROMA_OPEN, url),
+    onChanged: (callback: () => void) => {
+      const handler = () => callback();
+      ipcRenderer.on(IPC_CHANNELS.ROMA_CHANGED, handler);
+      return () => { ipcRenderer.removeListener(IPC_CHANNELS.ROMA_CHANGED, handler); };
     },
   },
 
@@ -1280,6 +1356,79 @@ const electronAPI = {
       const handler = (_: IpcRendererEvent, data: any) => callback(data);
       ipcRenderer.on(IPC_CHANNELS.ANALYTICS_TOKEN_EVENT, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.ANALYTICS_TOKEN_EVENT, handler);
+    },
+  },
+
+  // Workspace: Machines → Projects → Chats (Codex-style). See src/shared/types/workspace.ts.
+  workspace: {
+    snapshot: (): Promise<WorkspaceSnapshot> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.SNAPSHOT),
+    onChanged: (callback: (snapshot: WorkspaceSnapshot) => void): (() => void) => {
+      const handler = (_: IpcRendererEvent, snapshot: WorkspaceSnapshot) => callback(snapshot);
+      ipcRenderer.on(WORKSPACE_CHANNELS.CHANGED, handler);
+      return () => ipcRenderer.removeListener(WORKSPACE_CHANNELS.CHANGED, handler);
+    },
+    // Machines
+    discoverMachines: (): Promise<DiscoveredSshHost[]> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.MACHINES_DISCOVER),
+    addDiscoveredMachines: (aliases: string[]): Promise<Machine[]> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.MACHINES_ADD_DISCOVERED, aliases),
+    addMachine: (draft: MachineDraft): Promise<Machine> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.MACHINES_ADD, draft),
+    updateMachine: (id: string, patch: Partial<MachineDraft>): Promise<Machine> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.MACHINES_UPDATE, id, patch),
+    removeMachine: (id: string): Promise<void> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.MACHINES_REMOVE, id),
+    testMachine: (
+      idOrDraft: string | MachineDraft,
+    ): Promise<MachineStatus & { homeDir?: string; codexInstalled?: boolean; claudeInstalled?: boolean }> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.MACHINES_TEST, idOrDraft),
+    connectMachine: (id: string): Promise<MachineStatus> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.MACHINES_CONNECT, id),
+    browseMachine: (
+      machineId: string,
+      path?: string,
+    ): Promise<{ path: string; parent?: string; entries: RemoteDirEntry[] }> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.MACHINES_BROWSE, machineId, path),
+    setMachinePassphrase: (id: string, passphrase: string, remember: boolean): Promise<void> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.MACHINES_SET_PASSPHRASE, id, passphrase, remember),
+    // Projects
+    pickLocalProject: (): Promise<Project | null> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.PROJECTS_PICK_LOCAL),
+    addProject: (input: { machineId: string; path: string; name?: string }): Promise<Project> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.PROJECTS_ADD, input),
+    updateProject: (
+      id: string,
+      patch: { name?: string; pinned?: boolean; order?: number; runMode?: 'local' | 'worktree'; lastModel?: string; captainModel?: string },
+    ): Promise<Project> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.PROJECTS_UPDATE, id, patch),
+    removeProject: (id: string): Promise<void> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.PROJECTS_REMOVE, id),
+    moveProject: (id: string, beforeId: string | null, opts?: { order?: string[]; pinned?: boolean }): Promise<void> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.PROJECTS_MOVE, id, beforeId, opts),
+    revealProject: (id: string): Promise<void> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.PROJECTS_REVEAL, id),
+    // Chats
+    createChatInProject: (opts: CreateChatInProjectOptions): Promise<Session> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.CHAT_CREATE_IN_PROJECT, opts),
+    // Captain (per-project coordinator chat)
+    ensureCaptain: (projectId: string): Promise<Session> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.CAPTAIN_ENSURE, projectId),
+    listCaptainMessages: (projectId: string): Promise<AgentBusLogEntry[]> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.CAPTAIN_MESSAGES_LIST, projectId),
+    ackCaptainDelivery: (id: string, state: 'delivered' | 'queued' | 'failed', error?: string): void =>
+      ipcRenderer.send(WORKSPACE_CHANNELS.CAPTAIN_DELIVER_ACK, id, state, error),
+    onCaptainMessagesChanged: (callback: (entry: AgentBusLogEntry) => void): (() => void) => {
+      const handler = (_event: IpcRendererEvent, entry: AgentBusLogEntry) => callback(entry);
+      ipcRenderer.on(WORKSPACE_CHANNELS.CAPTAIN_MESSAGES_CHANGED, handler);
+      return () => ipcRenderer.removeListener(WORKSPACE_CHANNELS.CAPTAIN_MESSAGES_CHANGED, handler);
+    },
+    onCaptainDeliver: (
+      callback: (delivery: { id: string; fromSessionId: string; toSessionId: string; text: string }) => void,
+    ): (() => void) => {
+      const handler = (_event: IpcRendererEvent, delivery: { id: string; fromSessionId: string; toSessionId: string; text: string }) => callback(delivery);
+      ipcRenderer.on(WORKSPACE_CHANNELS.CAPTAIN_DELIVER, handler);
+      return () => ipcRenderer.removeListener(WORKSPACE_CHANNELS.CAPTAIN_DELIVER, handler);
     },
   },
 };

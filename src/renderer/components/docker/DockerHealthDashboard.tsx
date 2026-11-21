@@ -27,7 +27,7 @@ export default function DockerHealthDashboard({ isOpen, onClose }: { isOpen: boo
     if (!host.trim() || !username.trim() || !privateKeyPath.trim()) return;
     setLoading(true);
     const config: SSHConfig = { host: host.trim(), port: Number(port) || 22, username: username.trim(), privateKeyPath: privateKeyPath.trim(), remoteWorkdir: '~', syncSettings: false };
-    await window.electronAPI.ssh.saveConfig({ host: config.host, port: String(config.port), username: config.username, privateKeyPath: config.privateKeyPath, remoteWorkdir: '~', sessionName: '', worktreeScript: '', syncSettings: false, forwardGitHubCredentials: false });
+    await window.electronAPI.ssh.saveConfig({ host: config.host, port: String(config.port), username: config.username, privateKeyPath: config.privateKeyPath ?? '', remoteWorkdir: '~', sessionName: '', worktreeScript: '', syncSettings: false, forwardGitHubCredentials: false });
     try { const result = await window.electronAPI.docker.getRemoteOverview(config) as Overview; setOverview(result); if (result.connected) setSettingsOpen(false); } finally { setLoading(false); }
   }, [host, port, username, privateKeyPath]);
   useEffect(() => { if (!isOpen || !overview?.connected) return; const id = window.setInterval(refresh, 15000); return () => window.clearInterval(id); }, [isOpen, overview?.connected, refresh]);

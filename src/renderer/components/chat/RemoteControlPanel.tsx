@@ -32,7 +32,7 @@ export default function RemoteControlPanel({ sessionId, url, startedAt }: Remote
   }, [startedAt]);
 
   return (
-    <div className="mx-3 mb-1.5 bg-ink-1 text-fg shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]" style={{ borderRadius: 0 }}>
+    <div className="mx-3 mb-1.5 bg-ink-1 text-fg shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]">
       {/* Header */}
       <div className="flex items-center justify-between px-3 py-1.5 border-b border-line">
         <div className="flex items-center gap-2">
@@ -43,7 +43,6 @@ export default function RemoteControlPanel({ sessionId, url, startedAt }: Remote
         <button
           onClick={handleStop}
           className="h-6 px-2 text-[11.5px] text-diff-del-text hover:bg-diff-del/10"
-          style={{ borderRadius: 0 }}
         >
           STOP
         </button>
@@ -68,7 +67,6 @@ export default function RemoteControlPanel({ sessionId, url, startedAt }: Remote
             <button
               onClick={handleCopy}
               className="flex items-center gap-1.5 h-7 px-2.5 text-[12px] text-fg-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] hover:bg-white/[0.04] hover:text-fg"
-              style={{ borderRadius: 0 }}
             >
               <Copy size={12} />
               COPY
@@ -76,7 +74,6 @@ export default function RemoteControlPanel({ sessionId, url, startedAt }: Remote
             <button
               onClick={handleOpenExternal}
               className="flex items-center gap-1.5 h-7 px-2.5 text-[12px] text-fg-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] hover:bg-white/[0.04] hover:text-fg"
-              style={{ borderRadius: 0 }}
             >
               <ExternalLink size={12} />
               OPEN

@@ -11,9 +11,21 @@ export interface SSHConfig {
   host: string;
   port: number;           // Default: 22
   username: string;
-  privateKeyPath: string; // Path to local private key
+  /** Path to a local private key. Optional when authenticating via ssh-agent. */
+  privateKeyPath?: string;
   remoteWorkdir: string;  // Working directory on remote machine
-  passphrase?: string;    // Encrypted passphrase for private key
+  /**
+   * Key passphrase. RUNTIME ONLY: never persisted. Stripped before sessions are
+   * written to disk; held by machine-secrets.service (memory, or safeStorage
+   * when the user opts to remember it).
+   */
+  passphrase?: string;
+  /** Workspace Machine this config was built from (see shared/types/workspace.ts). */
+  machineId?: string;
+  /** 'agent' = ssh-agent / IdentityAgent only; 'key' (default) = identity file (+ agent fallback). */
+  authMethod?: 'key' | 'agent';
+  /** Explicit agent socket (IdentityAgent from `ssh -G`); defaults to $SSH_AUTH_SOCK. */
+  agentSocket?: string;
   worktreeScript?: string; // Optional script to run on remote to set up worktree
   syncSettings?: boolean;  // If true, sync ~/.claude settings to remote before starting
   // Explicit opt-in. When false/omitted, preserve the remote machine's own
@@ -62,6 +74,32 @@ export interface PullRequestStatusResult {
   status: PullRequestStatus | null;
 }
 
+/** Any-state PR lookup used by the Software Factory board. */
+export type BoardPullRequestState = 'OPEN' | 'MERGED' | 'CLOSED';
+
+export interface BoardPullRequest extends PullRequestStatus {
+  state: BoardPullRequestState;
+  isDraft: boolean;
+  mergedAt?: string;
+  closedAt?: string;
+}
+
+/**
+ * Why a board PR lookup produced no data:
+ * - no-branch: session has no usable branch (or sits on main/master)
+ * - no-repo: worktree missing / not a git repo / remote not resolvable
+ * - gh-unavailable: gh CLI missing, unauthenticated, or the call failed
+ */
+export type BoardPullRequestUnavailableReason = 'no-branch' | 'no-repo' | 'gh-unavailable';
+
+export interface BoardPullRequestResult {
+  available: boolean;
+  reason?: BoardPullRequestUnavailableReason;
+  branch?: string;
+  pr: BoardPullRequest | null;
+  fetchedAt: number;
+}
+
 export interface Session {
   id: string;
   name: string;
@@ -70,6 +108,12 @@ export interface Session {
   branch: string;
   containerId?: string;
   sshConfig?: SSHConfig;  // Present if this is an SSH remote session
+  /** Workspace Machine id ('local' | 'ssh-discovered:<alias>' | 'ssh-managed:<uuid>'). */
+  machineId?: string;
+  /** Workspace Project id the chat was created in. */
+  projectId?: string;
+  /** 'captain' = the project's coordinator chat; hidden from session lists and the Factory board. */
+  role?: 'captain';
   openclawConfig?: OpenClawConfig; // Present if this is an OpenClaw Gateway session
   status: SessionStatus;
   ports: PortAllocation;
@@ -144,7 +188,9 @@ export const GSTACK_MODE_META: Record<string, { color: string; shortName: string
   'sdd':              { color: '#0d9488', shortName: 'SDD' },
 };
 
-export type Harness = 'claude' | 'codex' | 'cursor' | 'gemini' | 'opencode' | 'prime' | 'custom';
+// 'gemini' is the retired Gemini CLI harness, kept only so old transcripts and
+// metadata still type-check; new turns on `gemini:*` models run on 'antigravity'.
+export type Harness = 'claude' | 'codex' | 'cursor' | 'antigravity' | 'gemini' | 'opencode' | 'prime' | 'custom';
 
 // Auto Build mode — intelligent model routing and harness orchestration
 export type TaskTier = 'plan' | 'build' | 'verify' | 'refine';
@@ -560,6 +606,60 @@ export interface ArcCookieImportResult {
   importedAt: string;
 }
 
+/** 1Password CLI availability, as seen by the main process. Never carries secrets. */
+export interface OnePasswordStatus {
+  installed: boolean;
+  version?: string;
+  accountCount: number;
+  /** Actionable, user-facing explanation when 1Password can't be used yet. */
+  error?: string;
+  errorCode?: OnePasswordErrorCode;
+}
+
+export type OnePasswordErrorCode =
+  | 'not-installed'
+  | 'integration-off'
+  | 'app-unavailable'
+  | 'auth-cancelled'
+  | 'timeout'
+  | 'unknown';
+
+/** Login item metadata for the picker. Titles/usernames/URLs only: no secrets. */
+export interface OnePasswordLoginSummary {
+  /** Opaque key: `<accountUuid>:<itemId>`. */
+  key: string;
+  title: string;
+  username?: string;
+  vault: string;
+  urls: string[];
+  /** 0 = unrelated, 1 = same site (eTLD+1), 2 = same host, 3 = same origin. */
+  matchScore: number;
+}
+
+export interface OnePasswordListResult {
+  logins: OnePasswordLoginSummary[];
+  /** Accounts that could not be listed (e.g. Touch ID cancelled for one of them). */
+  warnings: string[];
+}
+
+export interface BrowserFillCredentialsRequest {
+  sessionId: string;
+  webContentsId: number;
+  itemKey: string;
+  submit?: boolean;
+  /** Only set after the user explicitly confirms filling a login saved for another site. */
+  allowSiteMismatch?: boolean;
+}
+
+export interface BrowserFillCredentialsResult {
+  success: boolean;
+  filled: Array<'username' | 'password' | 'one-time-code'>;
+  error?: string;
+  /** True when the refusal was the anti-phishing site check (UI may offer a confirm). */
+  siteMismatch?: boolean;
+  itemSites?: string[];
+}
+
 export interface ContainerStats {
   cpuPercent: number;
   memoryUsage: number;
@@ -579,6 +679,21 @@ export interface FocusTask {
   subtasks?: FocusSubtask[];
   /** Explicitly allows Pomodoro focus without navigating to a Build session. */
   pomodoroExternal?: boolean;
+}
+
+/** Roma task-tracker connection state (Settings → Connections). */
+export interface RomaStatus {
+  connected: boolean;
+  /** An OAuth sign-in is waiting for the browser. */
+  connecting: boolean;
+  account?: string;
+  lists?: import('../utils/roma-mapping').RomaList[];
+  selectedListId?: string | null;
+  selectedListName?: string;
+  webOrigin?: string;
+  error?: string;
+  /** Roma offers delete_items (soft delete, recoverable ~30 days). */
+  canDelete?: boolean;
 }
 
 export interface FocusSubtask {
@@ -620,6 +735,16 @@ export interface PomodoroUIRequest {
   sessionId?: string;
 }
 
+// A starred sidebar project (a folder on a machine). `key` is
+// projectKeyString({machineId, folderPath, projectName}) from renderer/utils/project-grouping.
+export interface StarredProject {
+  key: string;
+  machineId: string;
+  folderPath?: string;
+  projectName: string;
+  starredAt: string;
+}
+
 export interface AppSettings {
   theme: 'dark' | 'light' | 'system';
   fontSize: number;
@@ -631,6 +756,9 @@ export interface AppSettings {
   // HTTP(S) links matching these glob patterns open in Build's browser panel.
   // Other HTTP(S) links open in the system browser.
   inAppBrowserUrlPatterns?: string[];
+  // Chrome extensions (1Password, Web Store installs) in Build's browser.
+  // Undefined means enabled. Takes effect after an app restart.
+  browserExtensionsEnabled?: boolean;
   // QMD semantic search settings
   qmdEnabled: boolean; // Global toggle for QMD semantic search
   // Ultra Plan mode - automatic task decomposition after plan approval
@@ -651,6 +779,8 @@ export interface AppSettings {
   foundryDefaultHaikuModel?: string;
   foundryDefaultOpusModel?: string;
   onboardingSkipped?: boolean;
+  // Sidebar: starred (pinned) projects, keyed by {machineId, folderPath}
+  starredProjects?: StarredProject[];
   // Cursor SDK (local sessions only)
   cursorApiKey?: string;
   // DeepSeek via OpenCode agent
@@ -664,6 +794,12 @@ export interface AppSettings {
   focusTasks?: FocusTask[];
   focusModeEnabled?: boolean;
   focusModeActiveTaskId?: string;
+  // Where the sidebar to-do list lives: Build's own local list (default) or Roma.
+  taskProvider?: 'local' | 'roma';
+  // Build-only fields (order, session link, subtasks, pomodoro) for Roma-backed to-dos, keyed by 'roma:<itemId>'.
+  romaTaskOverlay?: import('../utils/roma-mapping').RomaTaskOverlay;
+  // Last Roma fetch, so the list renders offline / on cold start before the network answers.
+  romaTaskCache?: import('../utils/roma-mapping').RomaTask[];
   dailyReviewEnabled?: boolean;
   dailyReviewTime?: string;
   bedtimeTaskReviewEnabled?: boolean;

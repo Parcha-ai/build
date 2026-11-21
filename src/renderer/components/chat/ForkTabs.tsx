@@ -311,7 +311,10 @@ export default function ForkTabs({ sessionId, variant = 'strip' }: ForkTabsProps
   // For local sessions, only show when there are forks or project siblings.
   const currentSession = sessions.find(s => s.id === sessionId);
   const isSSH = !!(currentSession as any)?.sshConfig;
-  if (!isSSH && forkSiblings.length <= 1 && projectOnlySessions.length === 0) return null;
+  // Codex-style chrome: sibling chats live in the sidebar under their project,
+  // so the top bar only shows tabs when this chat actually has forks.
+  void isSSH;
+  if (forkSiblings.length <= 1) return null;
 
   return (
     <div
@@ -321,7 +324,7 @@ export default function ForkTabs({ sessionId, variant = 'strip' }: ForkTabsProps
         : 'border-b border-white/[0.06] px-5 py-2 text-[11.5px]'}
     >
       {variant === 'inline' && <span className="h-4 w-px flex-shrink-0 bg-white/[0.1]" />}
-      <div className="flex w-fit max-w-full min-w-0 items-center gap-[2px] overflow-x-auto bg-[#111111] p-[2px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] [scrollbar-width:none]">
+      <div className="flex w-fit max-w-full min-w-0 items-center gap-[2px] overflow-x-auto rounded-[10px] bg-[#111111] p-[2px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] [scrollbar-width:none]">
         {visibleForks.map((fork, index) => {
           const isActive = fork.id === activeSessionId;
           const displayName = getSessionDisplayName(fork);
@@ -337,7 +340,7 @@ export default function ForkTabs({ sessionId, variant = 'strip' }: ForkTabsProps
               onDragOver={(e) => handleDragOver(e, fork.id)}
               onDrop={(e) => handleDrop(e, fork.id)}
               className={`
-                flex items-center gap-2 px-[9px] py-[3px] whitespace-nowrap group transition-colors ${isRenaming ? '' : 'cursor-grab active:cursor-grabbing'}
+                flex items-center gap-2 rounded-[8px] px-[9px] py-[3px] whitespace-nowrap group transition-colors ${isRenaming ? '' : 'cursor-grab active:cursor-grabbing'}
                 ${isActive
                   ? 'text-fg bg-[#262626]'
                   : 'text-fg-4 hover:text-fg-2'

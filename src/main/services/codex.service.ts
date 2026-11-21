@@ -78,7 +78,7 @@ export interface CodexToolResult {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const settingsStore = new Store({ name: 'claudette-settings' }) as any;
 
-function findCodexBinary(): string {
+export function findCodexBinary(): string {
   // Platform binary from @openai/codex-<platform> package
   const platform = process.platform;
   const arch = process.arch;
@@ -281,7 +281,12 @@ class CodexServiceImpl {
       threadId?: string;
       version?: number;
     } | undefined;
-    if (seeded?.threadId !== stored || seeded.version !== this.CODEX_DEVELOPER_INSTRUCTIONS_VERSION) {
+    // Threads imported from the Codex desktop app (codex-threads.service) were
+    // never seeded by Build; resume them as-is and seed Build's developer
+    // instructions on that first resume instead of retiring the thread.
+    const importedThreadId = this.sessionStore.get(`harnessState.${sessionId}.codexImportedThreadId`) as string | undefined;
+    const isUnseededImport = importedThreadId === stored && !seeded;
+    if (!isUnseededImport && (seeded?.threadId !== stored || seeded.version !== this.CODEX_DEVELOPER_INSTRUCTIONS_VERSION)) {
       this.clearThreadId(sessionId);
       console.log(
         `[Codex Service] Retired pre-v${this.CODEX_DEVELOPER_INSTRUCTIONS_VERSION} native thread `
@@ -298,6 +303,7 @@ class CodexServiceImpl {
     this.codexThreadIds.delete(sessionId);
     this.sessionStore.delete(`harnessState.${sessionId}.codexThreadId`);
     this.sessionStore.delete(`harnessState.${sessionId}.codexDeveloperInstructions`);
+    this.sessionStore.delete(`harnessState.${sessionId}.codexImportedThreadId`);
   }
 
   private rememberThreadId(sessionId: string, threadId: string): void {

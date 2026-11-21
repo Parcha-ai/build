@@ -13,15 +13,29 @@ import Store from 'electron-store';
 import * as fs from 'fs';
 
 const storeInstances = new Map<string, CachedStore>();
+type DiskReplacer = (this: unknown, key: string, value: unknown) => unknown;
+const diskReplacers = new Map<string, DiskReplacer>();
 
 export class CachedStore {
   private store: Store;
+  private readonly name: string;
   private cache: Record<string, unknown> | null = null;
   private dirty = false;
   private writeTimer: NodeJS.Timeout | null = null;
   private readonly WRITE_DELAY = 2000; // 2s debounce
 
+  /**
+   * Register a JSON.stringify replacer applied when this store is written to
+   * disk (the in-memory cache is untouched). Used to keep secrets such as SSH
+   * passphrases out of the sessions file regardless of which code path wrote them.
+   */
+  static setDiskReplacer(name: string, replacer: DiskReplacer | null): void {
+    if (replacer) diskReplacers.set(name, replacer);
+    else diskReplacers.delete(name);
+  }
+
   constructor(opts: { name: string }) {
+    this.name = opts.name;
     // Reuse existing instance for the same store name
     const existing = storeInstances.get(opts.name);
     if (existing) {
@@ -122,7 +136,10 @@ export class CachedStore {
       // Use electron-store's internal path for the file location
       const storePath = (this.store as any).path;
       if (storePath) {
-        const json = JSON.stringify(this.cache, null, '\t');
+        const replacer = diskReplacers.get(this.name);
+        const json = replacer
+          ? JSON.stringify(this.cache, replacer as (key: string, value: unknown) => unknown, '\t')
+          : JSON.stringify(this.cache, null, '\t');
         fs.writeFileSync(storePath, json, 'utf-8');
       }
       this.dirty = false;

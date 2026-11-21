@@ -162,7 +162,6 @@ export default function CommandCenterGrid() {
         {/* Add button cell */}
         <div
           className="flex items-center justify-center border border-dashed border-line-strong hover:border-fg-5 hover:bg-white/[0.02] cursor-pointer transition-colors min-w-[400px] relative"
-          style={{ borderRadius: 0 }}
           onClick={() => setShowPicker(!showPicker)}
         >
           <div className="flex flex-col items-center gap-2 text-fg-4">
@@ -176,7 +175,7 @@ export default function CommandCenterGrid() {
           {showPicker && availableSessions.length > 0 && (
             <div
               className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-72 max-h-72 overflow-y-auto bg-ink-1 z-50"
-              style={{ borderRadius: 0, boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.1), 0 12px 40px rgba(0,0,0,0.45)' }}
+              style={{ boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.1), 0 12px 40px rgba(0,0,0,0.45)' }}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="px-3 py-2 border-b border-line">

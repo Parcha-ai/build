@@ -17,7 +17,7 @@ type RemoteCliCapabilities = {
   claude?: boolean;
   codex?: boolean;
   cursor?: boolean;
-  gemini?: boolean;
+  antigravity?: boolean;
   opencode?: boolean;
   prime?: boolean;
 };
@@ -33,12 +33,12 @@ const REMOTE_HARNESS_LABELS: Record<keyof RemoteCliCapabilities, string> = {
   claude: 'Claude',
   codex: 'Codex',
   cursor: 'Cursor',
-  gemini: 'Gemini',
+  antigravity: 'Antigravity',
   opencode: 'OpenCode',
   prime: 'Prime Agent',
 };
 
-const REMOTE_HARNESS_ORDER: Array<keyof RemoteCliCapabilities> = ['claude', 'codex', 'cursor', 'gemini', 'opencode', 'prime'];
+const REMOTE_HARNESS_ORDER: Array<keyof RemoteCliCapabilities> = ['claude', 'codex', 'cursor', 'antigravity', 'opencode', 'prime'];
 
 function getRemoteHarnessLabels(capabilities?: RemoteCliCapabilities): string[] {
   if (!capabilities) return [];
@@ -776,7 +776,7 @@ export default function SSHConfigForm({ onBack, onConnect, teleportSource, onTel
               <code className="bg-ink-term px-1 font-mono text-fg-2">claude</code>,{' '}
               <code className="bg-ink-term px-1 font-mono text-fg-2">codex</code>,{' '}
               <code className="bg-ink-term px-1 font-mono text-fg-2">cursor-agent</code>,{' '}
-              <code className="bg-ink-term px-1 font-mono text-fg-2">gemini</code>, or{' '}
+              <code className="bg-ink-term px-1 font-mono text-fg-2">agy</code>,{' '}
               <code className="bg-ink-term px-1 font-mono text-fg-2">opencode</code>, or{' '}
               <code className="bg-ink-term px-1 font-mono text-fg-2">prime-agent</code>.
             </span>

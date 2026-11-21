@@ -63,8 +63,8 @@ export default function SetupProgress({ session, progress }: SetupProgressProps)
             <Terminal size={12} />
             <span>{progress?.message || 'Running setup script...'}</span>
           </div>
-          <div className="w-full bg-ink-4 h-1" style={{ borderRadius: 0 }}>
-            <div className="bg-accent h-full animate-pulse" style={{ width: '60%', borderRadius: 0 }} />
+          <div className="w-full bg-ink-4 h-1">
+            <div className="bg-accent h-full animate-pulse" style={{ width: '60%' }} />
           </div>
         </div>
       )}
@@ -75,7 +75,7 @@ export default function SetupProgress({ session, progress }: SetupProgressProps)
           <div className="text-[11px] font-medium uppercase tracking-[0.04em] text-fg-4 mb-1 shrink-0">
             OUTPUT
           </div>
-          <pre className="flex-1 p-3 bg-ink-term shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] text-[11.5px] font-mono text-fg-2 overflow-auto whitespace-pre-wrap" style={{ borderRadius: 0 }}>
+          <pre className="flex-1 p-3 bg-ink-term shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] text-[11.5px] font-mono text-fg-2 overflow-auto whitespace-pre-wrap">
             {progress.output}
           </pre>
         </div>

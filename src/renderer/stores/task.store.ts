@@ -1,6 +1,18 @@
 import { create } from 'zustand';
 import { v4 as uuid } from 'uuid';
 import type { AppSettings, FocusTask, FocusSubtask, PomodoroState } from '../../shared/types';
+import {
+  diffForRoma,
+  fromRomaTaskId,
+  mergeRomaTasks,
+  overlayFromTasks,
+  pruneOverlay,
+  toRomaTaskId,
+  type RomaTask,
+  type RomaTaskOverlay,
+} from '../../shared/utils/roma-mapping';
+
+export type TaskProvider = 'local' | 'roma';
 
 export interface PomodoroSlotPlan {
   sessionId?: string;
@@ -22,8 +34,16 @@ interface TaskState {
   activeTaskId: string | null;
   pomodoroState: PomodoroState;
   isLoaded: boolean;
+  /** Where the to-dos live: Build's local list, or Roma (when connected and enabled). */
+  provider: TaskProvider;
+  /** Last Roma write/refresh failure, shown in the TODAY panel. */
+  romaSyncError: string | null;
 
   loadTasks: () => Promise<void>;
+  /** Pull the latest Roma items (no-op for local tasks or while a write is in flight). */
+  refreshRemote: () => Promise<void>;
+  /** Copy open local to-dos into Roma (explicit, from Settings). Local list is left untouched. */
+  importLocalTasksToRoma: () => Promise<number>;
   addTask: (title: string) => Promise<void>;
   updateTask: (id: string, updates: Partial<FocusTask>) => Promise<void>;
   deleteTask: (id: string) => Promise<void>;
@@ -43,7 +63,54 @@ interface TaskState {
   syncPomodoroState: (state: PomodoroState) => void;
 }
 
+// ── Roma provider plumbing ────────────────────────────────────────────────
+// Module state (not React state): the overlay of Build-only fields per Roma
+// item, the snapshot last confirmed by Roma (to diff writes against and roll
+// back to), and a counter of writes in flight (refreshes wait for them).
+let currentProvider: TaskProvider = 'local';
+let romaOverlay: RomaTaskOverlay = {};
+let romaConfirmed: FocusTask[] = [];
+let romaWritesInFlight = 0;
+/** Bumped on every local change; a refresh that started before one is discarded. */
+let romaWriteGen = 0;
+let romaRollback: ((tasks: FocusTask[], error: unknown) => void) | null = null;
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+const persistRomaOverlay = async (tasks: FocusTask[], extras?: Record<string, unknown>) => {
+  romaOverlay = overlayFromTasks(tasks, romaOverlay);
+  await window.electronAPI.settings.set({ romaTaskOverlay: romaOverlay, ...extras });
+};
+
+/** Push title / done changes since the last confirmed snapshot to Roma; roll back on failure. */
+const syncRomaChanges = async (tasks: FocusTask[]) => {
+  const diffs = diffForRoma(romaConfirmed, tasks);
+  if (!diffs.length) {
+    romaConfirmed = tasks;
+    return;
+  }
+  const before = romaConfirmed;
+  romaWritesInFlight += 1;
+  try {
+    for (const diff of diffs) {
+      await window.electronAPI.roma.updateTask(diff.itemId, { title: diff.title, completed: diff.completed });
+    }
+    romaConfirmed = tasks;
+  } catch (error) {
+    console.warn('[Roma] write failed, rolling back:', errorText(error));
+    romaRollback?.(before, error);
+  } finally {
+    romaWritesInFlight -= 1;
+  }
+};
+
 const persistTasks = async (tasks: FocusTask[], extras?: Record<string, unknown>) => {
+  if (currentProvider === 'roma') {
+    romaWriteGen += 1;
+    await persistRomaOverlay(tasks, extras);
+    await syncRomaChanges(tasks);
+    return;
+  }
   await window.electronAPI.settings.set({
     focusTasks: tasks,
     ...extras,
@@ -56,23 +123,120 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   activeTaskId: null,
   pomodoroState: DEFAULT_POMODORO_STATE,
   isLoaded: false,
+  provider: 'local',
+  romaSyncError: null,
 
   loadTasks: async () => {
-    const [settings, pomodoroState] = await Promise.all([
+    romaRollback = (tasks, error) => {
+      set({ tasks, romaSyncError: `Roma didn't take that change: ${errorText(error)}` });
+      void persistRomaOverlay(tasks);
+    };
+    const [settings, pomodoroState, romaStatus] = await Promise.all([
       window.electronAPI.settings.get(),
       window.electronAPI.pomodoro.getState(),
+      window.electronAPI.roma.status({ noFetch: true }).catch(() => null),
     ]);
     const appSettings = settings as AppSettings;
-    set({
-      tasks: appSettings.focusTasks || [],
+    const useRoma = appSettings.taskProvider === 'roma' && !!romaStatus?.connected;
+    currentProvider = useRoma ? 'roma' : 'local';
+    const common = {
       focusModeEnabled: appSettings.focusModeEnabled || false,
       activeTaskId: appSettings.focusModeActiveTaskId || null,
       pomodoroState,
       isLoaded: true,
+      provider: currentProvider,
+      romaSyncError: null,
+    };
+    if (!useRoma) {
+      set({ ...common, tasks: appSettings.focusTasks || [] });
+      return;
+    }
+    // Roma: render the last fetch immediately, then refresh from the network.
+    romaOverlay = appSettings.romaTaskOverlay || {};
+    const cached = mergeRomaTasks(appSettings.romaTaskCache || [], romaOverlay);
+    romaConfirmed = cached;
+    set({ ...common, tasks: cached });
+    await get().refreshRemote();
+  },
+
+  refreshRemote: async () => {
+    if (currentProvider !== 'roma' || romaWritesInFlight > 0) return;
+    const gen = romaWriteGen;
+    let remote: RomaTask[];
+    try {
+      remote = await window.electronAPI.roma.listTasks();
+    } catch (error) {
+      set({ romaSyncError: `Couldn't reach Roma: ${errorText(error)}` });
+      return;
+    }
+    // A write started while we were fetching: its result wins; try next tick.
+    if (currentProvider !== 'roma' || romaWritesInFlight > 0 || gen !== romaWriteGen) return;
+    romaOverlay = pruneOverlay(romaOverlay, remote.map((t) => t.id));
+    const merged = mergeRomaTasks(remote, romaOverlay);
+    romaConfirmed = merged;
+    const changed = JSON.stringify(merged) !== JSON.stringify(get().tasks);
+    set({ ...(changed ? { tasks: merged } : {}), romaSyncError: null });
+    romaOverlay = overlayFromTasks(merged, romaOverlay);
+    await window.electronAPI.settings.set({ romaTaskCache: remote, romaTaskOverlay: romaOverlay });
+  },
+
+  importLocalTasksToRoma: async () => {
+    const settings = (await window.electronAPI.settings.get()) as AppSettings;
+    const open = (settings.focusTasks || []).filter((t) => t.status !== 'done').sort((a, b) => a.order - b.order);
+    if (!open.length) return 0;
+    // externalId makes a repeat import return the existing Roma items instead of duplicates.
+    const created = await window.electronAPI.roma.createTasks(open.map((t) => ({ title: t.title, externalId: `build:${t.id}` })));
+    const overlay: RomaTaskOverlay = { ...(settings.romaTaskOverlay || romaOverlay) };
+    created.forEach((task, index) => {
+      const local = open[index];
+      if (!task || !local) return;
+      const id = toRomaTaskId(task.id);
+      overlay[id] = {
+        ...overlay[id],
+        ...(local.sessionId ? { sessionId: local.sessionId } : {}),
+        ...(local.subtasks?.length ? { subtasks: local.subtasks } : {}),
+        ...(local.pomodoroExternal ? { pomodoroExternal: true } : {}),
+      };
     });
+    romaOverlay = overlay;
+    await window.electronAPI.settings.set({ romaTaskOverlay: overlay });
+    if (currentProvider === 'roma') await get().refreshRemote();
+    return created.filter(Boolean).length;
   },
 
   addTask: async (title) => {
+    if (currentProvider === 'roma') {
+      const pendingId = `pending-roma-${uuid()}`;
+      const optimistic: FocusTask = {
+        id: pendingId,
+        title,
+        order: get().tasks.length,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      set({ tasks: [...get().tasks, optimistic], romaSyncError: null });
+      romaWriteGen += 1;
+      romaWritesInFlight += 1;
+      try {
+        const created = await window.electronAPI.roma.createTask(title);
+        const realId = toRomaTaskId(created.id);
+        const tasks = get().tasks.map((t) => (t.id === pendingId ? { ...t, id: realId, title: created.title || t.title } : t));
+        set({
+          tasks,
+          ...(get().activeTaskId === pendingId ? { activeTaskId: realId } : {}),
+        });
+        romaConfirmed = [...romaConfirmed, tasks.find((t) => t.id === realId)!];
+        await persistRomaOverlay(tasks);
+      } catch (error) {
+        set({
+          tasks: get().tasks.filter((t) => t.id !== pendingId),
+          romaSyncError: `Couldn't add "${title}" to Roma: ${errorText(error)}`,
+        });
+      } finally {
+        romaWritesInFlight -= 1;
+      }
+      return;
+    }
     const tasks = [...get().tasks];
     const newTask: FocusTask = {
       id: uuid(),
@@ -96,6 +260,25 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     if (get().pomodoroState.taskId === id && get().pomodoroState.status !== 'idle') {
       await get().stopPomodoro();
     }
+    const itemId = fromRomaTaskId(id);
+    if (currentProvider === 'roma' && itemId) {
+      const before = get().tasks;
+      const tasks = before.filter(t => t.id !== id).map((t, i) => ({ ...t, order: i }));
+      set({ tasks, romaSyncError: null });
+      romaWriteGen += 1;
+      romaWritesInFlight += 1;
+      try {
+        // Soft delete: Roma keeps it in its trash for ~30 days.
+        await window.electronAPI.roma.deleteTask(itemId);
+        romaConfirmed = romaConfirmed.filter(t => t.id !== id);
+        await persistRomaOverlay(tasks);
+      } catch (error) {
+        set({ tasks: before, romaSyncError: `Couldn't delete in Roma: ${errorText(error)}` });
+      } finally {
+        romaWritesInFlight -= 1;
+      }
+      return;
+    }
     const tasks = get().tasks.filter(t => t.id !== id);
     // Recompute order
     tasks.forEach((t, i) => t.order = i);
@@ -110,6 +293,13 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   },
 
   setTasks: async (tasks) => {
+    if (currentProvider === 'roma') {
+      // A to-do dropped from the list here is hidden in Build, not deleted in Roma.
+      const kept = new Set(tasks.map(t => t.id));
+      for (const t of get().tasks) {
+        if (!kept.has(t.id) && fromRomaTaskId(t.id)) romaOverlay[t.id] = { ...romaOverlay[t.id], hidden: true };
+      }
+    }
     tasks.forEach((t, i) => t.order = i);
     set({ tasks });
     await persistTasks(tasks);

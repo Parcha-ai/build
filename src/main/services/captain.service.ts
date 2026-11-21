@@ -1,0 +1,453 @@
+/**
+ * Project Captain (main process).
+ *
+ * One coordinator chat per Project (Session.role === 'captain', linked from
+ * Project.captainSessionId). This service:
+ *  - creates it lazily (ensureCaptain) in the project folder on the project's
+ *    machine, with the project's captainModel;
+ *  - answers the build-captain tools (list/read/send/PR status), always scoped
+ *    to the captain's own project;
+ *  - exposes those tools as a 127.0.0.1 HTTP MCP endpoint per captain, used
+ *    directly by local Claude captains and reverse-tunnelled by claude.service
+ *    for captains whose Claude Code runs over SSH (the DesignMode bridge
+ *    pattern, design-mcp-http.service.ts). Not createSdkMcpServer: in-process
+ *    SDK servers never reach Claude Code's initialize in this build;
+ *  - builds the plain-text project snapshot injected into captain turns on
+ *    harnesses without MCP (Codex, Antigravity, Cursor) or when the SSH
+ *    bridge can't be set up.
+ *
+ * Messages to other chats go through the agent bus (agent-bus.service.ts),
+ * never by poking session internals.
+ */
+import * as http from 'node:http';
+import { CachedStore } from '../cached-store';
+import { getSessionStoreName } from '../store-names';
+import type { BoardPullRequestResult, ChatMessage, Session } from '../../shared/types';
+import type { Project } from '../../shared/types/workspace';
+import {
+  CAPTAIN_MCP_SERVER_NAME,
+  buildCaptainSystemPrompt,
+  captainModelFor,
+  captainTrackedSessions,
+  clampTailLimit,
+  formatCaptainMessage,
+  formatCaptainSnapshot,
+  isCaptainSession,
+  isCaptainSessionActive,
+  sortCaptainSummaries,
+  summarizeCaptainSession,
+  validateCaptainMessage,
+  type CaptainSessionInput,
+  type CaptainSessionSummary,
+} from '../../shared/utils/captain';
+import { mapSessionsToProjects } from '../../shared/utils/session-project-map';
+import { workspaceRegistry } from './workspace-registry.service';
+import { agentBus } from './agent-bus.service';
+
+/** What the captain needs from ClaudeService (injected to avoid an import cycle). */
+export interface CaptainRuntimeDeps {
+  hasActiveQuery(sessionId: string): boolean;
+  getPendingInteraction(sessionId: string): { permissionTool?: string; question: boolean };
+  getCanonicalMessages(sessionId: string, limit: number): Promise<ChatMessage[]>;
+}
+
+export interface CaptainCreateDeps {
+  /** workspace.ipc createChatInProject (role: 'captain'). */
+  createCaptainChat(projectId: string, model: string): Promise<Session>;
+}
+
+type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
+
+const PR_LOOKUP_LIMIT = 40;
+const MESSAGE_CHARS = 2000;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const sessionStore = (): any => new CachedStore({ name: getSessionStoreName() });
+
+function text(value: unknown): ToolResult {
+  return { content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] };
+}
+
+function errorResult(message: string): ToolResult {
+  return { content: [{ type: 'text', text: message }], isError: true };
+}
+
+function truncate(value: string, max: number): string {
+  return value.length > max ? `${value.slice(0, max)}… [truncated ${value.length - max} chars]` : value;
+}
+
+interface HttpEndpoint {
+  server: http.Server;
+  port: number;
+}
+
+class CaptainService {
+  private runtime: CaptainRuntimeDeps | null = null;
+  private creator: CaptainCreateDeps | null = null;
+  private ensuring = new Map<string, Promise<Session>>();
+  private httpEndpoints = new Map<string, HttpEndpoint>();
+
+  configureRuntime(deps: CaptainRuntimeDeps): void {
+    this.runtime = deps;
+  }
+
+  configureCreator(deps: CaptainCreateDeps): void {
+    this.creator = deps;
+  }
+
+  // ─── session/project lookup ──────────────────────────────────────────────
+
+  private allSessions(): Session[] {
+    const stored = (sessionStore().get('sessions') as Record<string, Session | undefined> | undefined) || {};
+    return Object.values(stored).filter((s): s is Session => !!s && typeof s.id === 'string');
+  }
+
+  getSession(sessionId: string): Session | undefined {
+    return sessionStore().get(`sessions.${sessionId}`) as Session | undefined;
+  }
+
+  /** The project a captain session coordinates. */
+  projectForCaptain(captainSessionId: string): Project | undefined {
+    const session = this.getSession(captainSessionId);
+    if (!session || !isCaptainSession(session) || !session.projectId) return undefined;
+    return workspaceRegistry.getProject(session.projectId);
+  }
+
+  /** Root sessions + fork tabs that belong to the project (same mapping as the sidebar). */
+  private projectSessions(project: Project): Session[] {
+    const sessions = this.allSessions();
+    const map = mapSessionsToProjects(sessions, workspaceRegistry.snapshot());
+    return sessions.filter((s) => map.projectOf.get(s.id) === project.id);
+  }
+
+  private inputFor(session: Session, pr?: BoardPullRequestResult): CaptainSessionInput {
+    const pending = this.runtime?.getPendingInteraction(session.id) ?? { question: false };
+    return {
+      id: session.id,
+      name: session.name,
+      model: session.model,
+      branch: session.branch,
+      updatedAt: session.updatedAt,
+      role: session.role,
+      parentSessionId: session.parentSessionId,
+      tabHidden: (session as Session & { tabHidden?: boolean }).tabHidden,
+      status: session.status,
+      isStreaming: this.runtime?.hasActiveQuery(session.id) ?? false,
+      pendingPermissionTool: pending.permissionTool ?? null,
+      hasPendingQuestion: pending.question,
+      ...(pr ? { pr } : {}),
+    };
+  }
+
+  private async lookupPr(sessionId: string): Promise<BoardPullRequestResult | undefined> {
+    try {
+      // Lazy: git.ipc registers IPC-side effects at import time.
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { lookupBoardPullRequest } = require('../ipc/git.ipc') as typeof import('../ipc/git.ipc');
+      return await lookupBoardPullRequest(sessionId);
+    } catch (error) {
+      console.warn('[Captain] PR lookup failed:', error);
+      return undefined;
+    }
+  }
+
+  /** Summaries of the project's tracked sessions (active only unless includeInactive). */
+  async summarize(project: Project, opts: { includeInactive?: boolean; withPr?: boolean } = {}): Promise<CaptainSessionSummary[]> {
+    const now = Date.now();
+    const tracked = captainTrackedSessions(this.projectSessions(project).map((s) => ({ session: s, ...this.inputFor(s) })))
+      .filter((entry) => opts.includeInactive || isCaptainSessionActive(entry, now))
+      .sort((a, b) => new Date(b.session.updatedAt).getTime() - new Date(a.session.updatedAt).getTime());
+    const prs = new Map<string, BoardPullRequestResult | undefined>();
+    if (opts.withPr !== false) {
+      const targets = tracked.slice(0, PR_LOOKUP_LIMIT);
+      await Promise.all(targets.map(async (entry) => prs.set(entry.id, await this.lookupPr(entry.id))));
+    }
+    return sortCaptainSummaries(tracked.map((entry) => summarizeCaptainSession(this.inputFor(entry.session, prs.get(entry.id)), now)));
+  }
+
+  /** Plain-text status block for harnesses without the MCP tools. */
+  async snapshotFor(captainSessionId: string): Promise<string | null> {
+    const project = this.projectForCaptain(captainSessionId);
+    if (!project) return null;
+    const rows = await this.summarize(project);
+    return formatCaptainSnapshot(project.name, rows);
+  }
+
+  systemPromptFor(session: Session, hasTools: boolean): string | null {
+    if (!isCaptainSession(session) || !session.projectId) return null;
+    const project = workspaceRegistry.getProject(session.projectId);
+    if (!project) return null;
+    const machine = workspaceRegistry.getMachine(project.machineId);
+    return buildCaptainSystemPrompt({
+      projectName: project.name,
+      projectPath: project.path,
+      machineName: machine?.displayName || project.machineId,
+      hasTools,
+    });
+  }
+
+  modelFor(session: Session): string | undefined {
+    if (!isCaptainSession(session) || !session.projectId) return undefined;
+    return captainModelFor(workspaceRegistry.getProject(session.projectId));
+  }
+
+  // ─── creation ────────────────────────────────────────────────────────────
+
+  /** The project's captain session, created on first use. */
+  async ensureCaptain(projectId: string): Promise<Session> {
+    const project = workspaceRegistry.getProject(projectId);
+    if (!project) throw new Error(`Unknown project: ${projectId}`);
+    const existingId = project.captainSessionId;
+    if (existingId) {
+      const existing = this.getSession(existingId);
+      if (existing && isCaptainSession(existing)) return this.pinCaptainName(existing, project);
+    }
+    const inFlight = this.ensuring.get(project.id);
+    if (inFlight) return inFlight;
+    if (!this.creator) throw new Error('Captain creation is not configured');
+    const creator = this.creator;
+    const run = (async () => {
+      const created = await creator.createCaptainChat(project.id, captainModelFor(project));
+      workspaceRegistry.updateProject(project.id, { captainSessionId: created.id });
+      const session = this.pinCaptainName(created, project);
+      console.log(`[Captain] Created captain ${session.id.substring(0, 8)} for project "${project.name}" (${project.machineId})`);
+      return session;
+    })();
+    this.ensuring.set(project.id, run);
+    try {
+      return await run;
+    } finally {
+      this.ensuring.delete(project.id);
+    }
+  }
+
+  /**
+   * The Captain is always called "Captain · <project>". A manualName beats
+   * every auto-title path (SDK summary, sessionNames overrides).
+   */
+  private pinCaptainName(session: Session, project: Project): Session {
+    const name = `Captain · ${project.name}`;
+    const stored = (session as Session & { manualName?: string }).manualName;
+    if (stored === name && session.name === name) return session;
+    const next = { ...session, name, manualName: name } as Session;
+    sessionStore().set(`sessions.${session.id}`, next);
+    return next;
+  }
+
+  /** Keep the captain chat's model in step with Project.captainModel. */
+  syncCaptainModel(project: Project): void {
+    if (!project.captainSessionId) return;
+    const key = `sessions.${project.captainSessionId}`;
+    const session = sessionStore().get(key) as Session | undefined;
+    if (!session || !isCaptainSession(session)) return;
+    const model = captainModelFor(project);
+    if (session.model === model) return;
+    sessionStore().set(key, { ...session, model, updatedAt: session.updatedAt });
+  }
+
+  // ─── tools ───────────────────────────────────────────────────────────────
+
+  private scopedTarget(captainSessionId: string, targetId: unknown): { project: Project; target: Session } | string {
+    const project = this.projectForCaptain(captainSessionId);
+    if (!project) return 'This captain is not linked to a project.';
+    if (typeof targetId !== 'string' || !targetId.trim()) return 'session_id is required';
+    const target = this.getSession(targetId.trim());
+    if (!target) return `No session with id ${targetId}. Call list_sessions for valid ids.`;
+    if (isCaptainSession(target)) return 'That is a captain session, not a task chat.';
+    const inProject = this.projectSessions(project).some((s) => s.id === target.id);
+    if (!inProject) return `Session ${targetId} is not in project "${project.name}".`;
+    return { project, target };
+  }
+
+  async toolListSessions(captainSessionId: string, args: { include_inactive?: boolean }): Promise<ToolResult> {
+    const project = this.projectForCaptain(captainSessionId);
+    if (!project) return errorResult('This captain is not linked to a project.');
+    const rows = await this.summarize(project, { includeInactive: !!args.include_inactive });
+    return text({
+      project: { id: project.id, name: project.name, path: project.path, machine: project.machineId },
+      sessionCount: rows.length,
+      scope: args.include_inactive ? 'all' : 'active (live or updated in the last 7 days)',
+      sessions: rows,
+    });
+  }
+
+  async toolReadSession(captainSessionId: string, args: { session_id?: string; limit?: number }): Promise<ToolResult> {
+    const scoped = this.scopedTarget(captainSessionId, args.session_id);
+    if (typeof scoped === 'string') return errorResult(scoped);
+    if (!this.runtime) return errorResult('Transcript access is not available yet.');
+    const limit = clampTailLimit(args.limit);
+    const messages = await this.runtime.getCanonicalMessages(scoped.target.id, limit);
+    const tail = messages.slice(-limit).map((m) => ({
+      role: m.role,
+      at: m.timestamp ? new Date(m.timestamp).toISOString() : undefined,
+      ...(m.harness ? { harness: m.harness } : {}),
+      content: truncate(m.content || '', MESSAGE_CHARS),
+      ...(m.toolCalls?.length ? { tools: m.toolCalls.slice(-12).map((t) => t.name) } : {}),
+      ...(m.interrupted ? { interrupted: true } : {}),
+    }));
+    const summary = summarizeCaptainSession(this.inputFor(scoped.target));
+    return text({ session: summary, messages: tail });
+  }
+
+  async toolSendToSession(captainSessionId: string, args: { session_id?: string; message?: string }): Promise<ToolResult> {
+    const scoped = this.scopedTarget(captainSessionId, args.session_id);
+    if (typeof scoped === 'string') return errorResult(scoped);
+    const invalid = validateCaptainMessage(args.message);
+    if (invalid) return errorResult(invalid);
+    const body = (args.message as string).trim();
+    const entry = await agentBus.send(
+      captainSessionId,
+      scoped.target.id,
+      formatCaptainMessage(scoped.project.name, body),
+      {
+        projectId: scoped.project.id,
+        fromTitle: `Captain · ${scoped.project.name}`,
+        toTitle: scoped.target.name || 'Untitled chat',
+        body,
+      },
+    );
+    if (entry.state === 'failed') return errorResult(`Delivery failed: ${entry.error || 'unknown error'}`);
+    return text({
+      state: entry.state,
+      messageId: entry.id,
+      to: { id: scoped.target.id, title: scoped.target.name },
+      note: entry.state === 'queued'
+        ? 'The chat is busy; your message is queued and runs when its current turn ends.'
+        : 'Delivered: the chat started a new turn with your message.',
+    });
+  }
+
+  async toolGetPrStatus(captainSessionId: string, args: { session_id?: string }): Promise<ToolResult> {
+    const scoped = this.scopedTarget(captainSessionId, args.session_id);
+    if (typeof scoped === 'string') return errorResult(scoped);
+    const pr = await this.lookupPr(scoped.target.id);
+    const summary = summarizeCaptainSession(this.inputFor(scoped.target, pr));
+    return text({ session: { id: summary.id, title: summary.title, branch: summary.branch, column: summary.columnTitle }, pullRequest: pr?.pr ?? null, note: summary.prNote });
+  }
+
+  // ─── HTTP MCP endpoint (captains running over SSH) ───────────────────────
+
+  async ensureHttpEndpoint(captainSessionId: string): Promise<number> {
+    const existing = this.httpEndpoints.get(captainSessionId);
+    if (existing) return existing.port;
+    const server = http.createServer((request, response) => {
+      void this.handleHttp(captainSessionId, request, response);
+    });
+    const port = await new Promise<number>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        server.removeListener('error', reject);
+        const address = server.address();
+        if (!address || typeof address === 'string') {
+          reject(new Error('Captain MCP server did not receive a TCP port'));
+          return;
+        }
+        resolve(address.port);
+      });
+    });
+    this.httpEndpoints.set(captainSessionId, { server, port });
+    console.log(`[Captain] HTTP MCP endpoint for ${captainSessionId.substring(0, 8)} on 127.0.0.1:${port}`);
+    return port;
+  }
+
+  stopHttpEndpoint(captainSessionId: string): void {
+    const endpoint = this.httpEndpoints.get(captainSessionId);
+    if (!endpoint) return;
+    endpoint.server.close();
+    this.httpEndpoints.delete(captainSessionId);
+  }
+
+  private async handleHttp(captainSessionId: string, request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
+    const send = (id: string | number | null, result?: unknown, error?: { code: number; message: string }) => {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ jsonrpc: '2.0', id, ...(error ? { error } : { result }) }));
+    };
+    if (request.method !== 'POST' || request.url !== '/mcp') {
+      response.writeHead(405, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ error: 'POST /mcp is required' }));
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    let message: { id?: string | number | null; method?: string; params?: Record<string, unknown> };
+    try {
+      message = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    } catch {
+      send(null, undefined, { code: -32700, message: 'Parse error' });
+      return;
+    }
+    if (message.id === undefined || message.id === null) {
+      response.writeHead(204);
+      response.end();
+      return;
+    }
+    switch (message.method) {
+      case 'initialize':
+        send(message.id, {
+          protocolVersion: '2024-11-05',
+          capabilities: { tools: {} },
+          serverInfo: { name: CAPTAIN_MCP_SERVER_NAME, version: '1.0.0' },
+        });
+        return;
+      case 'ping':
+        send(message.id, {});
+        return;
+      case 'tools/list':
+        send(message.id, { tools: HTTP_TOOLS });
+        return;
+      case 'tools/call': {
+        const params = message.params || {};
+        const args = (params.arguments || {}) as Record<string, unknown>;
+        try {
+          let result: ToolResult;
+          switch (params.name) {
+            case 'list_sessions': result = await this.toolListSessions(captainSessionId, { include_inactive: args.include_inactive === true }); break;
+            case 'read_session': result = await this.toolReadSession(captainSessionId, { session_id: args.session_id as string, limit: args.limit as number }); break;
+            case 'send_to_session': result = await this.toolSendToSession(captainSessionId, { session_id: args.session_id as string, message: args.message as string }); break;
+            case 'get_pr_status': result = await this.toolGetPrStatus(captainSessionId, { session_id: args.session_id as string }); break;
+            default:
+              send(message.id, undefined, { code: -32602, message: `Unknown tool: ${String(params.name)}` });
+              return;
+          }
+          send(message.id, result);
+        } catch (error) {
+          send(message.id, errorResult(error instanceof Error ? error.message : String(error)));
+        }
+        return;
+      }
+      default:
+        send(message.id, undefined, { code: -32601, message: 'Method not found' });
+    }
+  }
+}
+
+const LIST_DESCRIPTION = 'List the chats in your project with title, harness/model, state (working / needs-you / idle), branch, GitHub PR status and Factory board column, and last activity. Sorted so chats needing attention come first. Call this at the start of every turn.';
+const READ_DESCRIPTION = 'Read the last N messages of one chat in your project (user and assistant turns, with tool names). Use it before judging or nudging a chat.';
+const SEND_DESCRIPTION = 'Send a message into one chat in your project as a new user turn, tagged as coming from the Captain so AJ can see it. Queued if the chat is busy. Keep it to one short, specific instruction.';
+const PR_DESCRIPTION = 'Get the GitHub pull request for one chat\'s branch: state, draft, checks, review decision, mergeability.';
+
+const SESSION_ID_SCHEMA = { type: 'string', description: 'Session id from list_sessions.' };
+const HTTP_TOOLS = [
+  {
+    name: 'list_sessions',
+    description: LIST_DESCRIPTION,
+    inputSchema: { type: 'object', properties: { include_inactive: { type: 'boolean', description: 'Include chats idle for more than 7 days.' } }, additionalProperties: false },
+  },
+  {
+    name: 'read_session',
+    description: READ_DESCRIPTION,
+    inputSchema: { type: 'object', properties: { session_id: SESSION_ID_SCHEMA, limit: { type: 'integer', description: 'How many recent messages (default 12, max 60).' } }, required: ['session_id'], additionalProperties: false },
+  },
+  {
+    name: 'send_to_session',
+    description: SEND_DESCRIPTION,
+    inputSchema: { type: 'object', properties: { session_id: SESSION_ID_SCHEMA, message: { type: 'string', description: 'What to tell the chat.' } }, required: ['session_id', 'message'], additionalProperties: false },
+  },
+  {
+    name: 'get_pr_status',
+    description: PR_DESCRIPTION,
+    inputSchema: { type: 'object', properties: { session_id: SESSION_ID_SCHEMA }, required: ['session_id'], additionalProperties: false },
+  },
+];
+
+export const captainService = new CaptainService();

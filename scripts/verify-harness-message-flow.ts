@@ -94,7 +94,9 @@ const attributed = withFallbackHarness(recovered, 'cursor:composer-2.5');
 assert.equal(attributed.harness, 'cursor');
 assert.equal(withFallbackHarness({ ...recovered, harness: 'gemini' }, 'cursor:composer-2.5').harness, 'gemini');
 assert.equal(withFallbackHarness(recovered, 'codex:gpt-5.5').harness, 'codex');
-assert.equal(withFallbackHarness(recovered, 'gemini:gemini-3.5-flash').harness, 'gemini');
+// Retired Gemini CLI ids now run on the Antigravity harness.
+assert.equal(withFallbackHarness(recovered, 'gemini:gemini-3.5-flash').harness, 'antigravity');
+assert.equal(withFallbackHarness(recovered, 'antigravity:gemini-4-neon-high').harness, 'antigravity');
 assert.equal(withFallbackHarness(recovered, 'opencode:qwen').harness, 'opencode');
 assert.equal(withFallbackHarness(recovered, 'custom:local-router').harness, 'custom');
 assert.equal(withFallbackHarness({ ...recovered, harness: 'custom' }, 'claude-3-5-sonnet').harness, 'custom');
@@ -321,10 +323,10 @@ const completedFromBackendMessage = buildCompletedStreamMessage({
   toolCalls: [toolCall({ id: 'glob-2', name: 'Glob' })],
   contentBlocks: [{ type: 'tool_use', toolCallId: 'glob-2' }],
   model: 'auto',
-  resolvedModel: 'gemini:gemini-3.5-flash',
+  resolvedModel: 'antigravity:gemini-3.8-flash-high',
 });
 assert.equal(completedFromBackendMessage.content, 'streamed fallback content');
-assert.equal(completedFromBackendMessage.harness, 'gemini');
+assert.equal(completedFromBackendMessage.harness, 'antigravity');
 assert.equal(completedFromBackendMessage.toolCalls?.[0]?.name, 'Glob');
 assert.deepEqual(completedFromBackendMessage.contentBlocks?.map((block) => block.type), ['tool_use', 'text']);
 

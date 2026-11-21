@@ -1,0 +1,334 @@
+diff --git a/node_modules/electron-chrome-extensions/dist/cjs/index.js b/node_modules/electron-chrome-extensions/dist/cjs/index.js
+index a91ca8f..ea6166f 100644
+--- a/node_modules/electron-chrome-extensions/dist/cjs/index.js
++++ b/node_modules/electron-chrome-extensions/dist/cjs/index.js
+@@ -1849,14 +1849,41 @@ var NativeMessagingHost = class {
+     this.receiveExtensionMessage = (_event, message) => {
+       this.send(message);
+     };
++    this.receiveBuffer = Buffer.alloc(0);
+     this.receive = (data) => {
+-      const length = data.readUInt32LE(0);
+-      const message = JSON.parse(data.subarray(4, 4 + length).toString());
+-      d7("receive: %s", message);
+-      if (this.keepAlive && this.sender) {
+-        this.sender.send(`crx-native-msg-${this.connectionId}`, message);
+-      } else {
+-        this.resolveResponse?.(message);
++      // [build patch] stdout chunks do not line up with native-messaging
++      // frames. Buffer them and parse every complete 4-byte LE
++      // length-prefixed frame, keeping any partial frame for the next chunk.
++      this.receiveBuffer = this.receiveBuffer.length ? Buffer.concat([this.receiveBuffer, data]) : data;
++      while (this.receiveBuffer.length >= 4) {
++        const length = this.receiveBuffer.readUInt32LE(0);
++        if (this.receiveBuffer.length < 4 + length) break;
++        const frame = this.receiveBuffer.subarray(4, 4 + length);
++        this.receiveBuffer = this.receiveBuffer.subarray(4 + length);
++        let message;
++        try {
++          message = JSON.parse(frame.toString("utf8"));
++        } catch (error) {
++          console.error(`[Extensions] native host ${this.application} sent invalid JSON (${length} bytes)`, error);
++          continue;
++        }
++        d7("receive: %s", message);
++        if (this.keepAlive && this.sender) {
++          try {
++            this.sender.send(`crx-native-msg-${this.connectionId}`, message);
++          } catch (error) {
++            console.warn(`[Extensions] native host ${this.application}: extension context is gone, closing port`, error);
++            this.destroy();
++            return;
++          }
++        } else {
++          const resolve = this.resolveResponse;
++          this.resolveResponse = void 0;
++          resolve?.(message);
++          // Chrome closes a one-shot (sendNativeMessage) host after its reply.
++          this.destroy();
++          return;
++        }
+       }
+     };
+     this.keepAlive = keepAlive;
+@@ -1865,30 +1892,45 @@ var NativeMessagingHost = class {
+       this.sender.ipc.on(`crx-native-msg-${connectionId}`, this.receiveExtensionMessage);
+     }
+     this.connectionId = connectionId;
++    this.application = application;
++    this.extensionId = extensionId;
+     this.ready = this.launch(application, extensionId);
+   }
+   destroy() {
+     this.connected = false;
++    this.destroyed = true;
+     if (this.process) {
+       this.process.kill();
+       this.process = void 0;
+     }
+     if (this.keepAlive && this.sender) {
+-      this.sender.ipc.off(`crx-native-msg-${this.connectionId}`, this.receiveExtensionMessage);
+-      this.sender.send(`crx-native-msg-${this.connectionId}-disconnect`);
++      try {
++        this.sender.ipc.off(`crx-native-msg-${this.connectionId}`, this.receiveExtensionMessage);
++        this.sender.send(`crx-native-msg-${this.connectionId}-disconnect`);
++      } catch {
++        // The extension context (service worker) may already be gone.
++      }
+     }
+     this.sender = void 0;
++    // [build patch] Never leave a sendNativeMessage caller waiting forever.
++    if (this.resolveResponse) {
++      const resolve = this.resolveResponse;
++      this.resolveResponse = void 0;
++      resolve(void 0);
++    }
+   }
+   async launch(application, extensionId) {
+     const config = await readNativeMessagingHostConfig(application);
+     if (!config) {
+       d7("launch: unable to find %s for %s", application, extensionId);
++      console.warn(`[Extensions] native host ${application} not found for ${extensionId}`);
+       this.destroy();
+       return;
+     }
+     const extensionUrl = `chrome-extension://${extensionId}/`;
+     if (!config.allowed_origins?.includes(extensionUrl)) {
+       d7("launch: %s not in allowed origins", extensionId);
++      console.warn(`[Extensions] native host ${application} does not allow ${extensionUrl}`);
+       this.destroy();
+       return;
+     }
+@@ -1900,24 +1942,35 @@ var NativeMessagingHost = class {
+       d7("launch: unable to find %s", config.path, error);
+     }
+     if (!isFile) {
++      console.warn(`[Extensions] native host ${application} executable missing: ${config.path}`);
+       this.destroy();
+       return;
+     }
++    if (this.destroyed) return;
+     d7("launch: spawning %s for %s", config.path, extensionId);
+     this.process = (0, import_node_child_process.spawn)(config.path, [extensionUrl], {
+       shell: false
+     });
+-    this.process.stdout.on("data", this.receive);
+-    this.process.stderr.on("data", (data) => {
++    const child = this.process;
++    console.log(`[Extensions] native host spawn ${application} pid=${child.pid} ext=${extensionId} mode=${this.keepAlive ? "connectNative" : "sendNativeMessage"}`);
++    child.stdout.on("data", this.receive);
++    child.stderr.on("data", (data) => {
+       d7("stderr: %s", data.toString());
++      console.log(`[Extensions] native host ${application} stderr: ${data.toString().trimEnd()}`);
++    });
++    // A host that exits while we write must not crash the main process (EPIPE).
++    child.stdin.on("error", (err) => {
++      console.warn(`[Extensions] native host ${application} stdin error: ${err?.message || err}`);
+     });
+-    this.process.on("error", (err) => {
++    child.on("error", (err) => {
+       d7("error: %s", err);
++      console.warn(`[Extensions] native host ${application} error: ${err?.message || err}`);
+       this.destroy();
+     });
+-    this.process.on("exit", (code) => {
++    child.on("exit", (code, signal) => {
+       d7("exited %d", code);
+-      this.destroy();
++      console.log(`[Extensions] native host exit ${application} pid=${child.pid} code=${code} signal=${signal}`);
++      if (this.process === child) this.destroy();
+     });
+     this.connected = true;
+     if (this.pending && this.pending.length > 0) {
+@@ -1934,16 +1987,18 @@ var NativeMessagingHost = class {
+       d7("send: pending");
+       return;
+     }
+-    const message = JSON.stringify(json);
+-    const buffer = Buffer.alloc(4 + message.length);
+-    buffer.writeUInt32LE(message.length, 0);
+-    buffer.write(message, 4);
+-    this.process.stdin.write(buffer);
++    if (!this.process) return;
++    // [build patch] The length prefix counts UTF-8 bytes, not UTF-16 chars.
++    const payload = Buffer.from(JSON.stringify(json), "utf8");
++    const header = Buffer.alloc(4);
++    header.writeUInt32LE(payload.length, 0);
++    this.process.stdin.write(Buffer.concat([header, payload]));
+   }
+   sendAndReceive(message) {
+-    this.send(message);
++    if (this.destroyed) return Promise.resolve(void 0);
+     return new Promise((resolve) => {
+       this.resolveResponse = resolve;
++      this.send(message);
+     });
+   }
+ };
+diff --git a/node_modules/electron-chrome-extensions/dist/esm/index.mjs b/node_modules/electron-chrome-extensions/dist/esm/index.mjs
+index 4392922..205f288 100644
+--- a/node_modules/electron-chrome-extensions/dist/esm/index.mjs
++++ b/node_modules/electron-chrome-extensions/dist/esm/index.mjs
+@@ -1812,14 +1812,41 @@ var NativeMessagingHost = class {
+     this.receiveExtensionMessage = (_event, message) => {
+       this.send(message);
+     };
++    this.receiveBuffer = Buffer.alloc(0);
+     this.receive = (data) => {
+-      const length = data.readUInt32LE(0);
+-      const message = JSON.parse(data.subarray(4, 4 + length).toString());
+-      d7("receive: %s", message);
+-      if (this.keepAlive && this.sender) {
+-        this.sender.send(`crx-native-msg-${this.connectionId}`, message);
+-      } else {
+-        this.resolveResponse?.(message);
++      // [build patch] stdout chunks do not line up with native-messaging
++      // frames. Buffer them and parse every complete 4-byte LE
++      // length-prefixed frame, keeping any partial frame for the next chunk.
++      this.receiveBuffer = this.receiveBuffer.length ? Buffer.concat([this.receiveBuffer, data]) : data;
++      while (this.receiveBuffer.length >= 4) {
++        const length = this.receiveBuffer.readUInt32LE(0);
++        if (this.receiveBuffer.length < 4 + length) break;
++        const frame = this.receiveBuffer.subarray(4, 4 + length);
++        this.receiveBuffer = this.receiveBuffer.subarray(4 + length);
++        let message;
++        try {
++          message = JSON.parse(frame.toString("utf8"));
++        } catch (error) {
++          console.error(`[Extensions] native host ${this.application} sent invalid JSON (${length} bytes)`, error);
++          continue;
++        }
++        d7("receive: %s", message);
++        if (this.keepAlive && this.sender) {
++          try {
++            this.sender.send(`crx-native-msg-${this.connectionId}`, message);
++          } catch (error) {
++            console.warn(`[Extensions] native host ${this.application}: extension context is gone, closing port`, error);
++            this.destroy();
++            return;
++          }
++        } else {
++          const resolve = this.resolveResponse;
++          this.resolveResponse = void 0;
++          resolve?.(message);
++          // Chrome closes a one-shot (sendNativeMessage) host after its reply.
++          this.destroy();
++          return;
++        }
+       }
+     };
+     this.keepAlive = keepAlive;
+@@ -1828,30 +1855,45 @@ var NativeMessagingHost = class {
+       this.sender.ipc.on(`crx-native-msg-${connectionId}`, this.receiveExtensionMessage);
+     }
+     this.connectionId = connectionId;
++    this.application = application;
++    this.extensionId = extensionId;
+     this.ready = this.launch(application, extensionId);
+   }
+   destroy() {
+     this.connected = false;
++    this.destroyed = true;
+     if (this.process) {
+       this.process.kill();
+       this.process = void 0;
+     }
+     if (this.keepAlive && this.sender) {
+-      this.sender.ipc.off(`crx-native-msg-${this.connectionId}`, this.receiveExtensionMessage);
+-      this.sender.send(`crx-native-msg-${this.connectionId}-disconnect`);
++      try {
++        this.sender.ipc.off(`crx-native-msg-${this.connectionId}`, this.receiveExtensionMessage);
++        this.sender.send(`crx-native-msg-${this.connectionId}-disconnect`);
++      } catch {
++        // The extension context (service worker) may already be gone.
++      }
+     }
+     this.sender = void 0;
++    // [build patch] Never leave a sendNativeMessage caller waiting forever.
++    if (this.resolveResponse) {
++      const resolve = this.resolveResponse;
++      this.resolveResponse = void 0;
++      resolve(void 0);
++    }
+   }
+   async launch(application, extensionId) {
+     const config = await readNativeMessagingHostConfig(application);
+     if (!config) {
+       d7("launch: unable to find %s for %s", application, extensionId);
++      console.warn(`[Extensions] native host ${application} not found for ${extensionId}`);
+       this.destroy();
+       return;
+     }
+     const extensionUrl = `chrome-extension://${extensionId}/`;
+     if (!config.allowed_origins?.includes(extensionUrl)) {
+       d7("launch: %s not in allowed origins", extensionId);
++      console.warn(`[Extensions] native host ${application} does not allow ${extensionUrl}`);
+       this.destroy();
+       return;
+     }
+@@ -1863,24 +1905,35 @@ var NativeMessagingHost = class {
+       d7("launch: unable to find %s", config.path, error);
+     }
+     if (!isFile) {
++      console.warn(`[Extensions] native host ${application} executable missing: ${config.path}`);
+       this.destroy();
+       return;
+     }
++    if (this.destroyed) return;
+     d7("launch: spawning %s for %s", config.path, extensionId);
+     this.process = spawn2(config.path, [extensionUrl], {
+       shell: false
+     });
+-    this.process.stdout.on("data", this.receive);
+-    this.process.stderr.on("data", (data) => {
++    const child = this.process;
++    console.log(`[Extensions] native host spawn ${application} pid=${child.pid} ext=${extensionId} mode=${this.keepAlive ? "connectNative" : "sendNativeMessage"}`);
++    child.stdout.on("data", this.receive);
++    child.stderr.on("data", (data) => {
+       d7("stderr: %s", data.toString());
++      console.log(`[Extensions] native host ${application} stderr: ${data.toString().trimEnd()}`);
++    });
++    // A host that exits while we write must not crash the main process (EPIPE).
++    child.stdin.on("error", (err) => {
++      console.warn(`[Extensions] native host ${application} stdin error: ${err?.message || err}`);
+     });
+-    this.process.on("error", (err) => {
++    child.on("error", (err) => {
+       d7("error: %s", err);
++      console.warn(`[Extensions] native host ${application} error: ${err?.message || err}`);
+       this.destroy();
+     });
+-    this.process.on("exit", (code) => {
++    child.on("exit", (code, signal) => {
+       d7("exited %d", code);
+-      this.destroy();
++      console.log(`[Extensions] native host exit ${application} pid=${child.pid} code=${code} signal=${signal}`);
++      if (this.process === child) this.destroy();
+     });
+     this.connected = true;
+     if (this.pending && this.pending.length > 0) {
+@@ -1897,16 +1950,18 @@ var NativeMessagingHost = class {
+       d7("send: pending");
+       return;
+     }
+-    const message = JSON.stringify(json);
+-    const buffer = Buffer.alloc(4 + message.length);
+-    buffer.writeUInt32LE(message.length, 0);
+-    buffer.write(message, 4);
+-    this.process.stdin.write(buffer);
++    if (!this.process) return;
++    // [build patch] The length prefix counts UTF-8 bytes, not UTF-16 chars.
++    const payload = Buffer.from(JSON.stringify(json), "utf8");
++    const header = Buffer.alloc(4);
++    header.writeUInt32LE(payload.length, 0);
++    this.process.stdin.write(Buffer.concat([header, payload]));
+   }
+   sendAndReceive(message) {
+-    this.send(message);
++    if (this.destroyed) return Promise.resolve(void 0);
+     return new Promise((resolve) => {
+       this.resolveResponse = resolve;
++      this.send(message);
+     });
+   }
+ };

@@ -72,7 +72,7 @@ async function main(): Promise<void> {
         claude: true,
         codex: true,
         cursor: true,
-        gemini: true,
+        antigravity: true,
         opencode: true,
       },
       skipMetaController: false,

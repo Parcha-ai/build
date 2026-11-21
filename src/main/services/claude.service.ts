@@ -2,6 +2,8 @@ import { query, tool, createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk'
 import type { SDKMessage, SDKUserMessage, Query, SpawnedProcess, TerminalReason } from '@anthropic-ai/claude-agent-sdk';
 import type { ImageBlockParam, TextBlockParam } from '@anthropic-ai/sdk/resources';
 import { z } from 'zod';
+import { captainService } from './captain.service';
+import { CAPTAIN_MCP_SERVER_NAME, isCaptainSession } from '../../shared/utils/captain';
 import Store from 'electron-store';
 import { CachedStore } from '../cached-store';
 import { SessionMessageCacheStore } from '../session-message-cache-store';
@@ -53,6 +55,8 @@ import { openclawService } from './openclaw.service';
 import { getCursorCliService } from './cursor-cli.service';
 import { getCursorService } from './cursor.service';
 import { getGeminiService } from './gemini.service';
+import { getAntigravityService } from './antigravity.service';
+import { ANTIGRAVITY_FALLBACK_MODELS, isLegacyGeminiCliModel, migrateLegacyGeminiModel } from '../../shared/utils/antigravity';
 import { getOpenCodeService } from './opencode.service';
 import { getPrimeAgentService } from './prime-agent.service';
 import { autoRouterService } from './auto-router.service';
@@ -131,7 +135,7 @@ const ASSUMED_REMOTE_CLI_CAPABILITIES: RemoteCliCapabilities = {
   claude: true,
   codex: true,
   cursor: true,
-  gemini: true,
+  antigravity: true,
   opencode: true,
   prime: true,
 };
@@ -153,7 +157,7 @@ const CLI_HARNESS_CONTEXT_LIMITS: Partial<Record<Harness, HarnessContextLimits>>
     maxProjectContextFiles: 16,
     maxFinalChars: 90000,
   },
-  gemini: {
+  antigravity: {
     maxConversationChars: 80000,
     maxProjectContextChars: 40000,
     maxProjectContextFiles: 18,
@@ -816,26 +820,34 @@ export class ClaudeService {
     const models: Array<{ id: string; name: string; description: string }> = [
       { id: 'auto', name: 'Auto Build', description: 'Harness orchestration — picks the lead model, helper handoffs, and shared context per task' },
       { id: PARABLE_MODE_ID, name: 'Parable', description: 'Claude Code meta-harness — plans, casts executors, verifies, and reviews' },
-      { id: 'claude-sonnet-5', name: 'Sonnet 5', description: 'Latest Claude Sonnet - strong coding and agentic work with Sonnet-tier speed' },
-      { id: 'claude-fable-5', name: 'Fable 5', description: 'Most capable Claude model - best for demanding coding and long-horizon agentic work' },
-      { id: 'claude-opus-5', name: 'Opus 5', description: 'Latest Claude Opus - deep reasoning for complex coding and long-running agents' },
-      { id: 'claude-opus-4-8', name: 'Opus 4.8', description: 'Previous generation Opus for complex tasks' },
-      { id: 'claude-opus-4-7', name: 'Opus 4.7', description: 'Highly capable model' },
-      { id: 'claude-opus-4-6', name: 'Opus 4.6', description: 'Highly capable model' },
-      { id: 'claude-opus-4-5-20251101', name: 'Opus 4.5', description: 'Previous generation Opus' },
-      { id: 'claude-sonnet-4-6', name: 'Sonnet 4.6', description: 'Latest Sonnet - excellent balance of speed and capability' },
-      { id: 'claude-sonnet-4-5-20250929', name: 'Sonnet 4.5', description: 'Balanced performance and speed' },
-      { id: 'claude-sonnet-4-20250514', name: 'Sonnet 4', description: 'Fast and capable' },
-      { id: 'claude-haiku-4-5-20251001', name: 'Haiku 4.5', description: 'Fastest model - best for simple tasks' },
+      // Current Claude generation first (Nov 2026). All four: 1M context, 128K output,
+      // effort low→max, adaptive thinking (never send thinking: disabled to Fable/Opus 5.5).
+      { id: 'claude-fable-5-2', name: 'Fable 5.2', description: 'Most capable Claude model - demanding reasoning and long-horizon agentic work ($8/$40)' },
+      { id: 'claude-opus-5-5', name: 'Opus 5.5', description: 'Latest Claude Opus - deep reasoning for complex coding and long-running agents ($4/$20)' },
+      { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', description: 'Latest Claude Sonnet - fast, strong everyday coding and agentic work ($2/$10)' },
+      { id: 'claude-haiku-5-5', name: 'Haiku 5.5', description: 'Latest Claude Haiku - fastest and cheapest, 1M context ($0.10/$0.50)' },
+      // Previous generations still served.
+      { id: 'claude-fable-5', name: 'Fable 5', description: 'Previous generation Fable' },
+      { id: 'claude-opus-5', name: 'Opus 5', description: 'Previous generation Opus' },
+      { id: 'claude-sonnet-5', name: 'Sonnet 5', description: 'Previous generation Sonnet' },
+      { id: 'claude-opus-4-8', name: 'Opus 4.8', description: 'Opus 4 series - complex tasks' },
+      { id: 'claude-opus-4-7', name: 'Opus 4.7', description: 'Opus 4 series' },
+      { id: 'claude-opus-4-6', name: 'Opus 4.6', description: 'Opus 4 series' },
+      { id: 'claude-opus-4-5-20251101', name: 'Opus 4.5', description: 'Legacy Opus' },
+      { id: 'claude-sonnet-4-6', name: 'Sonnet 4.6', description: 'Sonnet 4 series' },
+      { id: 'claude-haiku-4-5-20251001', name: 'Haiku 4.5', description: 'Previous generation Haiku (200K context)' },
       { id: ZAI_GLM_CLAUDE_MODEL_PICKER_ID, name: 'GLM 5.2 [1M] (Claude Code)', description: 'Z.AI GLM-5.2 via Claude Code Anthropic-compatible endpoint' },
-      { id: 'codex:gpt-5.6-sol', name: 'GPT-5.6 Sol (Codex)', description: 'OpenAI flagship — hardest problems, complex coding, deep reasoning' },
-      { id: 'codex:gpt-5.6-terra', name: 'GPT-5.6 Terra (Codex)', description: 'OpenAI balanced — competitive capability at lower cost' },
-      { id: 'codex:gpt-5.6-luna', name: 'GPT-5.6 Luna (Codex)', description: 'OpenAI fast — speed-optimised, most cost-efficient' },
-      { id: 'codex:gpt-5.5', name: 'GPT-5.5 (Codex)', description: 'OpenAI previous flagship — best for complex coding tasks' },
-      { id: 'codex:gpt-5.4', name: 'GPT-5.4 (Codex)', description: 'OpenAI previous generation — best for complex coding tasks' },
-      { id: 'codex:gpt-5.4-mini', name: 'GPT-5.4 Mini (Codex)', description: 'OpenAI fast — good balance of speed and capability' },
-      { id: 'codex:gpt-5.3-codex', name: 'GPT-5.3 Codex (Codex)', description: 'OpenAI coding-optimised — purpose-built for agents' },
-      { id: 'codex:o3', name: 'o3 (Codex)', description: 'OpenAI o3 — deep reasoning model' },
+      // Codex catalog (codex-cli 0.171). Sol is Codex's default; Astra is the flagship.
+      { id: 'codex:gpt-6.2-astra', name: 'GPT-6.2 Astra (Codex)', description: 'OpenAI flagship — most capable for complex coding and professional work ($8/$40)' },
+      { id: 'codex:gpt-6.2-sol', name: 'GPT-6.2 Sol (Codex)', description: 'OpenAI go-to coding model — Codex default ($2/$10)' },
+      { id: 'codex:gpt-6.1-terra', name: 'GPT-6.1 Terra (Codex)', description: 'OpenAI efficient — strong visual understanding and computer use ($1/$5)' },
+      { id: 'codex:gpt-6-luna', name: 'GPT-6 Luna (Codex)', description: 'OpenAI fast and affordable — easier tasks ($0.10/$0.50)' },
+      { id: 'codex:gpt-6.1-sol', name: 'GPT-6.1 Sol (Codex)', description: 'OpenAI previous generation Sol' },
+      { id: 'codex:gpt-6-astra', name: 'GPT-6 Astra (Codex)', description: 'OpenAI previous generation flagship' },
+      { id: 'codex:gpt-6-sol', name: 'GPT-6 Sol (Codex)', description: 'OpenAI legacy Sol' },
+      { id: 'codex:gpt-5.6-sol', name: 'GPT-5.6 Sol (Codex)', description: 'OpenAI legacy coding model' },
+      { id: 'codex:gpt-5.6-terra', name: 'GPT-5.6 Terra (Codex)', description: 'OpenAI legacy balanced model' },
+      { id: 'codex:gpt-5.6-luna', name: 'GPT-5.6 Luna (Codex)', description: 'OpenAI legacy fast model' },
       { id: ZAI_GLM_CODEX_MODEL_PICKER_ID, name: 'GLM 5.2 (Codex)', description: 'Z.AI GLM-5.2 via Codex CLI OpenAI-compatible endpoint' },
       { id: 'prime:default', name: 'Prime Agent', description: 'Self-improving RLM harness with persistent sessions and native subagents' },
     ];
@@ -896,12 +908,20 @@ export class ClaudeService {
       );
     }
 
-    // Gemini models via CLI — always show, CLI uses GEMINI_API_KEY env var or settings
-    models.push(
-      { id: 'gemini:gemini-3.5-flash', name: 'Gemini 3.5 Flash', description: 'Latest Gemini — 4x faster, frontier-level coding & agents' },
-      { id: 'gemini:gemini-2.5-pro', name: 'Gemini 2.5 Pro', description: 'Google Gemini 2.5 Pro via CLI' },
-      { id: 'gemini:gemini-2.5-flash', name: 'Gemini 2.5 Flash', description: 'Google Gemini 2.5 Flash via CLI' },
-    );
+    // Google models via Antigravity CLI (replaced the Gemini CLI harness, Nov 2026).
+    // The live list comes from the signed-in `agy models`; until then (or if the
+    // probe fails) show the documented catalogue so the harness stays pickable.
+    // Never block the picker on the CLI: use the cached listing and refresh it
+    // in the background (`agy models` is a network call).
+    const antigravityService = getAntigravityService();
+    const antigravityListing = antigravityService.getCachedModelListing();
+    void antigravityService.listModels().catch(() => undefined);
+    const antigravityModels = antigravityListing?.models?.length
+      ? antigravityListing.models
+      : ANTIGRAVITY_FALLBACK_MODELS;
+    for (const entry of antigravityModels) {
+      models.push({ id: entry.id, name: entry.name, description: entry.description });
+    }
 
     return models;
   }
@@ -911,6 +931,7 @@ export class ClaudeService {
    */
   private supportsComputerUse(model: string): boolean {
     const supportedModels = [
+      'claude-haiku-5',
       'claude-sonnet-5',
       'claude-fable-5',
       'claude-opus-5',
@@ -932,7 +953,9 @@ export class ClaudeService {
    */
   private getComputerUseBetaHeader(model: string): string {
     // Current Claude 4.5+ and Claude 5 models use the November 2025 computer-use contract.
-    if (model.includes('sonnet-5') || model.includes('fable-5') || model.includes('opus-5') || model.includes('opus-4-8') || model.includes('opus-4-7') || model.includes('opus-4-6') || model.includes('opus-4-5') || model.includes('sonnet-4-6')) {
+    // NOTE: Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5 reject computer_20251124 on the
+    // Claude API; they need computer_toolset_20260801 if this path is ever wired up.
+    if (model.includes('haiku-5') || model.includes('sonnet-5') || model.includes('fable-5') || model.includes('opus-5') || model.includes('opus-4-8') || model.includes('opus-4-7') || model.includes('opus-4-6') || model.includes('opus-4-5') || model.includes('sonnet-4-6')) {
       return 'computer-use-2025-11-24';
     }
     // Other models use older beta version
@@ -1507,7 +1530,9 @@ Read or source that file if you need the actual values. Do not print secret valu
   private getHarnessFromModel(model: string): Harness {
     if (model.startsWith('codex:')) return 'codex';
     if (model.startsWith('cursor:')) return 'cursor';
-    if (model.startsWith('gemini:')) return 'gemini';
+    if (model.startsWith('antigravity:')) return 'antigravity';
+    // Retired Gemini CLI ids run on Antigravity.
+    if (model.startsWith('gemini:')) return 'antigravity';
     if (model.startsWith('opencode:')) return 'opencode';
     if (model.startsWith('prime:')) return 'prime';
     if (model.startsWith('custom:')) return 'custom';
@@ -2026,6 +2051,7 @@ Read or source that file if you need the actual values. Do not print secret valu
   private getContextWindowSize(model?: string): number {
     const currentModel = model || '';
     const hasLargeContext = currentModel.includes('fable-5')
+      || currentModel.includes('haiku-5')
       || currentModel.includes('sonnet-5')
       || currentModel.includes('opus-5')
       || currentModel.includes('opus-4-8')
@@ -2853,11 +2879,12 @@ ${leadContent.slice(0, leadContextLimit)}
         return;
       }
 
-      if (stageHarness === 'gemini') {
-        const geminiService = getGeminiService();
+      if (stageHarness === 'antigravity') {
+        // Auto Build stages are one-shot helpers: no native conversation resume.
         const fullPrompt = context ? `${context}\n\n${prompt}` : prompt;
         const workDir = session.worktreePath || session.repoPath || session.sshConfig?.remoteWorkdir || projectPath;
-        for await (const event of geminiService.streamMessage(sessionId, fullPrompt, workDir, stage.model, session.sshConfig, stagePolicy)) {
+        const stageModel = migrateLegacyGeminiModel(stage.model);
+        for await (const event of getAntigravityService().streamMessage(sessionId, fullPrompt, workDir, stageModel, session.sshConfig, stagePolicy)) {
           if (this.isQueryCancelled(sessionId, abortSignal)) return;
           if (event.type === 'text_delta') {
             emittedStageContent += event.content || '';
@@ -5856,6 +5883,7 @@ ${bundledPlaybook}`;
       getCursorService().cancel(sessionId);
       getCursorCliService().cancel(sessionId);
       getGeminiService().cancel(sessionId);
+      getAntigravityService().cancel(sessionId);
       getOpenCodeService().cancel(sessionId);
     }
     this.activeParentBlockingTasks.delete(sessionId);
@@ -5926,7 +5954,14 @@ ${bundledPlaybook}`;
       sshService.invalidateTranscriptCache(sdkSessionId || sessionId);
     }
 
-    let selectedModel = model;
+    // Retired Gemini CLI selections (`gemini:*`) continue on Antigravity.
+    // A project Captain never goes through Auto Build routing: it runs on the
+    // model picked in its chat, else the project's captainModel.
+    const captainDefaultModel = captainService.modelFor(session);
+    if (captainDefaultModel && (!model || model === 'auto')) {
+      model = session.model && session.model !== 'auto' ? session.model : captainDefaultModel;
+    }
+    let selectedModel = migrateLegacyGeminiModel(model);
     let selectionMode: 'auto' | 'manual' | 'default' = model === 'auto' ? 'auto' : model ? 'manual' : 'default';
     let selectionSource: 'request' | 'session' | 'default' = model ? 'request' : 'default';
     let effectivePermissionMode = permissionMode;
@@ -6323,8 +6358,8 @@ ${bundledPlaybook}`;
               const fallbackModel = [
                 routerConfig.fallbackModel,
                 tierFallbackModel,
+                'claude-sonnet-5-5',
                 'claude-sonnet-5',
-                'claude-sonnet-4-6',
               ].find((candidate): candidate is string => (
                 typeof candidate === 'string' && candidate.startsWith('claude-')
               ));
@@ -6371,12 +6406,29 @@ ${bundledPlaybook}`;
 
         } catch (e) {
           console.warn('[Claude Service] Auto Build router failed, falling back to Sonnet:', e);
-          selectedModel = 'claude-sonnet-4-6';
+          selectedModel = 'claude-sonnet-5-5';
           selectionMode = 'default';
           selectionSource = 'default';
         }
       }
-      selectedModel = selectedModel || 'claude-sonnet-4-6';
+      selectedModel = selectedModel || 'claude-sonnet-5-5';
+
+      // Captains on harnesses without Build's in-process MCP tools get their
+      // role prompt plus a fresh project status snapshot on every turn.
+      if (captainDefaultModel && this.getHarnessFromModel(selectedModel) !== 'claude') {
+        try {
+          const captainPrompt = captainService.systemPromptFor(session, false);
+          const snapshot = await captainService.snapshotFor(sessionId);
+          if (captainPrompt || snapshot) {
+            userMessage = [captainPrompt && `<captain_role>\n${captainPrompt}\n</captain_role>`, snapshot, userMessage]
+              .filter(Boolean)
+              .join('\n\n');
+            console.log(`[Captain] Injected status snapshot into ${this.getHarnessFromModel(selectedModel)} captain turn for ${sessionId.substring(0, 8)}`);
+          }
+        } catch (error) {
+          console.warn('[Captain] Could not build status snapshot:', error);
+        }
+      }
 
       // Auto Router owns prose intent classification. Once it selects the PR
       // category, load the installed project workflow instead of maintaining a
@@ -6734,37 +6786,80 @@ ${bundledPlaybook}`;
         return;
       }
 
-      // Route to Gemini CLI for gemini:* models
-      if (selectedModel?.startsWith('gemini:')) {
-        const geminiService = getGeminiService();
+      // Route to Antigravity CLI for antigravity:* models (and retired gemini:* ids).
+      if (selectedModel?.startsWith('antigravity:') || isLegacyGeminiCliModel(selectedModel)) {
+        const antigravityService = getAntigravityService();
+        const antigravityModel = migrateLegacyGeminiModel(selectedModel);
         const workDir = session.worktreePath || session.repoPath || session.sshConfig?.remoteWorkdir || process.cwd();
 
-        // Only build cross-harness context if Claude transcript has messages.
-        let geminiContext = '';
-        try {
-          geminiContext = await this.buildUnifiedContextForHarness(
+        // Resume agy's native conversation only if the previous assistant turn
+        // was also Antigravity; otherwise start fresh with Build's handoff context
+        // so it sees what other harnesses did meanwhile.
+        let conversationId = antigravityService.getConversationId(sessionId);
+        if (conversationId) {
+          const lastHarness = await this.resolveLastAssistantHarness(
             sessionId,
-            session,
-            'gemini',
             normalizedSupplementalMessages,
-            workDir,
-            autoOrchestrationContext,
             prefetchedRoutingMessages,
           );
-          if (geminiContext) {
-            console.log(`[Claude Service] Gemini unified harness context: ${geminiContext.length} chars`);
+          if (shouldResetNativeHarnessThread('antigravity', lastHarness, pendingHarnessSwitch)) {
+            console.log(`[Claude Service] Last turn was ${lastHarness}, not Antigravity — starting a fresh agy conversation with context`);
+            antigravityService.clearConversationId(sessionId);
+            conversationId = undefined;
           }
-        } catch (e) {
-          console.warn('[Claude Service] Could not load messages for Gemini context:', e);
         }
 
-        const effectiveGeminiContext = ensureCascadeContext(geminiContext);
-        const baseGeminiMessage = effectiveGeminiContext ? `${effectiveGeminiContext}\n\n${userMessage}` : userMessage;
-        const { message: fullMessage, cleanup: geminiCleanup } = await this.prepareCliAttachments(sessionId, baseGeminiMessage, workDir, attachments, session.sshConfig);
+        const buildFreshPrompt = async (): Promise<string> => {
+          let antigravityContext = '';
+          try {
+            antigravityContext = await this.buildUnifiedContextForHarness(
+              sessionId,
+              session,
+              'antigravity',
+              normalizedSupplementalMessages,
+              workDir,
+              autoOrchestrationContext,
+              prefetchedRoutingMessages,
+            );
+            if (antigravityContext) {
+              console.log(`[Claude Service] Antigravity unified harness context: ${antigravityContext.length} chars`);
+            }
+          } catch (e) {
+            console.warn('[Claude Service] Could not load messages for Antigravity context:', e);
+          }
+          const effectiveContext = ensureCascadeContext(antigravityContext);
+          return effectiveContext ? `${effectiveContext}\n\n${userMessage}` : userMessage;
+        };
+
+        let baseAntigravityMessage: string;
+        if (conversationId) {
+          console.log(`[Claude Service] Antigravity resuming conversation ${conversationId} for session ${sessionId.substring(0, 8)}`);
+          const cascadeOnly = ensureCascadeContext('');
+          baseAntigravityMessage = cascadeOnly ? `${cascadeOnly}\n\n${userMessage}` : userMessage;
+        } else {
+          baseAntigravityMessage = await buildFreshPrompt();
+        }
+        const { message: fullMessage, cleanup: antigravityCleanup } = await this.prepareCliAttachments(sessionId, baseAntigravityMessage, workDir, attachments, session.sshConfig);
+        let freshRetryCleanup: (() => Promise<void>) | undefined;
         try {
-          const geminiEvents = geminiService.streamMessage(sessionId, fullMessage, workDir, selectedModel, session.sshConfig, leadHarnessPolicy) as AsyncIterable<StreamEvent>;
+          const antigravityEvents = antigravityService.streamMessage(
+            sessionId,
+            fullMessage,
+            workDir,
+            antigravityModel,
+            session.sshConfig,
+            leadHarnessPolicy,
+            {
+              conversationId,
+              buildFreshPrompt: async () => {
+                const prepared = await this.prepareCliAttachments(sessionId, await buildFreshPrompt(), workDir, attachments, session.sshConfig);
+                freshRetryCleanup = prepared.cleanup;
+                return prepared.message;
+              },
+            },
+          ) as AsyncIterable<StreamEvent>;
           for await (const event of this.streamLeadWithAutoBuildStages(
-            geminiEvents,
+            antigravityEvents,
             sessionId,
             session,
             autoOrchestrationPlan,
@@ -6774,14 +6869,15 @@ ${bundledPlaybook}`;
             autoOrchestrationContext,
             sdkPermissionMode,
             secureEnvContext,
-            selectedModel,
+            antigravityModel,
             abortController.signal,
             autoRoutedDomain,
           )) {
             yield event;
           }
         } finally {
-          await geminiCleanup();
+          await antigravityCleanup();
+          await freshRetryCleanup?.();
         }
         return;
       }
@@ -7440,6 +7536,31 @@ ${bundledPlaybook}`;
         console.log('[Claude Service] Design MCP tool enabled (local session)');
       }
 
+      // Project Captain: build-captain tools scoped to its project, served from
+      // a 127.0.0.1 HTTP MCP endpoint in Build's main process (reverse-tunnelled
+      // for SSH captains, the DesignMode bridge pattern). If that fails, fall
+      // back to a status snapshot in the system prompt.
+      let captainSnapshotFallback: string | undefined;
+      let captainHasTools = false;
+      if (captainService.modelFor(session)) {
+        try {
+          // Always the HTTP endpoint (not createSdkMcpServer): in-process SDK
+          // servers are dropped before Claude Code's initialize in this build
+          // (claudette-design/build-browser report absent at init too), while
+          // HTTP MCP works the same locally and, reverse-tunnelled, over SSH.
+          const captainPort = await captainService.ensureHttpEndpoint(sessionId);
+          if (session.sshConfig) {
+            await sshService.setupReverseTunnel(sessionId, session.sshConfig, captainPort);
+          }
+          mcpServersConfig[CAPTAIN_MCP_SERVER_NAME] = { type: 'http', url: `http://127.0.0.1:${captainPort}/mcp` };
+          captainHasTools = true;
+          console.log(`[Captain] build-captain tools enabled for ${sessionId.substring(0, 8)} (${session.sshConfig ? 'SSH bridge' : 'local'})`);
+        } catch (error) {
+          console.warn('[Captain] build-captain tools unavailable; falling back to status snapshot:', error);
+          captainSnapshotFallback = (await captainService.snapshotFor(sessionId).catch(() => null)) || undefined;
+        }
+      }
+
       // Browser tools are still conditional for SSH sessions to avoid loading
       // browser automation when the session has never used the browser panel.
       const sessionHasBrowserHistory = session.sshConfig ? !!(session as any).lastBrowserUrl : true;
@@ -7827,10 +7948,10 @@ Begin by creating the task structure now.
           // their separate purposes so Claude can select the requested flow.
           // Use computed model — resolve custom:* IDs to actual API model names
           model: this.resolveCustomModelId(selectedModel),
-          // 1M context is native for Sonnet 5, Fable 5, Opus 5, Opus 4.6, and Sonnet 4.6.
+          // 1M context is native for Haiku 5.5, Sonnet 5/5.5, Fable 5.x, Opus 5/5.5, Opus 4.6, and Sonnet 4.6.
           // Legacy models (Sonnet 4.5, Sonnet 4) still need the beta until Apr 30 2026
           // Skip betas for Foundry and third-party Claude-compatible proxies.
-          ...(!settings.foundryEnabled && !selectedModel.startsWith('custom:') && !selectedModel.includes('sonnet-5') && !selectedModel.includes('fable-5') && !selectedModel.includes('opus-5') && !selectedModel.includes('opus-4-6') && !selectedModel.includes('sonnet-4-6')
+          ...(!settings.foundryEnabled && !selectedModel.startsWith('custom:') && !selectedModel.includes('sonnet-5') && !selectedModel.includes('haiku-5') && !selectedModel.includes('fable-5') && !selectedModel.includes('opus-5') && !selectedModel.includes('opus-4-6') && !selectedModel.includes('sonnet-4-6')
             ? { betas: ['context-1m-2025-08-07' as const] }
             : {}),
           ...(claudePolicy?.thinking ? { thinking: claudePolicy.thinking } : {}),
@@ -7843,15 +7964,19 @@ Begin by creating the task structure now.
           systemPrompt: {
             type: 'preset',
             preset: 'claude_code',
-            append: this.buildSystemPromptAppend(
-              session,
-              memoriesPrompt,
-              gstackMode,
-              secureEnvContext,
-              supplementalConversationContext,
-              autoOrchestrationContext,
-              supplementalConversationContextLabel,
-            ),
+            append: [
+              this.buildSystemPromptAppend(
+                session,
+                memoriesPrompt,
+                gstackMode,
+                secureEnvContext,
+                supplementalConversationContext,
+                autoOrchestrationContext,
+                supplementalConversationContextLabel,
+              ),
+              captainService.systemPromptFor(session, captainHasTools),
+              captainSnapshotFallback,
+            ].filter(Boolean).join('\n\n'),
           },
           // Enable CLAUDE.md and Skills from both user (~/.claude/) and project (.claude/)
           // Skills are discovered automatically by the SDK from these filesystem locations
@@ -8304,6 +8429,12 @@ Begin by creating the task structure now.
             const subtype = (msg as any).subtype;
             if (subtype && subtype !== 'status' && !NOISY_SDK_SYSTEM_SUBTYPES.has(subtype)) {
               console.log('[Claude SDK] System message subtype:', subtype, JSON.stringify(msg).slice(0, 300));
+              if (subtype === 'init' && captainService.modelFor(session)) {
+                const initMsg = msg as { tools?: string[]; mcp_servers?: Array<{ name: string; status: string }> };
+                const captainServer = initMsg.mcp_servers?.find((server) => server.name === CAPTAIN_MCP_SERVER_NAME);
+                const captainTools = (initMsg.tools || []).filter((name) => name.startsWith(`mcp__${CAPTAIN_MCP_SERVER_NAME}__`));
+                console.log(`[Captain] init: ${CAPTAIN_MCP_SERVER_NAME} status=${captainServer?.status || 'absent'} tools=${captainTools.join(',') || 'none'} servers=${(initMsg.mcp_servers || []).filter((server) => !server.name.startsWith('claude.ai')).map((server) => `${server.name}:${server.status}`).join(',')} mcpTools=${(initMsg.tools || []).filter((name) => name.startsWith('mcp__') && !name.startsWith('mcp__claude_ai')).length}`);
+              }
             } else if (STREAM_DEBUG && subtype) {
               console.log('[Claude SDK] System message subtype:', subtype, JSON.stringify(msg).slice(0, 300));
             }
@@ -8419,7 +8550,8 @@ Begin by creating the task structure now.
               (async () => {
                 try {
                   const currentSession = this.sessionStore.get(`sessions.${sessionId}`) as Session | undefined;
-                  if (hasExistingSessionTitle(sessionId, currentSession)) {
+                  // A project Captain keeps its "Captain · <project>" name.
+                  if (hasExistingSessionTitle(sessionId, currentSession) || isCaptainSession(currentSession)) {
                     return;
                   }
                   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -8922,7 +9054,7 @@ Begin by creating the task structure now.
                 + (successResult.usage.cache_creation_input_tokens || 0)
                 + (successResult.usage.cache_read_input_tokens || 0);
               const outputTokens = successResult.usage.output_tokens || 0;
-              const currentModel = successResult.model || selectedModel || 'claude-opus-4-6';
+              const currentModel = successResult.model || selectedModel || 'claude-opus-5-5';
               const contextWindowSize = this.getContextWindowSize(currentModel);
 
               const attemptedResumeSessionId = effectiveForkFromSdkSessionId || effectiveSdkSessionId;
@@ -9458,11 +9590,14 @@ Begin by creating the task structure now.
         return;
       }
 
-      if (bridgeCommand === 'cursor' || bridgeCommand === 'gemini' || bridgeCommand === 'opencode' || bridgeCommand === 'prime-agent') {
+      if (bridgeCommand === 'cursor' || bridgeCommand === 'gemini' || bridgeCommand === 'agy' || bridgeCommand === 'opencode' || bridgeCommand === 'prime-agent') {
         const recoveredEvents: AsyncIterable<StreamEvent> = bridgeCommand === 'cursor'
           ? getCursorCliService().replayDetachedAsChat(sessionId, attached.process, session.model) as AsyncIterable<StreamEvent>
           : bridgeCommand === 'gemini'
+            // In-flight job started by the retired Gemini CLI harness.
             ? getGeminiService().replayDetachedAsChat(sessionId, attached.process, session.model) as AsyncIterable<StreamEvent>
+            : bridgeCommand === 'agy'
+              ? getAntigravityService().replayDetachedAsChat(sessionId, attached.process, session.model) as AsyncIterable<StreamEvent>
             : bridgeCommand === 'opencode'
               ? getOpenCodeService().replayDetachedAsChat(sessionId, attached.process, session.model) as AsyncIterable<StreamEvent>
               : getPrimeAgentService().replayDetachedAsChat(sessionId, attached.process, session.model, session.sshConfig) as AsyncIterable<StreamEvent>;
@@ -9475,7 +9610,7 @@ Begin by creating the task structure now.
           await sshService.signalDetachedBridgeJobStdinEof(sessionId, session.sshConfig, attachedJobDir);
           await sshService.markDetachedBridgeJobRecovered(sessionId, session.sshConfig, attachedJobDir);
         } else if (!recoveredCompletely) {
-          const label = bridgeCommand === 'cursor' ? 'Cursor' : bridgeCommand === 'gemini' ? 'Gemini' : bridgeCommand === 'opencode' ? 'OpenCode' : 'Prime Agent';
+          const label = bridgeCommand === 'cursor' ? 'Cursor' : bridgeCommand === 'gemini' ? 'Gemini' : bridgeCommand === 'agy' ? 'Antigravity' : bridgeCommand === 'opencode' ? 'OpenCode' : 'Prime Agent';
           yield { type: 'error', error: `Recovered remote ${label} turn ended without a result.` };
         }
         return;
@@ -9542,7 +9677,7 @@ Begin by creating the task structure now.
         return true;
       };
 
-      let selectedModel = model || session.model || 'claude-sonnet-4-6';
+      let selectedModel = model || session.model || 'claude-sonnet-5-5';
       let fullContent = '';
       const toolCalls: ToolCall[] = [];
       const contentBlocks: ContentBlock[] = [];
@@ -9888,7 +10023,7 @@ Begin by creating the task structure now.
                 + (resultMsg.usage.cache_creation_input_tokens || 0)
                 + (resultMsg.usage.cache_read_input_tokens || 0);
               const outputTokens = resultMsg.usage.output_tokens || 0;
-              const currentModel = resultMsg.model || selectedModel || 'claude-sonnet-4-6';
+              const currentModel = resultMsg.model || selectedModel || 'claude-sonnet-5-5';
               const contextWindowSize = this.getContextWindowSize(currentModel);
               // Context occupancy from the last single API call, not the
               // cumulative turn usage (see live stream loop).
@@ -10400,6 +10535,7 @@ Begin by creating the task structure now.
     getCursorService().cancel(sessionId);
     getCursorCliService().cancel(sessionId);
     getGeminiService().cancel(sessionId);
+    getAntigravityService().cancel(sessionId);
     getOpenCodeService().cancel(sessionId);
     getPrimeAgentService().cancel(sessionId);
 
@@ -10699,6 +10835,19 @@ Begin by creating the task structure now.
    */
   hasActiveQuery(sessionId: string): boolean {
     return this.getActiveQueryState(sessionId).active;
+  }
+
+  /** Permission/question currently blocking a session on the user (Captain tools). */
+  getPendingInteraction(sessionId: string): { permissionTool?: string; question: boolean } {
+    let permissionTool: string | undefined;
+    for (const pending of this.pendingPermissions.values()) {
+      if (pending.sessionId === sessionId) { permissionTool = pending.toolName || 'tool'; break; }
+    }
+    let question = false;
+    for (const pending of this.pendingQuestions.values()) {
+      if (pending.sessionId === sessionId) { question = true; break; }
+    }
+    return { ...(permissionTool ? { permissionTool } : {}), question };
   }
 
   /**

@@ -276,7 +276,7 @@ export interface HistoricalImportSummary {
   skippedFiles: number;
 }
 
-const BASELINE_MODEL = 'codex:gpt-5.6-sol';
+const BASELINE_MODEL = 'codex:gpt-6.2-sol';
 const POSTHOG_DEFAULT_HOST = 'https://us.i.posthog.com';
 const SANITIZATION_VERSION = 'routing-intent-v1';
 const SANITIZED_PROMPT_CHAR_LIMIT = 4_000;
@@ -290,6 +290,8 @@ const DEFAULT_TIER: UsageTierConfig = {
 function harnessFromModel(model: string): Harness {
   if (model.startsWith('codex:')) return 'codex';
   if (model.startsWith('cursor:')) return 'cursor';
+  if (model.startsWith('antigravity:')) return 'antigravity';
+  // Historical turns from the retired Gemini CLI harness.
   if (model.startsWith('gemini:')) return 'gemini';
   if (model.startsWith('opencode:')) return 'opencode';
   if (model.startsWith('prime:')) return 'prime';
@@ -333,7 +335,7 @@ function extractAssistantText(content: unknown): string {
 }
 
 function normalizeModelForAnalytics(model: string | undefined): string {
-  if (!model) return 'claude-opus-5';
+  if (!model) return 'claude-opus-5-5';
   if (model.startsWith('claude-') || model.includes(':')) return model;
   return model;
 }
@@ -377,13 +379,13 @@ function inferOverrideModelFromUserMessage(message: string): string | undefined 
     return /\b(codex|openai)\b/.test(lower) ? 'codex:glm-5.2' : 'custom:zai-glm-5.2';
   }
   if (/\b(cursor|cursor agent|composer)\b/.test(lower)) return 'cursor:composer-2.5';
-  if (/\b(codex|openai)\b/.test(lower)) return 'codex:gpt-5.6-sol';
-  if (/\b(gemini)\b/.test(lower)) return 'gemini:gemini-3.5-flash';
+  if (/\b(codex|openai)\b/.test(lower)) return 'codex:gpt-6.2-sol';
+  if (/\b(antigravity|agy|gemini)\b/.test(lower)) return 'antigravity:gemini-4-neon-high';
   if (/\b(opencode|deepseek)\b/.test(lower)) return 'opencode:deepseek-v4-pro';
-  if (/\b(fable)\b/.test(lower)) return 'claude-fable-5';
-  if (/\b(haiku)\b/.test(lower)) return 'claude-haiku-4-5';
-  if (/\b(sonnet)\b/.test(lower)) return 'claude-sonnet-5';
-  if (/\b(opus)\b/.test(lower)) return 'claude-opus-5';
+  if (/\b(fable)\b/.test(lower)) return 'claude-fable-5-2';
+  if (/\b(haiku)\b/.test(lower)) return 'claude-haiku-5-5';
+  if (/\b(sonnet)\b/.test(lower)) return 'claude-sonnet-5-5';
+  if (/\b(opus)\b/.test(lower)) return 'claude-opus-5-5';
   return undefined;
 }
 

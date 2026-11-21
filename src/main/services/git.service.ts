@@ -5,8 +5,8 @@ import { execFile } from 'child_process';
 import Store from 'electron-store';
 import { CachedStore } from '../cached-store';
 import { getSessionStoreName } from '../store-names';
-import type { Commit, Branch, FileChange, PullRequestStatus, Session } from '../../shared/types';
-import { parsePullRequestStatus } from '../../shared/utils/pull-request-status';
+import type { BoardPullRequest, Commit, Branch, FileChange, PullRequestStatus, Session } from '../../shared/types';
+import { parseBoardPullRequest, parsePullRequestStatus } from '../../shared/utils/pull-request-status';
 
 const PULL_REQUEST_JSON_FIELDS = [
   'number',
@@ -19,6 +19,8 @@ const PULL_REQUEST_JSON_FIELDS = [
   'statusCheckRollup',
   'updatedAt',
 ].join(',');
+
+const BOARD_PULL_REQUEST_JSON_FIELDS = `${PULL_REQUEST_JSON_FIELDS},state,mergedAt,closedAt`;
 
 interface BranchWatcher {
   watcher: fs.FSWatcher;
@@ -219,6 +221,54 @@ export class GitService {
     });
 
     return parsePullRequestStatus(output);
+  }
+
+  /**
+   * Software Factory lookup: the branch's most recent PR in ANY state
+   * (open / merged / closed). Resolves null when the branch has no PR and
+   * rejects when gh itself fails (missing, unauthenticated, no remote).
+   */
+  async getPullRequestAnyStateForRepository(
+    branch: string,
+    options: { worktreePath?: string; repository?: string } = {},
+  ): Promise<BoardPullRequest | null> {
+    const { worktreePath, repository } = options;
+    if (!worktreePath && !repository) return null;
+    const output = await new Promise<string>((resolve, reject) => {
+      execFile(
+        'gh',
+        [
+          'pr', 'list',
+          '--head', branch,
+          '--state', 'all',
+          '--limit', '1',
+          '--json', BOARD_PULL_REQUEST_JSON_FIELDS,
+          ...(repository ? ['--repo', repository] : []),
+        ],
+        { cwd: worktreePath, encoding: 'utf8', timeout: 15_000, maxBuffer: 2 * 1024 * 1024 },
+        (error, stdout) => {
+          if (error) reject(error);
+          else resolve(stdout);
+        },
+      );
+    });
+    return parseBoardPullRequest(output);
+  }
+
+  /** Current branch of a local worktree, or null when it is not a git checkout. */
+  async getLocalBranch(worktreePath: string): Promise<string | null> {
+    if (!worktreePath || !fs.existsSync(worktreePath)) return null;
+    return new Promise((resolve) => {
+      execFile(
+        'git',
+        ['rev-parse', '--abbrev-ref', 'HEAD'],
+        { cwd: worktreePath, encoding: 'utf8', timeout: 5_000 },
+        (error, stdout) => {
+          const branch = error ? '' : stdout.trim();
+          resolve(branch && branch !== 'HEAD' ? branch : null);
+        },
+      );
+    });
   }
 
   async checkout(sessionId: string, branch: string): Promise<void> {

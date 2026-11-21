@@ -1,4 +1,4 @@
-import { Client, ClientChannel, ConnectConfig } from 'ssh2';
+import { Client, ClientChannel, ConnectConfig, utils as ssh2Utils } from 'ssh2';
 import { Readable, Writable, PassThrough } from 'stream';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
@@ -16,6 +16,122 @@ import {
   ensurePinnedMcpRemoteAuthDirectory,
 } from '../utils/mcp-remote-auth';
 import { normalizeRemoteWorkdir } from '../../shared/utils/remote-workdir';
+import { machineSecrets } from './machine-secrets.service';
+
+// ─── Connection config (auth) ───────────────────────────────────────────────
+
+export type SSHConnectErrorCode =
+  | 'auth-failed'
+  | 'passphrase-required'
+  | 'no-credentials'
+  | 'key-unreadable'
+  | 'proxy-unsupported'
+  | 'refused'
+  | 'host-not-found'
+  | 'timeout'
+  | 'unknown';
+
+/** Typed SSH connection failure. `code` lets the UI react (e.g. prompt for a passphrase). */
+export class SSHConnectError extends Error {
+  readonly code: SSHConnectErrorCode;
+  constructor(code: SSHConnectErrorCode, message: string) {
+    super(message);
+    this.name = 'SSHConnectError';
+    this.code = code;
+  }
+}
+
+const expandHomePath = (p: string): string =>
+  p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p;
+
+function resolveAgentSocket(config: SSHConfig): string | undefined {
+  const candidate = config.agentSocket || process.env.SSH_AUTH_SOCK;
+  if (!candidate || candidate.toLowerCase() === 'none') return undefined;
+  const socketPath = expandHomePath(candidate);
+  try {
+    return fs.existsSync(socketPath) ? socketPath : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Build the ssh2 ConnectConfig for an SSHConfig. Single source of truth for
+ * all connect sites.
+ *
+ * - Fills a missing passphrase from machine-secrets (passphrases are never persisted).
+ * - authMethod 'agent' (or no privateKeyPath): authenticate through
+ *   agentSocket (IdentityAgent) or $SSH_AUTH_SOCK.
+ * - Key auth: reads the key; the agent is added as a fallback. An encrypted key
+ *   without a passphrase falls back to the agent, else throws 'passphrase-required'.
+ */
+export function buildConnectConfig(config: SSHConfig, extra: Partial<ConnectConfig> = {}): ConnectConfig {
+  const filled = machineSecrets.fillPassphrase(config);
+  const agent = resolveAgentSocket(filled);
+  const connectConfig: ConnectConfig = {
+    host: filled.host,
+    port: filled.port || 22,
+    username: filled.username,
+    ...extra,
+  };
+
+  const keyPath = filled.privateKeyPath?.trim() ? expandHomePath(filled.privateKeyPath.trim()) : undefined;
+  if (filled.authMethod !== 'agent' && keyPath) {
+    let privateKey: Buffer | undefined;
+    try {
+      privateKey = fs.readFileSync(keyPath);
+    } catch {
+      if (!agent) throw new SSHConnectError('key-unreadable', `Cannot read private key: ${filled.privateKeyPath}`);
+      console.warn(`[SSH] Cannot read ${filled.privateKeyPath}; falling back to ssh-agent`);
+    }
+    if (privateKey) {
+      const parsed = ssh2Utils.parseKey(privateKey, filled.passphrase);
+      if (parsed instanceof Error) {
+        const needsPassphrase = /passphrase|encrypted/i.test(parsed.message);
+        if (agent) {
+          console.warn(`[SSH] Key ${filled.privateKeyPath} unusable (${parsed.message}); using ssh-agent`);
+        } else if (needsPassphrase) {
+          throw new SSHConnectError(
+            filled.passphrase ? 'auth-failed' : 'passphrase-required',
+            filled.passphrase
+              ? `Wrong passphrase for ${filled.privateKeyPath}`
+              : `The key ${filled.privateKeyPath} is passphrase-protected. Enter its passphrase or add it to ssh-agent.`,
+          );
+        } else {
+          throw new SSHConnectError('key-unreadable', `Cannot parse private key ${filled.privateKeyPath}: ${parsed.message}`);
+        }
+      } else {
+        connectConfig.privateKey = privateKey;
+        if (filled.passphrase) connectConfig.passphrase = filled.passphrase;
+      }
+    }
+  }
+
+  if (agent) connectConfig.agent = agent;
+  if (!connectConfig.privateKey && !connectConfig.agent) {
+    throw new SSHConnectError(
+      'no-credentials',
+      filled.authMethod === 'agent' || !keyPath
+        ? 'No SSH agent is available. Start ssh-agent (or set IdentityAgent) or choose an identity file.'
+        : `No usable credentials for ${filled.username}@${filled.host}.`,
+    );
+  }
+  return connectConfig;
+}
+
+/** Map a raw ssh2/socket error to a typed SSHConnectError with a readable message. */
+export function toSSHConnectError(error: unknown, config: Pick<SSHConfig, 'host' | 'port'>): SSHConnectError {
+  if (error instanceof SSHConnectError) return error;
+  const message = error instanceof Error ? error.message : String(error);
+  const level = (error as { level?: string } | null)?.level;
+  if (level === 'client-authentication' || /authentication|All configured authentication methods failed/i.test(message)) {
+    return new SSHConnectError('auth-failed', 'Authentication failed. Check the username, identity file, passphrase or ssh-agent keys.');
+  }
+  if (/ECONNREFUSED/.test(message)) return new SSHConnectError('refused', `Connection refused. Is SSH running on ${config.host}:${config.port || 22}?`);
+  if (/ENOTFOUND|EAI_AGAIN/.test(message)) return new SSHConnectError('host-not-found', `Host not found: ${config.host}`);
+  if (/ETIMEDOUT|timeout|Timed out/i.test(message)) return new SSHConnectError('timeout', `Connection timed out. Check if ${config.host} is reachable.`);
+  return new SSHConnectError('unknown', message);
+}
 
 const ANSI_ESCAPE = String.fromCharCode(27);
 const ANSI_COLOR_CODE_RE = new RegExp(`${ANSI_ESCAPE}\\[[0-9;]*m`, 'g');
@@ -139,7 +255,8 @@ function filterRemoteMcpConfig(rawConfig?: string): string | undefined {
 // Bridge job commands that resumeRemoteTurn knows how to replay. Every harness
 // spawned through the detached bridge survives disconnects; recovery
 // additionally needs a stream parser for the command's stdout format.
-const RECOVERABLE_BRIDGE_COMMANDS = new Set(['claude', 'codex', 'cursor', 'gemini', 'opencode']);
+// 'gemini' stays so in-flight jobs from the retired Gemini CLI harness can still be replayed.
+const RECOVERABLE_BRIDGE_COMMANDS = new Set(['claude', 'codex', 'cursor', 'agy', 'gemini', 'opencode']);
 
 interface DetachedRemoteBridgeConfig {
   jobDir: string;
@@ -189,6 +306,7 @@ interface RemoteBridgeInstall {
 export interface SSHConnectionTestResult {
   success: boolean;
   error?: string;
+  errorCode?: SSHConnectErrorCode;
   claudeCodeVersion?: string;
   hostname?: string;
   cliCapabilities?: RemoteCliCapabilities;
@@ -214,7 +332,7 @@ export interface RemoteCliCapabilities {
   claude: boolean;
   codex: boolean;
   cursor: boolean;
-  gemini: boolean;
+  antigravity: boolean;
   opencode: boolean;
   prime: boolean;
 }
@@ -249,11 +367,11 @@ const REMOTE_CLI_SETUP_COMMANDS: Record<keyof RemoteCliCapabilities, RemoteCliSe
     command: 'curl https://cursor.com/install -fsS | bash',
     docsUrl: 'https://cursor.com/cli',
   },
-  gemini: {
-    harness: 'gemini',
-    label: 'Gemini CLI',
-    command: 'npm install -g @google/gemini-cli',
-    docsUrl: 'https://github.com/google-gemini/gemini-cli',
+  antigravity: {
+    harness: 'antigravity',
+    label: 'Antigravity CLI',
+    command: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    docsUrl: 'https://antigravity.google/docs/install?tab=cli',
   },
   opencode: {
     harness: 'opencode',
@@ -452,7 +570,7 @@ export class SSHService {
             client.end();
             resolve({
               success: false,
-              error: 'No supported harness CLI is installed on the remote machine. Install Claude Code, Codex, Cursor Agent, Gemini CLI, OpenCode, or Prime Agent first.',
+              error: 'No supported harness CLI is installed on the remote machine. Install Claude Code, Codex, Cursor Agent, Antigravity CLI, OpenCode, or Prime Agent first.',
               cliCapabilities: capabilities,
               missingCliInstallCommands,
             });
@@ -497,43 +615,21 @@ export class SSHService {
 
       client.on('error', (err) => {
         clearTimeout(timeout);
-        let errorMessage = err.message;
-
-        // Provide more helpful error messages
-        if (err.message.includes('authentication')) {
-          errorMessage = 'Authentication failed. Check your username and private key.';
-        } else if (err.message.includes('ECONNREFUSED')) {
-          errorMessage = `Connection refused. Is SSH running on ${config.host}:${config.port}?`;
-        } else if (err.message.includes('ENOTFOUND')) {
-          errorMessage = `Host not found: ${config.host}`;
-        } else if (err.message.includes('ETIMEDOUT')) {
-          errorMessage = `Connection timed out. Check if ${config.host} is reachable.`;
-        }
-
-        resolve({ success: false, error: errorMessage });
+        const typed = toSSHConnectError(err, config);
+        resolve({ success: false, error: typed.message, errorCode: typed.code });
       });
 
-      // Read private key
-      let privateKey: Buffer;
+      let connectConfig: ConnectConfig;
       try {
-        privateKey = fs.readFileSync(config.privateKeyPath);
+        connectConfig = buildConnectConfig(config, { readyTimeout: this.connectionTimeout });
       } catch (error) {
-        resolve({
-          success: false,
-          error: `Cannot read private key: ${config.privateKeyPath}`,
-        });
+        clearTimeout(timeout);
+        const typed = toSSHConnectError(error, config);
+        resolve({ success: false, error: typed.message, errorCode: typed.code });
         return;
       }
 
-      // Connect
-      client.connect({
-        host: config.host,
-        port: config.port || 22,
-        username: config.username,
-        privateKey,
-        passphrase: config.passphrase,
-        readyTimeout: this.connectionTimeout,
-      });
+      client.connect(connectConfig);
     });
   }
 
@@ -963,17 +1059,12 @@ export class SSHService {
       });
 
       // Connect with provided SSH config
-      const connectConfig: ConnectConfig = {
-        host: config.host,
-        port: config.port || 22,
-        username: config.username,
-      };
-
-      if (config.privateKeyPath) {
-        connectConfig.privateKey = fs.readFileSync(config.privateKeyPath);
-        if (config.passphrase) {
-          connectConfig.passphrase = config.passphrase;
-        }
+      let connectConfig: ConnectConfig;
+      try {
+        connectConfig = buildConnectConfig(config);
+      } catch (error) {
+        reject(toSSHConnectError(error, config));
+        return;
       }
 
       client.connect(connectConfig);
@@ -1014,17 +1105,12 @@ export class SSHService {
           client.on('ready', () => resolve());
           client.on('error', (err) => reject(err));
 
-          const connectConfig: ConnectConfig = {
-            host: config.host,
-            port: config.port || 22,
-            username: config.username,
-          };
-
-          if (config.privateKeyPath) {
-            connectConfig.privateKey = fs.readFileSync(config.privateKeyPath);
-            if (config.passphrase) {
-              connectConfig.passphrase = config.passphrase;
-            }
+          let connectConfig: ConnectConfig;
+          try {
+            connectConfig = buildConnectConfig(config);
+          } catch (error) {
+            reject(toSSHConnectError(error, config));
+            return;
           }
 
           client.connect(connectConfig);
@@ -1600,6 +1686,18 @@ git -C "$workdir" rev-parse --abbrev-ref HEAD 2>/dev/null || true
    * Execute a command on the remote and return stdout.
    * Public to allow IPC layer to query remote state (e.g. git branch, remote URL).
    */
+  /**
+   * Start a long-lived remote command and hand back its raw channel, so the
+   * caller can stream stdout/stderr and write to stdin interactively (e.g. a
+   * CLI sign-in that prints a URL and then waits for a pasted code).
+   */
+  async openInteractiveCommand(sessionId: string, config: SSHConfig, command: string): Promise<ClientChannel> {
+    const client = await this.getConnection(sessionId, config);
+    return new Promise((resolve, reject) => {
+      client.exec(command, {}, (err, channel) => (err ? reject(err) : resolve(channel)));
+    });
+  }
+
   execCommand(client: Client, command: string, options?: { pty?: boolean }): Promise<string> {
     return new Promise((resolve, reject) => {
       const execOptions = options?.pty ? { pty: true } : {};
@@ -1659,7 +1757,11 @@ git -C "$workdir" rev-parse --abbrev-ref HEAD 2>/dev/null || true
 
       client.on('error', (err) => {
         clearTimeout(timeout);
-        reject(err);
+        // Auth failures become typed errors so the UI can prompt for a
+        // passphrase or point at ssh-agent; network errors keep their raw
+        // message for the existing retry/reconnect heuristics.
+        const typed = toSSHConnectError(err, config);
+        reject(typed.code === 'auth-failed' ? typed : err);
       });
 
       client.on('close', () => {
@@ -1694,25 +1796,20 @@ git -C "$workdir" rev-parse --abbrev-ref HEAD 2>/dev/null || true
         }
       });
 
-      // Read private key
-      let privateKey: Buffer;
+      let connectConfig: ConnectConfig;
       try {
-        privateKey = fs.readFileSync(config.privateKeyPath);
+        connectConfig = buildConnectConfig(config, {
+          readyTimeout: this.connectionTimeout,
+          keepaliveInterval: 10000, // Keep connection alive
+          keepaliveCountMax: 3,
+        });
       } catch (error) {
-        reject(new Error(`Cannot read private key: ${config.privateKeyPath}`));
+        clearTimeout(timeout);
+        reject(toSSHConnectError(error, config));
         return;
       }
 
-      client.connect({
-        host: config.host,
-        port: config.port || 22,
-        username: config.username,
-        privateKey,
-        passphrase: config.passphrase,
-        readyTimeout: this.connectionTimeout,
-        keepaliveInterval: 10000, // Keep connection alive
-        keepaliveCountMax: 3,
-      });
+      client.connect(connectConfig);
     });
   }
 
@@ -1868,7 +1965,7 @@ detect_cli claude claude
 detect_cli codex codex
 detect_cli cursor cursor-agent agent
 detect_cli opencode opencode npx
-detect_cli gemini gemini
+detect_cli antigravity agy
 detect_cli prime prime-agent
 `;
   }
@@ -1878,13 +1975,13 @@ detect_cli prime prime-agent
       claude: false,
       codex: false,
       cursor: false,
-      gemini: false,
+      antigravity: false,
       opencode: false,
       prime: false,
     };
 
     for (const line of output.split('\n')) {
-      const match = /^(claude|codex|cursor|gemini|opencode|prime)=(0|1)$/.exec(line.trim());
+      const match = /^(claude|codex|cursor|antigravity|opencode|prime)=(0|1)$/.exec(line.trim());
       if (!match) continue;
       capabilities[match[1] as keyof RemoteCliCapabilities] = match[2] === '1';
     }
@@ -1933,7 +2030,7 @@ detect_cli prime prime-agent
         claude: false,
         codex: false,
         cursor: false,
-        gemini: false,
+        antigravity: false,
         opencode: false,
         prime: false,
       };
@@ -3537,6 +3634,20 @@ done
    */
   isConnected(sessionId: string): boolean {
     return this.connections.has(sessionId);
+  }
+
+  /**
+   * Live SSH endpoints (one entry per connected session or pooled key).
+   * Used by the workspace registry to derive machine status.
+   */
+  getConnectedEndpoints(): Array<{ connectionId: string; host: string; username: string; port: number; machineId?: string }> {
+    return Array.from(this.connections.entries()).map(([connectionId, info]) => ({
+      connectionId,
+      host: info.config.host,
+      username: info.config.username,
+      port: info.config.port || 22,
+      machineId: info.config.machineId,
+    }));
   }
 
   /**

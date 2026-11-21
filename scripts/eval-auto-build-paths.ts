@@ -395,8 +395,8 @@ async function evalRoutingDecisionStructure() {
       assert.strictEqual(decision.resolvedHarness, 'codex');
     } else if (model.startsWith('cursor:')) {
       assert.strictEqual(decision.resolvedHarness, 'cursor');
-    } else if (model.startsWith('gemini:')) {
-      assert.strictEqual(decision.resolvedHarness, 'gemini');
+    } else if (model.startsWith('antigravity:') || model.startsWith('gemini:')) {
+      assert.strictEqual(decision.resolvedHarness, 'antigravity');
     } else if (model.startsWith('opencode:')) {
       assert.strictEqual(decision.resolvedHarness, 'opencode');
     } else if (model.startsWith('custom:')) {
@@ -468,14 +468,14 @@ async function evalHarnessCapabilities() {
   });
 
   test('All harnesses have minTurnGapMs = 500', () => {
-    for (const h of ['claude', 'codex', 'cursor', 'gemini', 'opencode', 'custom']) {
+    for (const h of ['claude', 'codex', 'cursor', 'antigravity', 'opencode', 'custom']) {
       const caps = getHarnessCapabilities(h);
       assert.strictEqual(caps.minTurnGapMs, 500, `${h} must have minTurnGapMs=500`);
     }
   });
 
   test('All harnesses have maxCoalesceWindowMs = 3000', () => {
-    for (const h of ['claude', 'codex', 'cursor', 'gemini', 'opencode', 'custom']) {
+    for (const h of ['claude', 'codex', 'cursor', 'antigravity', 'opencode', 'custom']) {
       const caps = getHarnessCapabilities(h);
       assert.strictEqual(caps.maxCoalesceWindowMs, 3000, `${h} must have maxCoalesceWindowMs=3000`);
     }

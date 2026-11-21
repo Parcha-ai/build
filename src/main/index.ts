@@ -99,6 +99,8 @@ import { registerOpenClawHandlers } from './ipc/openclaw.ipc';
 import { registerAnalyticsHandlers } from './ipc/analytics.ipc';
 import { registerQueueHandlers } from './ipc/queue.ipc';
 import { registerPomodoroHandlers } from './ipc/pomodoro.ipc';
+import { registerRomaHandlers } from './ipc/roma.ipc';
+import { registerWorkspaceHandlers } from './ipc/workspace.ipc';
 import { getGStackModes, isGStackInstalled, installGStack, upgradeGStack } from './services/gstack.service';
 import { designService } from './services/design.service';
 import { IPC_CHANNELS } from '../shared/constants/channels';
@@ -160,6 +162,16 @@ protocol.registerSchemesAsPrivileged([
     scheme: 'monaco-asset',
     privileges: {
       standard: true,
+      supportFetchAPI: true,
+      bypassCSP: true,
+      secure: true,
+    },
+  },
+  {
+    // Chrome extension action icons for <browser-action-list> in the browser
+    // toolbar (served by electron-chrome-extensions; see chrome-extensions.service).
+    scheme: 'crx',
+    privileges: {
       supportFetchAPI: true,
       bypassCSP: true,
       secure: true,
@@ -367,14 +379,23 @@ const createWindow = (): void => {
       label: 'File',
       submenu: [
         {
-          label: 'New Window',
-          accelerator: 'CommandOrControl+Shift+N',
-          click: () => createNewWindow(),
+          // Codex-style: Cmd+N starts a chat in the current project with one keystroke.
+          label: 'New Chat',
+          accelerator: 'CommandOrControl+N',
+          click: () => sendAppShortcutToFocusedWindow('new-chat-in-project'),
         },
         {
-          label: 'New Session',
-          accelerator: 'CommandOrControl+N',
+          // The full New Session dialog (any machine, folder, harness).
+          label: 'New Session…',
+          accelerator: 'CommandOrControl+Shift+N',
           click: () => sendAppShortcutToFocusedWindow('new-session'),
+        },
+        {
+          // Moved off Cmd+Shift+N. The before-input-event handlers ignore Alt
+          // chords, so the menu accelerator owns this one.
+          label: 'New Window',
+          accelerator: 'CommandOrControl+Alt+N',
+          click: () => createNewWindow(),
         },
         { type: 'separator' },
         {
@@ -497,11 +518,9 @@ const createWindow = (): void => {
       if (input.isAutoRepeat) return;
       action = 'toggle-voice-mode';
     } else if (input.shift && key === 'n') {
-      event.preventDefault();
-      createNewWindow();
-      return;
-    } else if (!input.shift && key === 'n') {
       action = 'new-session';
+    } else if (!input.shift && key === 'n') {
+      action = 'new-chat-in-project';
     } else if (!input.shift && key === 'p') {
       if (input.isAutoRepeat) return;
       event.preventDefault();
@@ -511,6 +530,9 @@ const createWindow = (): void => {
       action = 'browser-refresh';
     } else if (input.shift && key === 'g') {
       action = 'toggle-command-center';
+    } else if (input.shift && key === 'b') {
+      if (input.isAutoRepeat) return;
+      action = 'toggle-factory';
     } else if (input.shift && key === 'f') {
       action = 'toggle-file-search';
     } else if (!input.shift && key === 'k') {
@@ -597,8 +619,12 @@ const createWindow = (): void => {
   mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
     console.log('[Main] Attaching webview with partition:', params.partition);
     webPreferences.nodeIntegration = false;
-    webPreferences.contextIsolation = false;
-    webPreferences.sandbox = false; // Required for webview to work
+    // Guests have no preload of their own; the only preloads are the Chrome
+    // extension ones registered on the guest session (chrome-extensions.service).
+    // Those use contextBridge and Electron requires a sandboxed renderer for
+    // extension service-worker preloads, so isolate + sandbox guest pages.
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
     webPreferences.webSecurity = false; // Allow cross-origin requests in preview
     webPreferences.partition = params.partition || 'persist:browser';
     webPreferences.enableWebSQL = false;
@@ -622,15 +648,24 @@ const createWindow = (): void => {
     webviewContents.on('before-input-event', (evt, input) => {
       const k = (input.key || '').toLowerCase();
       const primaryModifier = isMac ? input.meta : input.control;
+      // Cmd+\ (1Password's own shortcut): fill from 1Password. The embedding
+      // renderer decides whether to fill the single best match or show the picker.
+      if (input.type === 'keyDown' && primaryModifier && !input.shift && !input.alt && (input.code === 'Backslash' || k === '\\')) {
+        evt.preventDefault();
+        if (!input.isAutoRepeat) {
+          webviewContents.hostWebContents?.send(IPC_CHANNELS.ONEPASSWORD_FILL_SHORTCUT, { webContentsId: webviewContents.id });
+        }
+        return;
+      }
       if (input.type === 'keyDown' && primaryModifier && input.shift && !input.alt && k === 'y') {
         if (input.isAutoRepeat) return;
         evt.preventDefault();
         sendShortcutToRenderer('toggle-voice-mode');
         return;
       }
-      if (input.type === 'keyDown' && primaryModifier && input.shift && !input.alt && k === 'n') {
+      if (input.type === 'keyDown' && primaryModifier && !input.alt && k === 'n') {
         evt.preventDefault();
-        createNewWindow();
+        sendShortcutToRenderer(input.shift ? 'new-session' : 'new-chat-in-project');
         return;
       }
       if (input.type === 'keyDown' && primaryModifier && !input.shift && !input.alt && k === 'p') {
@@ -755,11 +790,9 @@ function createNewWindow(): void {
       if (input.isAutoRepeat) return;
       action = 'toggle-voice-mode';
     } else if (input.shift && key === 'n') {
-      event.preventDefault();
-      createNewWindow();
-      return;
-    } else if (!input.shift && key === 'n') {
       action = 'new-session';
+    } else if (!input.shift && key === 'n') {
+      action = 'new-chat-in-project';
     } else if (!input.shift && key === 'p') {
       if (input.isAutoRepeat) return;
       event.preventDefault();
@@ -769,6 +802,9 @@ function createNewWindow(): void {
       action = 'browser-refresh';
     } else if (input.shift && key === 'g') {
       action = 'toggle-command-center';
+    } else if (input.shift && key === 'b') {
+      if (input.isAutoRepeat) return;
+      action = 'toggle-factory';
     } else if (input.shift && key === 'f') {
       action = 'toggle-file-search';
     } else if (!input.shift && key === 'k') {
@@ -799,8 +835,9 @@ function createNewWindow(): void {
   win.webContents.on('will-attach-webview', (_event, webPreferences, params) => {
     console.log('[Main] Attaching webview with partition:', params.partition);
     webPreferences.nodeIntegration = false;
-    webPreferences.contextIsolation = false;
-    webPreferences.sandbox = false;
+    // See the main window handler: isolated + sandboxed for extension preloads.
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
     webPreferences.webSecurity = false;
     webPreferences.partition = params.partition || 'persist:browser';
     webPreferences.enableWebSQL = false;
@@ -817,15 +854,24 @@ function createNewWindow(): void {
     webviewContents.on('before-input-event', (evt, input) => {
       const k = (input.key || '').toLowerCase();
       const primaryModifier = isMac ? input.meta : input.control;
+      // Cmd+\ (1Password's own shortcut): fill from 1Password. The embedding
+      // renderer decides whether to fill the single best match or show the picker.
+      if (input.type === 'keyDown' && primaryModifier && !input.shift && !input.alt && (input.code === 'Backslash' || k === '\\')) {
+        evt.preventDefault();
+        if (!input.isAutoRepeat) {
+          webviewContents.hostWebContents?.send(IPC_CHANNELS.ONEPASSWORD_FILL_SHORTCUT, { webContentsId: webviewContents.id });
+        }
+        return;
+      }
       if (input.type === 'keyDown' && primaryModifier && input.shift && !input.alt && k === 'y') {
         if (input.isAutoRepeat) return;
         evt.preventDefault();
         sendShortcutToRenderer('toggle-voice-mode');
         return;
       }
-      if (input.type === 'keyDown' && primaryModifier && input.shift && !input.alt && k === 'n') {
+      if (input.type === 'keyDown' && primaryModifier && !input.alt && k === 'n') {
         evt.preventDefault();
-        createNewWindow();
+        sendShortcutToRenderer(input.shift ? 'new-session' : 'new-chat-in-project');
         return;
       }
       if (input.type === 'keyDown' && primaryModifier && !input.shift && !input.alt && k === 'p') {
@@ -953,6 +999,8 @@ function registerIPCHandlers(): void {
   registerAnalyticsHandlers(ipcMain);
   registerQueueHandlers(ipcMain);
   registerPomodoroHandlers(ipcMain);
+  registerRomaHandlers(ipcMain, broadcastToAll);
+  registerWorkspaceHandlers(ipcMain);
 
   // Wakeup scheduler — fires timers for ScheduleWakeup/CronCreate and sends
   // the prompt back to the renderer so it flows through the normal sendMessage path.
@@ -1050,6 +1098,10 @@ app.on('ready', async () => {
       win.webContents.send(IPC_CHANNELS.SSH_SYSTEM_RESUMED);
     }
   });
+  // Chrome extensions for the in-app browser. Must run before the first window
+  // loads so its host preload (<browser-action-list>) is registered.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  require('./services/chrome-extensions.service').chromeExtensionsService.init();
   createWindow();
   scheduleBrowserPartitionCleanup();
 

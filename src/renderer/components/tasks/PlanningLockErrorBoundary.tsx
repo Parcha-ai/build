@@ -30,7 +30,6 @@ export default class PlanningLockErrorBoundary extends React.Component<React.Pro
           <button
             onClick={() => window.location.reload()}
             className="mt-6 h-9 w-full bg-fg px-5 text-[13px] font-semibold text-ink-0 hover:bg-white"
-            style={{ borderRadius: 0 }}
           >
             Reload Planner
           </button>

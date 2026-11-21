@@ -20,6 +20,8 @@ import { useUIStore } from '../../stores/ui.store';
 import { useSessionStore } from '../../stores/session.store';
 import type { Session } from '../../../shared/types';
 import ArcImportMenu from './ArcImportMenu';
+import OnePasswordMenu from './OnePasswordMenu';
+import BrowserExtensionsBar from './BrowserExtensionsBar';
 
 interface AutomationIndicator {
   type: 'click' | 'type' | 'navigate' | 'snapshot';
@@ -323,6 +325,17 @@ export default function BrowserPreview({
     };
   }, [partitionName, session.id]);
 
+  // Cmd+\ pressed inside this tab's webview (forwarded by the main process).
+  const [onePasswordShortcutSignal, setOnePasswordShortcutSignal] = useState(0);
+  const getRegisteredWebContentsId = useCallback(() => registeredWebContentsIdRef.current, []);
+  useEffect(() => {
+    return window.electronAPI.browser.onOnePasswordFillShortcut(({ webContentsId }) => {
+      if (webContentsId === registeredWebContentsIdRef.current) {
+        setOnePasswordShortcutSignal((count) => count + 1);
+      }
+    });
+  }, []);
+
   // Selecting an already-mounted browser tab makes its webview the active CDP
   // target for the owner chat session without coupling browser selection to chat tabs.
   useEffect(() => {
@@ -391,6 +404,16 @@ export default function BrowserPreview({
       }
     };
 
+    // Codex-style tabs: page title + favicon.
+    const handleTitle = (e: { title?: string }) => {
+      if (browserTabId && e.title) useUIStore.getState().updateBrowserTabMeta(browserTabId, { title: e.title });
+    };
+    const handleFavicon = (e: { favicons?: string[] }) => {
+      const icon = e.favicons?.find((f) => /^https?:|^data:/.test(f));
+      if (browserTabId && icon) useUIStore.getState().updateBrowserTabMeta(browserTabId, { favicon: icon });
+    };
+    webview.addEventListener('page-title-updated', handleTitle as any);
+    webview.addEventListener('page-favicon-updated', handleFavicon as any);
     webview.addEventListener('did-start-loading', handleDidStartLoading);
     webview.addEventListener('did-stop-loading', handleDidStopLoading);
     webview.addEventListener('did-navigate', handleDidNavigate as any);
@@ -398,6 +421,8 @@ export default function BrowserPreview({
     webview.addEventListener('did-fail-load', handleDidFailLoad as any);
 
     return () => {
+      webview.removeEventListener('page-title-updated', handleTitle as any);
+      webview.removeEventListener('page-favicon-updated', handleFavicon as any);
       webview.removeEventListener('did-start-loading', handleDidStartLoading);
       webview.removeEventListener('did-stop-loading', handleDidStopLoading);
       webview.removeEventListener('did-navigate', handleDidNavigate as any);
@@ -405,7 +430,7 @@ export default function BrowserPreview({
       webview.removeEventListener('did-fail-load', handleDidFailLoad as any);
       if (retryTimer.current) clearTimeout(retryTimer.current);
     };
-  }, [onBrowserUrlChange, session.id, updateSession]);
+  }, [onBrowserUrlChange, session.id, updateSession, browserTabId]);
 
   // Handle navigation requests from main process (e.g., from BrowserSnapshot tool)
   useEffect(() => {
@@ -1576,7 +1601,7 @@ ${data.textContent ? `**Text Content:** "${data.textContent.slice(0, 100)}${data
       <div
         ref={toolbarRef}
         data-testid="browser-toolbar"
-        className="h-11 flex flex-shrink-0 items-center gap-1 px-3 bg-ink-1 border-b border-line"
+        className="h-11 flex flex-shrink-0 items-center gap-1 px-2.5 bg-ink-0 border-b border-line"
       >
         {/* Navigation */}
         <button
@@ -1609,7 +1634,7 @@ ${data.textContent ? `**Text Content:** "${data.textContent.slice(0, 100)}${data
             if (docInfo.isFile && docInfo.docType !== 'web') {
               // Show document-style URL bar
               return (
-                <div className="flex min-w-0 w-full h-7 items-center gap-2 bg-[#1E1E1E] px-2.5 text-[12px]">
+                <div className="mx-auto flex min-w-0 w-full max-w-[560px] h-7 items-center justify-center gap-2 rounded-full bg-[#1E1E1E] px-3.5 text-[12px]">
                   <DocumentIcon docType={docInfo.docType} className="w-3.5 h-3.5 text-fg-4 flex-shrink-0" />
                   <span className="truncate text-fg-2" title={url}>
                     {docInfo.displayName}
@@ -1622,13 +1647,14 @@ ${data.textContent ? `**Text Content:** "${data.textContent.slice(0, 100)}${data
             }
             // Regular URL input
             return (
-              <div className="flex min-w-0 w-full h-7 items-center gap-2 bg-[#1E1E1E] px-2.5 focus-within:shadow-[inset_0_0_0_1px_rgba(76,154,255,0.45)]">
-                <span className="w-1.5 h-1.5 rounded-full bg-diff-add flex-shrink-0" />
+              <div className="group/url mx-auto flex min-w-0 w-full max-w-[560px] h-7 items-center gap-2 rounded-full bg-[#1E1E1E] px-3.5 focus-within:shadow-[inset_0_0_0_1px_rgba(76,154,255,0.45)]">
                 <input
                   type="text"
                   value={inputUrl}
                   onChange={(e) => setInputUrl(e.target.value)}
-                  className="min-w-0 flex-1 bg-transparent font-mono text-[11.5px] text-fg-3 focus:text-fg focus:outline-none"
+                  onFocus={(e) => e.currentTarget.select()}
+                  spellCheck={false}
+                  className="min-w-0 flex-1 bg-transparent text-center text-[12px] text-fg-3 focus:text-left focus:text-fg focus:outline-none"
                 />
               </div>
             );
@@ -1636,6 +1662,19 @@ ${data.textContent ? `**Text Content:** "${data.textContent.slice(0, 100)}${data
         </form>
 
         {/* Actions */}
+        <BrowserExtensionsBar
+          partition={partitionName}
+          partitionId={partitionId || session.id}
+          browserTabId={browserTabId}
+          webContentsId={webviewReady ? registeredWebContentsIdRef.current : null}
+          isVisible={isVisible}
+        />
+        <OnePasswordMenu
+          sessionId={session.id}
+          pageUrl={url}
+          getWebContentsId={getRegisteredWebContentsId}
+          shortcutSignal={onePasswordShortcutSignal}
+        />
         <ArcImportMenu
           partitionId={partitionId || session.id}
           onImported={() => webviewRef.current?.reloadIgnoringCache()}

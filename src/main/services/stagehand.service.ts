@@ -211,7 +211,7 @@ export class StagehandService {
         } : {
           headless: true, // Fallback: launch own browser
         },
-        model: 'google/gemini-2.5-flash', // Model name (API key passed separately)
+        model: 'google/gemini-3.8-flash', // Model name (API key passed separately)
         domSettleTimeout: 3000, // Wait for DOM to stabilize
         verbose: 1,
         disablePino: true, // Disable Pino logging to prevent worker thread crashes
@@ -492,7 +492,7 @@ export class StagehandService {
 
         console.log('[Stagehand] Agent executing task:', task);
         const agentInstance = this.stagehand!.agent({
-          model: 'google/gemini-2.5-flash',
+          model: 'google/gemini-3.8-flash',
         });
 
         // Add timeout for agent execution (60 seconds for complex tasks)
@@ -813,7 +813,7 @@ export class StagehandService {
         localBrowserLaunchOptions: {
           cdpUrl: browserWsUrl,
         },
-        model: 'google/gemini-2.5-flash', // Model name (API key passed separately)
+        model: 'google/gemini-3.8-flash', // Model name (API key passed separately)
         domSettleTimeout: 3000,
         verbose: 1,
         disablePino: true, // Disable Pino logging to prevent worker thread crashes

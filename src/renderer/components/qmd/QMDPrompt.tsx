@@ -125,7 +125,6 @@ export default function QMDPrompt() {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
       <div
         className="w-[400px] bg-ink-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1),0_16px_40px_rgba(0,0,0,0.4)]"
-        style={{ borderRadius: 0 }}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-line">
@@ -176,14 +175,12 @@ export default function QMDPrompt() {
             <button
               onClick={handleDisable}
               className="flex-1 h-8 px-3 text-[13px] text-fg-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] hover:bg-claude-surface-hover transition-colors"
-              style={{ borderRadius: 0 }}
             >
               Not Now
             </button>
             <button
               onClick={handleEnable}
               className="flex-1 flex items-center justify-center gap-2 h-8 px-3 text-[13px] font-semibold text-ink-0 bg-fg hover:bg-white transition-colors"
-              style={{ borderRadius: 0 }}
             >
               <Check size={14} />
               Enable

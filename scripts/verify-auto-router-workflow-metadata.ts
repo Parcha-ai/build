@@ -57,8 +57,8 @@ async function main(): Promise<void> {
     timestamp: new Date(),
     metadata: {
       workflowFailures: [{
-        harness: 'gemini',
-        model: 'gemini:gemini-3.5-flash',
+        harness: 'antigravity',
+        model: 'antigravity:gemini-3.8-flash-high',
         error: 'quota exceeded',
       }],
     },
@@ -75,7 +75,7 @@ async function main(): Promise<void> {
         claude: true,
         codex: true,
         cursor: true,
-        gemini: true,
+        antigravity: true,
         opencode: true,
       },
       recentMessages,
@@ -84,10 +84,10 @@ async function main(): Promise<void> {
   );
 
   assert.equal(decision.tier, 'verify');
-  assert.notEqual(decision.resolvedHarness, 'gemini');
-  assert.notEqual(decision.resolvedModel, 'gemini:gemini-3.5-flash');
+  assert.notEqual(decision.resolvedHarness, 'antigravity');
+  assert.notEqual(decision.resolvedModel, 'antigravity:gemini-3.8-flash-high');
   assert.match(decision.reason, /temporarily avoiding recently failed helper/);
-  assert.doesNotMatch(decision.reason, /gemini:gemini-3\.5-flash|quota exceeded/);
+  assert.doesNotMatch(decision.reason, /antigravity:gemini-3\.8-flash-high|quota exceeded/);
 
   console.log('auto-router workflow metadata verifier passed');
 }

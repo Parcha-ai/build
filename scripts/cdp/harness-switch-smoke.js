@@ -143,7 +143,7 @@ function buildRendererExpression({ branch, includeCodex, repoPath }) {
     const runId = String(Date.now()).slice(-8);
     const runs = [
       { harness: 'claude', model: 'claude-haiku-4-5-20251001', phrase: 'smoke claude ' + runId, permissionMode: 'default' },
-      { harness: 'gemini', model: 'gemini:gemini-3.5-flash', phrase: 'smoke gemini ' + runId, permissionMode: 'default' },
+      { harness: 'antigravity', model: 'antigravity:gemini-3.8-flash-high', phrase: 'smoke antigravity ' + runId, permissionMode: 'default' },
       { harness: 'cursor', model: 'cursor:gemini-3.5-flash', phrase: 'smoke cursor ' + runId, permissionMode: 'default' },
       ${includeCodex ? "{ harness: 'codex', model: 'codex:gpt-5.4-mini', phrase: 'smoke codex ' + runId, permissionMode: 'dontAsk' }," : ''}
     ];

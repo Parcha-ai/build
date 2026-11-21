@@ -61,7 +61,7 @@ assert.match(
   /const codexContext = usesNativeCodexThread[\s\S]*?\[conversationContext, cascadeRuntime\?\.systemContext\][\s\S]*?: \[secureEnvContext, ensureCascadeContext\(conversationContext\)\]/,
 );
 assert.match(claudeService, /const effectiveCursorContext = ensureCascadeContext\(cursorContext\)/);
-assert.match(claudeService, /const effectiveGeminiContext = ensureCascadeContext\(geminiContext\)/);
+assert.match(claudeService, /const effectiveContext = ensureCascadeContext\(antigravityContext\)/);
 assert.match(claudeService, /\[secureEnvContext, ensureCascadeContext\(openCodeContext\)\]/);
 assert.match(claudeService, /<cascade_runtime_control priority="authoritative">/);
 assert.match(claudeService, /Cascade does not replace the selected model or execution strategy/);

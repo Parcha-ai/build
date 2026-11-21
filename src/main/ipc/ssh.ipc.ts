@@ -11,34 +11,18 @@ import crypto from 'crypto';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 import { sshService } from '../services/ssh.service';
 import type { SSHConfig, Session, SavedSSHConfig, DownloadSessionConfig, SSHResumeCandidate } from '../../shared/types';
-import { normalizeRemoteWorkdir } from '../../shared/utils/remote-workdir';
+import {
+  createSshSession,
+  findMatchingLocalSession,
+  getPathTail,
+  sendSetupProgress,
+  type SshSessionInput,
+} from '../services/session-factory';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const sessionStore: any = new CachedStore({ name: getSessionStoreName() });
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const settingsStore: any = new Store({ name: 'claudette-settings' });
-
-/**
- * Get the last N path segments from a path (truncate from left)
- * e.g., "/home/ubuntu/dev/parcha/grep3" with 2 segments -> "parcha/grep3"
- */
-function getPathTail(path: string, segments = 2): string {
-  const parts = path.split('/').filter(Boolean);
-  if (parts.length <= segments) {
-    return parts.join('/');
-  }
-  return parts.slice(-segments).join('/');
-}
-
-/**
- * Send setup progress to all renderer windows
- */
-function sendSetupProgress(sessionId: string, status: 'running' | 'completed' | 'error', message?: string, output?: string, error?: string): void {
-  const windows = BrowserWindow.getAllWindows();
-  for (const win of windows) {
-    win.webContents.send(IPC_CHANNELS.SSH_SETUP_PROGRESS, { sessionId, status, message, output, error });
-  }
-}
 
 /**
  * Send download progress to all renderer windows
@@ -54,35 +38,6 @@ function sendDownloadProgress(message: string): void {
  */
 function getPathHash(repoPath: string): string {
   return crypto.createHash('md5').update(repoPath).digest('hex').substring(0, 8);
-}
-
-function findMatchingLocalSession(config: SSHConfig, remoteSdkSessionId: string): { sessionId: string; name?: string } | undefined {
-  const storedSessions = (sessionStore.get('sessions') as Record<string, Session | undefined> | undefined) || {};
-  const sdkMappings = (sessionStore.get('sdkSessionMappings') as Record<string, string | undefined> | undefined) || {};
-
-  for (const [localSessionId, candidate] of Object.entries(storedSessions)) {
-    if (!candidate?.sshConfig) {
-      continue;
-    }
-    if (sdkMappings[localSessionId] !== remoteSdkSessionId) {
-      continue;
-    }
-    if (candidate.sshConfig.host !== config.host || candidate.sshConfig.username !== config.username) {
-      continue;
-    }
-
-    const candidateWorkdir = candidate.sshConfig.remoteWorkdir || candidate.worktreePath || candidate.repoPath;
-    if (candidateWorkdir !== config.remoteWorkdir) {
-      continue;
-    }
-
-    return {
-      sessionId: localSessionId,
-      name: candidate.name,
-    };
-  }
-
-  return undefined;
 }
 
 /**
@@ -179,165 +134,17 @@ export function registerSSHHandlers(ipcMain: IpcMain): void {
 
   ipcMain.handle(
     IPC_CHANNELS.SSH_INSTALL_CLI,
-    async (_event, config: SSHConfig, harness: 'claude' | 'codex' | 'cursor' | 'gemini' | 'opencode' | 'prime') => {
+    async (_event, config: SSHConfig, harness: 'claude' | 'codex' | 'cursor' | 'antigravity' | 'opencode' | 'prime') => {
       return sshService.installRemoteCli(config, harness);
     },
   );
 
   /**
-   * Create a new SSH session
+   * Create a new SSH session (body in session-factory; shared with workspace chats).
    */
   ipcMain.handle(
     IPC_CHANNELS.SSH_CREATE_SESSION,
-    async (
-      _event,
-      data: {
-        name: string;
-        sshConfig: SSHConfig;
-        resumeSessionId?: string;
-        parentSessionId?: string;
-      }
-    ) => {
-      console.log('[SSH IPC] Creating SSH session:', data.name);
-
-      try {
-        const sessionId = uuid();
-        const normalizedRemoteWorkdir = normalizeRemoteWorkdir(data.sshConfig.remoteWorkdir) || '~';
-        const sshConfig = {
-          ...data.sshConfig,
-          remoteWorkdir: normalizedRemoteWorkdir,
-        };
-
-        // Create session object
-        // Use host:parent/folder format for name if no custom name provided
-        const folderPath = getPathTail(normalizedRemoteWorkdir, 2);
-        const defaultName = `${sshConfig.host}:${folderPath}`;
-        const session: Session = {
-          id: sessionId,
-          name: data.name || defaultName,
-          repoPath: normalizedRemoteWorkdir, // Remote path
-          worktreePath: normalizedRemoteWorkdir,
-          branch: 'main', // We could detect this via SSH if needed
-          sshConfig,
-          status: 'creating',
-          ports: { web: 0, api: 0, debug: 0 },
-          createdAt: new Date(),
-          updatedAt: new Date(),
-          setupScript: '',
-          isDevMode: true, // Mark as dev mode (no Docker)
-          ...(data.resumeSessionId ? { sdkSessionId: data.resumeSessionId } : {}),
-          ...(data.parentSessionId ? { parentSessionId: data.parentSessionId } : {}),
-        };
-
-        const localResumeSource = data.resumeSessionId
-          ? findMatchingLocalSession(data.sshConfig, data.resumeSessionId)
-          : undefined;
-        if (localResumeSource) {
-          session.continuedFromSessionId = localResumeSource.sessionId;
-        }
-
-        // Persist the session in 'creating' state BEFORE kicking off SSH work so
-        // the renderer can close its dialog and show streaming setup progress in
-        // the chat view straight away (non-blocking session creation).
-        sessionStore.set(`sessions.${sessionId}`, session);
-        if (data.resumeSessionId) {
-          sessionStore.set(`sdkSessionMappings.${sessionId}`, data.resumeSessionId);
-        } else {
-          // Mark as a brand-new session so getMessages() won't search for old transcripts
-          // at the same remote path. The sentinel 'new' is replaced with the real SDK session
-          // ID on first message send (claude.service.ts stores it on system_id receipt).
-          sessionStore.set(`sdkSessionMappings.${sessionId}`, 'new');
-        }
-
-        // Emit an initial progress event so the chat view renders a setup block
-        // immediately, before any remote work has started.
-        sendSetupProgress(sessionId, 'running', 'Connecting to remote host...');
-
-        // Broadcast session status updates to the renderer so the sidebar/chat
-        // stays in sync as setup progresses. Uses the existing status-changed
-        // channel already handled by the renderer.
-        const broadcastStatus = () => {
-          const wins = BrowserWindow.getAllWindows();
-          for (const win of wins) {
-            if (!win.isDestroyed()) {
-              win.webContents.send(IPC_CHANNELS.SESSION_STATUS_CHANGED, session);
-            }
-          }
-        };
-
-        // Run SSH connect + setup asynchronously so the IPC call returns
-        // immediately. Progress and terminal state changes reach the renderer
-        // via SSH_SETUP_PROGRESS and SESSION_STATUS_CHANGED events.
-        (async () => {
-          try {
-          await sshService.connect(sessionId, sshConfig);
-            sendSetupProgress(sessionId, 'running', 'Connected to remote host');
-
-            if (sshConfig.worktreeScript || sshConfig.syncSettings !== false) {
-              console.log('[SSH IPC] Running pre-session setup...');
-              const setupResult = await sshService.runPreSessionSetup(
-                sessionId,
-                sshConfig,
-                (message) => {
-                  console.log('[SSH IPC] Setup progress:', message);
-                  sendSetupProgress(sessionId, 'running', undefined, message);
-                }
-              );
-
-              if (!setupResult.success) {
-                console.error('[SSH IPC] Pre-session setup failed:', setupResult.error);
-                session.status = 'error';
-                session.errorMessage = setupResult.error;
-                sendSetupProgress(sessionId, 'error', undefined, undefined, setupResult.error);
-              } else {
-                if (setupResult.workingDirectory) {
-                  console.log('[SSH IPC] Updating session worktreePath to:', setupResult.workingDirectory);
-                  const workingDirectory = normalizeRemoteWorkdir(setupResult.workingDirectory);
-                  session.worktreePath = workingDirectory;
-                  session.repoPath = workingDirectory;
-                  if (session.sshConfig) {
-                    session.sshConfig.remoteWorkdir = workingDirectory;
-                  }
-                  const folderPath2 = getPathTail(workingDirectory, 2);
-                  session.name = `${sshConfig.host}:${folderPath2}`;
-                }
-                if (setupResult.setupOutput) {
-                  session.setupOutput = setupResult.setupOutput;
-                }
-                session.status = 'running';
-                sendSetupProgress(sessionId, 'completed', 'Setup completed successfully');
-              }
-            } else {
-              // Even when the user opts out of the broader Claude settings
-              // copy, initialize MCP once as part of session setup. This is
-              // deliberately outside model-turn startup.
-              void sshService.syncMcpConfigsToRemote(sessionId, sshConfig).catch((error) => {
-                console.warn('[SSH IPC] Background MCP session setup failed:', error);
-              });
-              session.status = 'running';
-              sendSetupProgress(sessionId, 'completed', 'Connected');
-            }
-          } catch (connError) {
-            console.error('[SSH IPC] Failed to establish SSH connection:', connError);
-            session.status = 'error';
-            session.errorMessage = connError instanceof Error ? connError.message : 'Connection failed';
-            sendSetupProgress(sessionId, 'error', undefined, undefined, session.errorMessage);
-          } finally {
-            session.updatedAt = new Date();
-            sessionStore.set(`sessions.${sessionId}`, session);
-            broadcastStatus();
-            console.log('[SSH IPC] SSH session setup finished:', sessionId, 'status:', session.status);
-          }
-        })();
-
-        // Return immediately with the pending session so the dialog can close.
-        console.log('[SSH IPC] SSH session record created (setup running async):', sessionId);
-        return session;
-      } catch (error) {
-        console.error('[SSH IPC] Failed to create SSH session:', error);
-        throw error;
-      }
-    }
+    async (_event, data: SshSessionInput) => createSshSession(data),
   );
 
   ipcMain.handle(

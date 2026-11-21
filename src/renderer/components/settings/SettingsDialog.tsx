@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { X, Eye, EyeOff, Check, Loader2, Search, Download, Sparkles, Settings, Key, History, AlertCircle, ExternalLink, Terminal, Copy, Bot, RefreshCw, BookOpen } from 'lucide-react';
+import { X, Eye, EyeOff, Check, Loader2, Search, Download, Sparkles, Settings, Key, History, AlertCircle, ExternalLink, Terminal, Copy, Bot, RefreshCw, BookOpen, Server } from 'lucide-react';
 import { DEFAULT_IN_APP_BROWSER_URL_PATTERNS } from '../../../shared/utils/browser-routing';
 import { useUIStore } from '../../stores/ui.store';
 import { useAudioStore } from '../../stores/audio.store';
 import { useSessionStore } from '../../stores/session.store';
 import ReleaseNotes from '../common/ReleaseNotes';
+import ConnectionsSettings from './ConnectionsSettings';
+import AntigravitySignIn from './AntigravitySignIn';
 import {
   getRealtimeVoiceLabel,
   OPENAI_REALTIME_MODEL,
@@ -19,7 +21,7 @@ import { PARABLE_MODE_ID } from '../../../shared/config/parable';
 import { CASCADE_MODE_ID } from '../../../shared/config/cascade';
 import { stripTerminalControlSequences } from '../../../shared/utils/remote-workdir';
 
-type TabId = 'general' | 'autoBuild' | 'parable' | 'agents' | 'releases';
+type TabId = 'general' | 'connections' | 'autoBuild' | 'parable' | 'agents' | 'releases';
 
 type ProviderStatus = {
   installed?: boolean;
@@ -36,7 +38,7 @@ type ProvidersState = {
   claude: ProviderStatus;
   codex: ProviderStatus;
   cursor: ProviderStatus;
-  gemini: ProviderStatus;
+  antigravity: ProviderStatus;
   grok: ProviderStatus;
   opencode: ProviderStatus;
   prime: ProviderStatus;
@@ -46,7 +48,7 @@ const DEFAULT_PROVIDERS: ProvidersState = {
   claude: { loggedIn: false },
   codex: { loggedIn: false },
   cursor: { loggedIn: false },
-  gemini: { loggedIn: false },
+  antigravity: { loggedIn: false },
   grok: { loggedIn: false },
   opencode: { loggedIn: false },
   prime: { loggedIn: false },
@@ -206,12 +208,12 @@ const VERIFICATION_OPTIONS: Array<{ value: string; label: string }> = [
 ];
 
 const AUTO_BUILD_MODEL_DEFAULTS: AutoBuildModelSettings = {
-  pr: 'claude-fable-5',
-  plan: 'claude-sonnet-4-6',
-  build: 'codex:gpt-5.6-sol',
-  verify: 'codex:gpt-5.6-sol',
+  pr: 'claude-fable-5-2',
+  plan: 'claude-sonnet-5-5',
+  build: 'codex:gpt-6.2-sol',
+  verify: 'codex:gpt-6.2-sol',
   refine: 'cursor:composer-2.5',
-  fallback: 'claude-sonnet-4-6',
+  fallback: 'claude-sonnet-5-5',
 };
 
 const AUTO_BUILD_MODEL_ROWS: Array<{ id: AutoBuildModelKey; label: string; detail: string }> = [
@@ -248,7 +250,7 @@ function autoBuildConfigFromState(
   verification?: AutoBuildVerificationSettings,
   customCats?: CustomCategoryState[],
   prePlanEnabled = true,
-  prePlanModel = 'claude-fable-5',
+  prePlanModel = 'claude-fable-5-2',
 ) {
   const parseBudget = (value: string) => {
     const parsed = Number(value);
@@ -366,7 +368,6 @@ const ApiKeyInputComponent = ({
       placeholder={isLoading ? 'Loading...' : placeholder}
       disabled={isLoading}
       className="w-full px-3 py-2 pr-10 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-[13px] placeholder:text-fg-5 focus:outline-none focus:ring-1 focus:ring-accent/50 disabled:opacity-50"
-      style={{ borderRadius: 0 }}
     />
     <button
       onClick={onToggleShow}
@@ -381,6 +382,7 @@ const ApiKeyInput = React.memo(ApiKeyInputComponent);
 
 const TABS: TabConfig[] = [
   { id: 'general', label: 'General', icon: <Settings size={14} /> },
+  { id: 'connections', label: 'Connections', icon: <Server size={14} /> },
   { id: 'autoBuild', label: 'Auto Build', icon: <Sparkles size={14} /> },
   { id: 'parable', label: 'Parable', icon: <BookOpen size={14} /> },
   { id: 'agents', label: 'Agents', icon: <Bot size={14} /> },
@@ -411,8 +413,6 @@ export default function SettingsDialog() {
   const [showCursorApiKey, setShowCursorApiKey] = useState(false);
   const [deepseekApiKey, setDeepseekApiKey] = useState('');
   const [showDeepseekApiKey, setShowDeepseekApiKey] = useState(false);
-  const [geminiApiKey, setGeminiApiKey] = useState('');
-  const [showGeminiApiKey, setShowGeminiApiKey] = useState(false);
   const [zaiApiKey, setZaiApiKey] = useState('');
   const [showZaiApiKey, setShowZaiApiKey] = useState(false);
   const [cerebrasApiKey, setCerebrasApiKey] = useState('');
@@ -469,7 +469,7 @@ export default function SettingsDialog() {
   const [autoBuildVerification, setAutoBuildVerification] = useState<AutoBuildVerificationSettings>(AUTO_BUILD_VERIFICATION_DEFAULTS);
   const [autoBuildCostAware, setAutoBuildCostAware] = useState(true);
   const [autoBuildPrePlanEnabled, setAutoBuildPrePlanEnabled] = useState(true);
-  const [autoBuildPrePlanModel, setAutoBuildPrePlanModel] = useState('claude-fable-5');
+  const [autoBuildPrePlanModel, setAutoBuildPrePlanModel] = useState('claude-fable-5-2');
   const [customCategories, setCustomCategories] = useState<CustomCategoryState[]>([]);
 
   // Parable mode — upstream owns subscription setup, OAuth, and executor routing.
@@ -671,7 +671,6 @@ export default function SettingsDialog() {
           setCustomModels((appSettings as any).customModels || []);
           setCursorApiKey((appSettings as any).cursorApiKey || '');
           setDeepseekApiKey((appSettings as any).deepseekApiKey || '');
-          setGeminiApiKey((appSettings as any).geminiApiKey || '');
           setZaiApiKey((appSettings as any).zaiApiKey || '');
           setCerebrasApiKey((appSettings as any).cerebrasApiKey || '');
           setXaiApiKey((appSettings as any).xaiApiKey || '');
@@ -684,7 +683,7 @@ export default function SettingsDialog() {
             setAutoBuildCostAware(savedAutoConfig.costAware);
           }
           setAutoBuildPrePlanEnabled(savedAutoConfig?.prePlanEnabled !== false);
-          setAutoBuildPrePlanModel(savedAutoConfig?.prePlanModel || 'claude-fable-5');
+          setAutoBuildPrePlanModel(savedAutoConfig?.prePlanModel || 'claude-fable-5-2');
           // Load effort settings
           const savedEffort: AutoBuildEffortSettings = { ...AUTO_BUILD_EFFORT_DEFAULTS };
           if (savedAutoConfig?.prEffort) savedEffort.pr = savedAutoConfig.prEffort;
@@ -734,7 +733,7 @@ export default function SettingsDialog() {
                 id: c.id,
                 label: c.label || c.id,
                 description: c.description || '',
-                model: c.model || 'claude-sonnet-4-6',
+                model: c.model || 'claude-sonnet-5-5',
                 effort: c.effort || '',
                 speed: c.speed || 'auto',
                 workflow: c.workflow || 'auto',
@@ -827,7 +826,6 @@ export default function SettingsDialog() {
       className={`relative inline-flex h-6 w-11 items-center transition-colors ${
         enabled ? color : 'bg-ink-4'
       } disabled:opacity-50`}
-      style={{ borderRadius: 0 }}
     >
       <span
         className={`inline-block h-4 w-4 transform bg-white transition-transform ${
@@ -863,7 +861,6 @@ export default function SettingsDialog() {
           rows={4}
           spellCheck={false}
           className="w-full px-3 py-2 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-xs focus:outline-none focus:ring-1 focus:ring-accent/50 disabled:opacity-50 resize-y"
-          style={{ borderRadius: 0 }}
           placeholder={'*.m.parcha.dev*\nlocalhost:*'}
         />
         <p className="text-[12px] text-fg-4">
@@ -919,7 +916,6 @@ export default function SettingsDialog() {
                     onClick={handleInstallQmd}
                     disabled={isLoading}
                     className="flex items-center gap-1 px-2 py-0.5 text-[12px] bg-accent/20 text-accent-text hover:bg-accent/30 transition-colors"
-                    style={{ borderRadius: 0 }}
                   >
                     <Download size={10} />
                     Install
@@ -976,7 +972,6 @@ export default function SettingsDialog() {
             }}
             disabled={isLoading || !lunchReminderEnabled}
             className="w-full px-3 py-2 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-[13px] focus:outline-none focus:ring-1 focus:ring-accent/50 disabled:opacity-50"
-            style={{ borderRadius: 0 }}
           />
           <p className="text-[12px] text-fg-4">
             Time to remind you to take a lunch break
@@ -1020,7 +1015,6 @@ export default function SettingsDialog() {
             }}
             disabled={isLoading || !bedtimeReminderEnabled}
             className="w-full px-3 py-2 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-[13px] focus:outline-none focus:ring-1 focus:ring-accent/50 disabled:opacity-50"
-            style={{ borderRadius: 0 }}
           />
           <p className="text-[12px] text-fg-4">
             Clock turns indigo → amber → red as bedtime approaches. Dialog locks the app at bedtime.
@@ -1069,7 +1063,6 @@ export default function SettingsDialog() {
               }}
               disabled={isLoading}
               className="w-full px-3 py-2 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-[13px] focus:outline-none focus:ring-1 focus:ring-accent/50 disabled:opacity-50"
-              style={{ borderRadius: 0 }}
             />
             <p className="text-[12px] text-fg-4">
               Shows a task review modal after this time (until 6 PM)
@@ -1133,7 +1126,6 @@ export default function SettingsDialog() {
                   }}
                   disabled={isLoading}
                   className="w-full px-3 py-2 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-[13px] focus:outline-none focus:ring-1 focus:ring-accent/50 disabled:opacity-50"
-                  style={{ borderRadius: 0 }}
                 />
               </div>
               <div className="space-y-2">
@@ -1148,7 +1140,6 @@ export default function SettingsDialog() {
                   disabled={isLoading}
                   placeholder="https://calendar.google.com/"
                   className="w-full px-3 py-2 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-[13px] focus:outline-none focus:ring-1 focus:ring-accent/50 disabled:opacity-50"
-                  style={{ borderRadius: 0 }}
                 />
                 <p className="text-[12px] text-fg-4">
                   Scheduled tasks open here in Build's browser as prefilled calendar events.
@@ -1373,7 +1364,7 @@ export default function SettingsDialog() {
     const getHarnessLabel = (id: string) => {
       if (id.startsWith('codex:')) return 'Codex';
       if (id.startsWith('cursor:')) return 'Cursor';
-      if (id.startsWith('gemini:')) return 'Gemini';
+      if (id.startsWith('antigravity:') || id.startsWith('gemini:')) return 'Antigravity';
       if (id.startsWith('grok:')) return 'Grok';
       if (id.startsWith('opencode:')) return 'DeepSeek';
       if (id.startsWith('prime:')) return 'Prime Agent';
@@ -1525,7 +1516,7 @@ export default function SettingsDialog() {
         id,
         label: 'New Category',
         description: '',
-        model: 'claude-sonnet-4-6',
+        model: 'claude-sonnet-5-5',
         effort: '',
         speed: 'auto',
         workflow: 'auto',
@@ -2380,7 +2371,7 @@ export default function SettingsDialog() {
     };
 
     return (
-      <div key={id} className="border border-line bg-ink-1" style={{ borderRadius: 0 }}>
+      <div key={id} className="border border-line bg-ink-1">
         <div className="p-3 border-b border-line">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
@@ -2586,38 +2577,17 @@ export default function SettingsDialog() {
         ),
       }),
       renderHarnessCard({
-        id: 'gemini',
-        label: 'Gemini CLI',
-        description: 'Google Gemini coding harness for Gemini Pro and Flash models.',
-        status: providers.gemini,
-        apiKeyLabel: 'Gemini API Key',
-        docsUrl: 'https://github.com/google-gemini/gemini-cli',
-        apiKeyInput: (
-          <ApiKeyInput
-            value={geminiApiKey}
-            onChange={setGeminiApiKey}
-            show={showGeminiApiKey}
-            onToggleShow={() => setShowGeminiApiKey(!showGeminiApiKey)}
-            placeholder="Enter your Google Gemini API key"
-            onSave={async (value) => {
-              await autoSaveAppSettings({ geminiApiKey: value });
-              await refreshProviders();
-            }}
-            isLoading={isLoading}
-            handleDebouncedChange={handleDebouncedChange}
-          />
-        ),
+        id: 'antigravity',
+        label: 'Antigravity CLI',
+        description: "Google's Antigravity agent harness (agy) for Gemini 4 and Gemini Flash models. Replaces Gemini CLI.",
+        status: providers.antigravity,
+        apiKeyLabel: 'Sign in',
+        docsUrl: 'https://antigravity.google/docs/install?tab=cli',
+        apiKeyInput: <AntigravitySignIn onSignedIn={() => { void refreshProviders(); }} />,
         keyHelp: (
           <>
-            Add a Gemini key from{' '}
-            <button
-              type="button"
-              onClick={() => window.electronAPI.app?.openExternal?.('https://aistudio.google.com/apikey')}
-              className="text-accent-text hover:underline"
-            >
-              AI Studio
-            </button>
-            .
+            Signs the Antigravity CLI in with your Google account on the chosen machine (This Mac or an SSH machine).
+            Credentials stay on that machine; no API key is needed.
           </>
         ),
       }),
@@ -2731,7 +2701,6 @@ export default function SettingsDialog() {
             onClick={refreshProviders}
             disabled={isCheckingProviders}
             className="flex items-center gap-1.5 h-7 px-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] text-[12px] text-fg-2 hover:text-fg hover:bg-claude-surface-hover disabled:opacity-60"
-            style={{ borderRadius: 0 }}
           >
             <RefreshCw size={11} className={isCheckingProviders ? 'animate-spin' : ''} />
             Refresh
@@ -2749,7 +2718,6 @@ export default function SettingsDialog() {
           onClick={handleContinue}
           disabled={!hasReadyAgent && !apiKey.trim()}
           className="w-full flex items-center justify-center gap-2 h-9 px-4 bg-fg text-ink-0 text-[13px] font-semibold hover:bg-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-          style={{ borderRadius: 0 }}
         >
           <Check size={13} />
           Continue to Build
@@ -2810,7 +2778,6 @@ export default function SettingsDialog() {
                 }}
                 placeholder="https://your-foundry-endpoint/v1/messages"
                 className="w-full px-3 py-2 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-[13px] placeholder:text-fg-5 focus:outline-none focus:ring-1 focus:ring-accent/50"
-                style={{ borderRadius: 0 }}
               />
             </div>
             <div>
@@ -2838,7 +2805,6 @@ export default function SettingsDialog() {
                 }}
                 placeholder="Sonnet model name"
                 className="w-full px-3 py-1.5 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-xs placeholder:text-fg-5 focus:outline-none focus:ring-1 focus:ring-accent/50"
-                style={{ borderRadius: 0 }}
               />
               <input
                 type="text"
@@ -2850,7 +2816,6 @@ export default function SettingsDialog() {
                 }}
                 placeholder="Haiku model name"
                 className="w-full px-3 py-1.5 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-xs placeholder:text-fg-5 focus:outline-none focus:ring-1 focus:ring-accent/50"
-                style={{ borderRadius: 0 }}
               />
               <input
                 type="text"
@@ -2862,7 +2827,6 @@ export default function SettingsDialog() {
                 }}
                 placeholder="Opus model name"
                 className="w-full px-3 py-1.5 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-xs placeholder:text-fg-5 focus:outline-none focus:ring-1 focus:ring-accent/50"
-                style={{ borderRadius: 0 }}
               />
             </div>
           </div>
@@ -2979,7 +2943,6 @@ export default function SettingsDialog() {
               setCustomModels(updated);
             }}
             className="h-7 px-2 text-[12px] text-fg-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] hover:bg-claude-surface-hover"
-            style={{ borderRadius: 0 }}
           >
             + Add Model
           </button>
@@ -3013,7 +2976,6 @@ export default function SettingsDialog() {
               }}
               placeholder="Display name (e.g. Kimi K2.6)"
               className="w-full px-3 py-1.5 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-xs placeholder:text-fg-5 focus:outline-none focus:ring-1 focus:ring-accent/50"
-              style={{ borderRadius: 0 }}
             />
             <input
               type="text"
@@ -3026,7 +2988,6 @@ export default function SettingsDialog() {
               }}
               placeholder="Model ID (e.g. kimi-k2.6-0528)"
               className="w-full px-3 py-1.5 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-xs placeholder:text-fg-5 focus:outline-none focus:ring-1 focus:ring-accent/50"
-              style={{ borderRadius: 0 }}
             />
             <input
               type="text"
@@ -3039,7 +3000,6 @@ export default function SettingsDialog() {
               }}
               placeholder="API base URL (e.g. https://api.moonshot.ai/anthropic)"
               className="w-full px-3 py-1.5 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-xs placeholder:text-fg-5 focus:outline-none focus:ring-1 focus:ring-accent/50"
-              style={{ borderRadius: 0 }}
             />
             <input
               type="password"
@@ -3052,7 +3012,6 @@ export default function SettingsDialog() {
               }}
               placeholder="API key"
               className="w-full px-3 py-1.5 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-xs placeholder:text-fg-5 focus:outline-none focus:ring-1 focus:ring-accent/50"
-              style={{ borderRadius: 0 }}
             />
           </div>
         ))}
@@ -3084,6 +3043,8 @@ export default function SettingsDialog() {
     switch (activeTab) {
       case 'general':
         return renderGeneralTab();
+      case 'connections':
+        return <ConnectionsSettings />;
       case 'autoBuild':
         return renderAutoBuildTab();
       case 'parable':
@@ -3108,7 +3069,6 @@ export default function SettingsDialog() {
       <div
         className="w-[1080px] max-w-[calc(100vw-48px)] h-[760px] max-h-[calc(100vh-48px)] bg-ink-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1),0_16px_40px_rgba(0,0,0,0.4)] flex"
         onClick={(e) => e.stopPropagation()}
-        style={{ borderRadius: 0 }}
       >
         {/* Left Sidebar - Tab Navigation */}
         <div className="w-[180px] shrink-0 border-r border-line bg-ink-1 flex flex-col">

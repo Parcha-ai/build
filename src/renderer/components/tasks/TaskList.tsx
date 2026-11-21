@@ -27,6 +27,9 @@ export default function TaskList() {
     resumePomodoro,
     stopPomodoro,
     syncPomodoroState,
+    provider,
+    romaSyncError,
+    refreshRemote,
   } = useTaskStore();
   const setActiveSession = useSessionStore((state) => state.setActiveSession);
 
@@ -41,6 +44,21 @@ export default function TaskList() {
       loadTasks();
     }
   }, [isLoaded, loadTasks]);
+
+  // Roma connected/disconnected/list changed → reload from the right provider.
+  useEffect(() => window.electronAPI.roma.onChanged(() => { void loadTasks(); }), [loadTasks]);
+
+  // Roma-backed to-dos: refresh when the window regains focus and every 60s.
+  useEffect(() => {
+    if (provider !== 'roma') return;
+    const onFocus = () => { void refreshRemote(); };
+    window.addEventListener('focus', onFocus);
+    const timer = window.setInterval(onFocus, 60_000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(timer);
+    };
+  }, [provider, refreshRemote]);
 
   useEffect(() => {
     const stopStateListener = window.electronAPI.pomodoro.onStateChanged(syncPomodoroState);
@@ -168,6 +186,9 @@ export default function TaskList() {
       <div className="px-2.5 mb-1.5 h-4 flex items-center gap-2">
         <span className="text-[11px] text-fg-4 uppercase tracking-[0.04em] flex-1">
           Today
+          {provider === 'roma' && (
+            <span className="ml-1.5 normal-case tracking-normal text-fg-5" title="To-dos are synced with Roma">· Roma</span>
+          )}
         </span>
         <button
           onClick={startFirstTask}
@@ -193,6 +214,13 @@ export default function TaskList() {
           </span>
         )}
       </div>
+
+      {provider === 'roma' && romaSyncError && (
+        <div className="mx-2.5 mb-1.5 flex items-start gap-1.5 text-[11px] leading-snug text-amber/90" title={romaSyncError}>
+          <span className="mt-[5px] inline-block h-[5px] w-[5px] flex-shrink-0 rounded-full bg-amber" />
+          <span className="line-clamp-2">{romaSyncError}</span>
+        </div>
+      )}
 
       {/* Active timer — the same clock is also kept alive in the system menu bar. */}
       {pomodoroState.status !== 'idle' && (

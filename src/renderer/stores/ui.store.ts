@@ -26,6 +26,11 @@ export interface BrowserWorkspaceTab {
   partitionId: string;
   name: string;
   url: string;
+  /** Live page title / favicon (Codex-style tabs show these, not "Browser N"). */
+  title?: string;
+  favicon?: string;
+  /** True once the user renamed the tab — then the name wins over the page title. */
+  customName?: boolean;
   createdAt: number;
 }
 
@@ -305,6 +310,12 @@ interface UIState {
   isCommandCenterActive: boolean;
   commandCenterFocusedSessionId: string | null;
 
+  // Software Factory — kanban of agent sessions by PR status
+  isFactoryActive: boolean;
+  factoryFilter: 'active' | 'all';
+  toggleFactory: () => void;
+  setFactoryFilter: (filter: 'active' | 'all') => void;
+
   // Agent View — triage dashboard
   isAgentViewActive: boolean;
   agentViewSelectedSessionId: string | null;
@@ -393,6 +404,7 @@ interface UIState {
   setActiveBrowserTab: (tabId: string) => void;
   renameBrowserTab: (tabId: string, name: string) => void;
   updateBrowserTabUrl: (tabId: string, url: string) => void;
+  updateBrowserTabMeta: (tabId: string, meta: { title?: string; favicon?: string }) => void;
   closeBrowserTab: (tabId: string) => void;
   setSessionSplitPane: (groupId: string, sessionId: string | null) => void;
   setActivePanelSession: (sessionId: string | null) => void;
@@ -439,6 +451,18 @@ export const useUIStore = create<UIState>((set, get) => ({
     try {
       return localStorage.getItem('grep-command-center-focused') || null;
     } catch (e) { return null; }
+  })(),
+
+  // Software Factory state — persisted via localStorage
+  isFactoryActive: (() => {
+    try {
+      return localStorage.getItem('grep-factory-active') === 'true';
+    } catch (e) { return false; }
+  })(),
+  factoryFilter: (() => {
+    try {
+      return localStorage.getItem('grep-factory-filter') === 'all' ? 'all' : 'active';
+    } catch (e) { return 'active'; }
   })(),
 
   // Agent View state — persisted via localStorage
@@ -786,10 +810,30 @@ export const useUIStore = create<UIState>((set, get) => ({
     return {
       isCommandCenterActive: newActive,
       commandCenterFocusedSessionId: newFocused,
-      // Mutually exclusive with Agent View
-      ...(newActive ? { isAgentViewActive: false } : {}),
+      // Mutually exclusive with Agent View and Software Factory
+      ...(newActive ? { isAgentViewActive: false, isFactoryActive: false } : {}),
     };
   }),
+
+  // Software Factory methods
+  toggleFactory: () => set((state) => {
+    const newActive = !state.isFactoryActive;
+    try {
+      localStorage.setItem('grep-factory-active', String(newActive));
+    } catch (e) { /* ignore */ }
+    return {
+      isFactoryActive: newActive,
+      // Mutually exclusive with Command Center and Agent View
+      ...(newActive ? { isCommandCenterActive: false, isAgentViewActive: false } : {}),
+    };
+  }),
+
+  setFactoryFilter: (filter) => {
+    try {
+      localStorage.setItem('grep-factory-filter', filter);
+    } catch (e) { /* ignore */ }
+    set({ factoryFilter: filter });
+  },
 
   setCommandCenterFocusedSession: (id: string | null) => {
     try {
@@ -807,8 +851,8 @@ export const useUIStore = create<UIState>((set, get) => ({
     } catch (e) { /* ignore */ }
     return {
       isAgentViewActive: newActive,
-      // Mutually exclusive with Command Center
-      ...(newActive ? { isCommandCenterActive: false } : {}),
+      // Mutually exclusive with Command Center and Software Factory
+      ...(newActive ? { isCommandCenterActive: false, isFactoryActive: false } : {}),
     };
   }),
 
@@ -973,13 +1017,26 @@ export const useUIStore = create<UIState>((set, get) => ({
   renameBrowserTab: (tabId, name) => set((state) => {
     const normalized = name.replace(/\s+/g, ' ').trim();
     if (!normalized) return state;
-    const tabs = state.browserTabs.map((tab) => tab.id === tabId ? { ...tab, name: normalized } : tab);
+    const tabs = state.browserTabs.map((tab) => tab.id === tabId ? { ...tab, name: normalized, customName: true } : tab);
     persistBrowserWorkspace(tabs, state.activeBrowserTabId, state.activeBrowserTabIdsByPartition);
     return { browserTabs: tabs };
   }),
 
   updateBrowserTabUrl: (tabId, url) => set((state) => {
     const tabs = state.browserTabs.map((tab) => tab.id === tabId ? { ...tab, url } : tab);
+    persistBrowserWorkspace(tabs, state.activeBrowserTabId, state.activeBrowserTabIdsByPartition);
+    return { browserTabs: tabs };
+  }),
+
+  updateBrowserTabMeta: (tabId, meta) => set((state) => {
+    let changed = false;
+    const tabs = state.browserTabs.map((tab) => {
+      if (tab.id !== tabId) return tab;
+      const next = { ...tab, ...meta };
+      if (next.title !== tab.title || next.favicon !== tab.favicon) changed = true;
+      return next;
+    });
+    if (!changed) return state;
     persistBrowserWorkspace(tabs, state.activeBrowserTabId, state.activeBrowserTabIdsByPartition);
     return { browserTabs: tabs };
   }),

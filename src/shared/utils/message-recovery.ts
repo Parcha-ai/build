@@ -23,7 +23,9 @@ export function harnessFromModel(model?: string | null): Harness {
   if (!model) return 'claude';
   if (model.startsWith('codex:')) return 'codex';
   if (model.startsWith('cursor:')) return 'cursor';
-  if (model.startsWith('gemini:')) return 'gemini';
+  if (model.startsWith('antigravity:')) return 'antigravity';
+  // Retired Gemini CLI ids now run on Antigravity.
+  if (model.startsWith('gemini:')) return 'antigravity';
   if (model.startsWith('opencode:')) return 'opencode';
   if (model.startsWith('prime:')) return 'prime';
   if (model.startsWith('custom:')) return 'custom';

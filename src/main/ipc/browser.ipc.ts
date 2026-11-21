@@ -4,6 +4,7 @@ import { arcBrowserImportService } from '../services/arc-browser-import.service'
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 import type { BrowserChatInsertPayload } from '../../shared/types';
 import { getBrowserPartitionName } from '../../shared/utils/browser-partition';
+import { registerOnePasswordHandlers } from './onepassword.ipc';
 
 function assertBrowserPartitionId(value: unknown): asserts value is string {
   if (typeof value !== 'string' || value.length === 0 || value.length > 200 || /[\\/\0]/.test(value)) {
@@ -12,6 +13,8 @@ function assertBrowserPartitionId(value: unknown): asserts value is string {
 }
 
 export function registerBrowserHandlers(ipcMain: IpcMain): void {
+  registerOnePasswordHandlers(ipcMain);
+
   // Browser previews also render in a detached window. DOM CustomEvents are
   // window-local, so relay captured screenshots/element context to every full
   // app renderer; the renderer that owns the target session accepts it.

@@ -1,4 +1,6 @@
 import { app, BrowserWindow, IpcMain } from 'electron';
+import { captainService } from '../services/captain.service';
+import { agentBus } from '../services/agent-bus.service';
 import Store from 'electron-store';
 import fs from 'fs';
 import path from 'path';
@@ -27,6 +29,7 @@ import { sessionTurnService, type TurnTransition } from '../services/session-tur
 import { recoveryService } from '../services/recovery.service';
 import { queueController } from '../services/queue-controller.service';
 import { slashWorkflowService } from '../services/slash-workflow.service';
+import { ensureImportedCodexTranscript } from '../services/codex-threads.service';
 
 // Settings store for Ralph Loop check
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -170,6 +173,11 @@ const MAX_RENDERER_TOOL_PAYLOAD_CHARS = 50_000;
 const RALPH_LOOP_COMPLETION_MARKER = '<promise>COMPLETE</promise>';
 
 const claudeService = new ClaudeService();
+captainService.configureRuntime({
+  hasActiveQuery: (id) => claudeService.hasActiveQuery(id),
+  getPendingInteraction: (id) => claudeService.getPendingInteraction(id),
+  getCanonicalMessages: (id, limit) => claudeService.getCanonicalMessages(id, limit),
+});
 claudeService.setOnSessionNameChanged(() => sessionService.refreshSessionList());
 
 const completedStreamMessages = new Map<string, ChatMessage[]>();
@@ -575,6 +583,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
       // every harness receives the same installed command or skill definition.
       const streamSession = await sessionService.getSession(sessionId).catch(() => null);
       const modelMessage = await resolveCrossHarnessWorkflowMessage(sessionId, message, streamSession);
+      agentBus.noteTurnStarted(sessionId, message);
 
       // Create batcher for this session
       const batcher = new ChunkBatcher(
@@ -1403,6 +1412,9 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
     // Build's canonical per-session transcript is the primary source for app
     // hydration. Claude SDK transcripts are legacy/backfill only inside
     // getCanonicalMessages(), so non-Claude harness messages survive reloads.
+    // Chats imported from the Codex desktop app pull their history from the
+    // owning machine's Codex app-server on first open (no-op otherwise).
+    await ensureImportedCodexTranscript(sessionId);
     const canonicalMessages = await claudeService.getCanonicalMessages(sessionId, limit);
     // completedStreamStore is Build-owned local recovery, not a Claude transcript.
     // Keep merging it for older sessions until all historical rows have been

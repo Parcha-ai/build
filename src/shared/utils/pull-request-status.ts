@@ -1,4 +1,6 @@
 import type {
+  BoardPullRequest,
+  BoardPullRequestState,
   PullRequestCheckState,
   PullRequestLifecycle,
   PullRequestStatus,
@@ -113,6 +115,33 @@ export function parsePullRequestStatus(output: string): PullRequestStatus | null
     ...(asString(raw.mergeStateStatus) ? { mergeStateStatus: asString(raw.mergeStateStatus) } : {}),
     ...(asString(raw.mergeable) ? { mergeable: asString(raw.mergeable) } : {}),
     ...(asString(raw.updatedAt) ? { updatedAt: asString(raw.updatedAt) } : {}),
+  };
+}
+
+/**
+ * Parse `gh pr list --state all --json ...,state,mergedAt,closedAt` output.
+ * gh lists newest first, so the first well-formed row is the branch's
+ * current PR (a reused branch name resolves to its most recent PR).
+ */
+export function parseBoardPullRequest(output: string): BoardPullRequest | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return null;
+  const raw = parsed[0] as RawPullRequest & { state?: unknown; mergedAt?: unknown; closedAt?: unknown };
+  const base = parsePullRequestStatus(JSON.stringify([raw]));
+  if (!base) return null;
+  const rawState = asString(raw.state)?.toUpperCase();
+  const state: BoardPullRequestState = rawState === 'MERGED' || rawState === 'CLOSED' ? rawState : 'OPEN';
+  return {
+    ...base,
+    state,
+    isDraft: raw.isDraft === true,
+    ...(asString(raw.mergedAt) ? { mergedAt: asString(raw.mergedAt) } : {}),
+    ...(asString(raw.closedAt) ? { closedAt: asString(raw.closedAt) } : {}),
   };
 }
 

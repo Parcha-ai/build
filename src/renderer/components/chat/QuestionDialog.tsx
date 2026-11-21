@@ -122,7 +122,7 @@ export default function QuestionDialog({ request, onAnswer, onCancel }: Question
                               : 'shadow-[inset_0_0_0_1.5px_#666666]'
                           }
                         `}
-                        style={{ borderRadius: question.multiSelect ? 0 : '50%' }}
+                        style={{ borderRadius: question.multiSelect ? 4 : '50%' }}
                       >
                         {isSelected && <Check size={10} strokeWidth={3} className="text-[#0A0A0A]" />}
                       </div>

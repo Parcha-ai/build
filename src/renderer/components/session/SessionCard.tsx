@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { Play, Square, Trash2, GitBranch, GitFork, Server, Upload, Pencil, Star, Download, RefreshCw, LayoutGrid, X } from 'lucide-react';
+import { Loader2, Play, Square, Trash2, GitBranch, GitFork, Server, Upload, Pencil, Star, Download, RefreshCw, LayoutGrid, X } from 'lucide-react';
 import { useSessionStore } from '../../stores/session.store';
+import { useUnreadStore } from '../../stores/unread.store';
 import type { Session } from '../../../shared/types';
 import { GSTACK_MODE_META } from '../../../shared/types';
 import { getSessionDisplayName } from '../../utils/session-display';
@@ -32,9 +33,13 @@ interface SessionCardProps {
   displayName?: string;
   onTeleportRequest?: (session: Session) => void;
   onDownload?: (session: Session) => void;
+  /** Codex-style single-line row (project list): no branch line, dot only when live. */
+  compact?: boolean;
+  /** Compact only: icon at the row's left (e.g. chat bubble for pinned chats). */
+  leadingIcon?: React.ReactNode;
 }
 
-export default function SessionCard({ session, isActive, onClick, isFork = false, displayName, onTeleportRequest, onDownload }: SessionCardProps) {
+export default function SessionCard({ session, isActive, onClick, isFork = false, displayName, onTeleportRequest, onDownload, compact = false, leadingIcon }: SessionCardProps) {
   const sessions = useSessionStore((s) => s.sessions);
   const startSession = useSessionStore((s) => s.startSession);
   const stopSession = useSessionStore((s) => s.stopSession);
@@ -45,6 +50,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
   const commandCenterSessionIds = useSessionStore((s) => s.commandCenterSessionIds);
   const loadMessages = useSessionStore((s) => s.loadMessages);
   const activity = useSessionStore((s) => s.sessionActivity[session.id]);
+  const isUnread = useUnreadStore((s) => Boolean(s.unread[session.id]));
   const resolvedDisplayName = displayName || getSessionDisplayName(session);
   // Check if this session (or its root) is in the command center
   const isInCommandCenter = useMemo(() => {
@@ -296,6 +302,164 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
     );
   };
 
+  // Hover overlay — star + actions float over the row on hover
+  const hoverActions = (
+      <div className={`absolute right-1 hidden group-hover:flex items-center gap-0.5 px-1 rounded-sm bg-claude-surface-hover shadow-[-8px_0_8px_#1E1E1E] ${compact ? 'top-1/2 -translate-y-1/2 py-0' : 'top-1 py-0.5'}`}>
+        {compact && (
+          <button
+            onClick={handleEditClick}
+            className="p-1 transition-colors hover:bg-[#262626] text-fg-4 hover:text-fg-2"
+            title="Rename session"
+          >
+            <Pencil size={12} />
+          </button>
+        )}
+        <button
+          onClick={handleStarToggle}
+          className={`p-1 transition-all ${
+            session.isStarred
+              ? 'text-amber hover:bg-amber/20'
+              : 'text-fg-4 hover:text-fg-2 hover:bg-[#262626]'
+          }`}
+          title={session.isStarred ? 'Unstar session' : 'Star session'}
+        >
+          <Star size={12} fill={session.isStarred ? 'currentColor' : 'none'} />
+        </button>
+        {session.status === 'stopped' && (
+          <button
+            onClick={handleStart}
+            className="p-1 transition-colors hover:bg-[#262626] text-diff-add"
+            title="Start session"
+          >
+            <Play size={12} />
+          </button>
+        )}
+        {session.status === 'running' && (
+          <button
+            onClick={handleStop}
+            className="p-1 transition-colors hover:bg-[#262626] text-fg-3 hover:text-fg"
+            title="Stop session"
+          >
+            <Square size={12} />
+          </button>
+        )}
+        {!isSSH && onTeleportRequest && (
+          <button
+            onClick={handleTeleport}
+            className="p-1 transition-colors hover:bg-[#262626] text-fg-4 hover:text-fg-2"
+            title="Teleport to SSH remote"
+          >
+            <Upload size={12} />
+          </button>
+        )}
+        {isSSH && (
+          <button
+            onClick={handleReconnect}
+            className="p-1 transition-colors hover:bg-[#262626] text-fg-4 hover:text-fg-2"
+            title="Reconnect SSH session"
+          >
+            <RefreshCw size={12} />
+          </button>
+        )}
+        {isSSH && onDownload && (
+          <button
+            onClick={handleDownload}
+            className="p-1 transition-colors hover:bg-[#262626] text-fg-4 hover:text-fg-2"
+            title="Download to local folder"
+          >
+            <Download size={12} />
+          </button>
+        )}
+        <button
+          onClick={handleCommandCenterToggle}
+          className={`p-1 transition-colors ${
+            isInCommandCenter
+              ? 'text-accent hover:bg-accent/20'
+              : 'text-fg-4 hover:text-fg-2 hover:bg-[#262626]'
+          }`}
+          title={isInCommandCenter ? 'Remove from Command Center' : 'Add to Command Center'}
+        >
+          <LayoutGrid size={12} />
+        </button>
+        <button
+          onClick={handleDelete}
+          className="p-1 transition-colors hover:bg-diff-del/15 text-fg-4 hover:text-diff-del"
+          title="Delete session"
+        >
+          <Trash2 size={12} />
+        </button>
+      </div>
+  );
+
+  if (compact) {
+    // Codex-style right-side status glyph: spinner while working, amber dot when
+    // it needs you, red ✕ on error. Idle rows show nothing.
+    const statusGlyph = session.status === 'error' ? (
+      <X size={11} strokeWidth={2.6} className="text-diff-del" aria-label="Error" />
+    ) : activity === 'waiting' ? (
+      <span className="w-[7px] h-[7px] rounded-full bg-amber shadow-[0_0_0_3px_rgba(240,180,41,0.18)]" aria-label="Needs you" />
+    ) : activity === 'active' || isAnimating ? (
+      <Loader2 size={11} strokeWidth={2.4} className="animate-spin text-accent" aria-label="Running" />
+    ) : isUnread ? (
+      <span className="w-[7px] h-[7px] rounded-full bg-accent" aria-label="Unread" />
+    ) : null;
+    return (
+      <div
+        onClick={onClick}
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData('text/session-id', session.id);
+          e.dataTransfer.effectAllowed = 'copy';
+        }}
+        title={[rowTooltip, secondaryStatus].filter(Boolean).join('\n')}
+        className={`relative h-7 pr-2 rounded-md flex items-center gap-1.5 cursor-pointer transition-colors group ${
+          leadingIcon ? 'pl-2.5' : 'pl-8'
+        } ${isActive ? 'bg-claude-surface-hover' : 'hover:bg-claude-surface-hover/60'}`}
+        style={session.gstackMode && GSTACK_MODE_META[session.gstackMode]
+          ? { boxShadow: `inset 2px 0 0 ${GSTACK_MODE_META[session.gstackMode].color}` }
+          : undefined}
+      >
+        {leadingIcon && (
+          <span className="w-[14px] mr-0.5 flex-shrink-0 flex items-center justify-center text-fg-4">{leadingIcon}</span>
+        )}
+        {isRenaming ? (
+          <input
+            ref={inputRef}
+            type="text"
+            value={editedName}
+            onChange={(e) => setEditedName(e.target.value)}
+            onBlur={saveRename}
+            onKeyDown={handleKeyDown}
+            className="flex-1 min-w-0 text-[13px] bg-ink-3 shadow-[inset_0_0_0_1px_#4C9AFF] px-1 py-0.5 text-fg outline-none"
+            onClick={(e) => e.stopPropagation()}
+          />
+        ) : (
+          <span
+            className={`min-w-0 truncate text-[13px] leading-[18px] ${
+              activity === 'waiting' ? 'text-amber' : isActive || isUnread ? 'text-fg' : 'text-fg-2'
+            } ${isUnread && !isActive ? 'font-medium' : ''}`}
+            onDoubleClick={handleDoubleClick}
+          >
+            {resolvedDisplayName}
+          </span>
+        )}
+        {harness !== 'claude' && !isRenaming && (
+          <span className="flex-shrink-0 font-mono text-[9.5px] leading-none px-[5px] py-[2px] uppercase text-fg-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)]">
+            {harness}
+          </span>
+        )}
+        <span className="ml-auto flex-shrink-0 flex items-center gap-1.5">
+          {statusGlyph}
+          <PullRequestStatusIcon sessionId={session.id} branch={session.branch} size={10} />
+          <span className="font-mono text-[10.5px] text-fg-5">
+            {formatRelativeDate(new Date(session.updatedAt))}
+          </span>
+        </span>
+        {hoverActions}
+      </div>
+    );
+  }
+
   return (
     <div
       onClick={onClick}
@@ -305,7 +469,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
         e.dataTransfer.effectAllowed = 'copy';
       }}
       title={rowTooltip}
-      className={`relative px-2.5 py-2 cursor-pointer transition-colors group ${
+      className={`relative px-2.5 py-2 rounded-md cursor-pointer transition-colors group ${
         isActive
           ? 'bg-claude-surface-hover'
           : 'hover:bg-claude-surface-hover/60'
@@ -395,83 +559,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
         </div>
       </div>
 
-      {/* Hover overlay — star + actions float over text on hover */}
-      <div className="absolute right-1 top-1 hidden group-hover:flex items-center gap-0.5 px-1 py-0.5 bg-claude-surface-hover shadow-[-8px_0_8px_#1E1E1E]">
-        <button
-          onClick={handleStarToggle}
-          className={`p-1 transition-all ${
-            session.isStarred
-              ? 'text-amber hover:bg-amber/20'
-              : 'text-fg-4 hover:text-fg-2 hover:bg-[#262626]'
-          }`}
-          title={session.isStarred ? 'Unstar session' : 'Star session'}
-        >
-          <Star size={12} fill={session.isStarred ? 'currentColor' : 'none'} />
-        </button>
-        {session.status === 'stopped' && (
-          <button
-            onClick={handleStart}
-            className="p-1 transition-colors hover:bg-[#262626] text-diff-add"
-            title="Start session"
-          >
-            <Play size={12} />
-          </button>
-        )}
-        {session.status === 'running' && (
-          <button
-            onClick={handleStop}
-            className="p-1 transition-colors hover:bg-[#262626] text-fg-3 hover:text-fg"
-            title="Stop session"
-          >
-            <Square size={12} />
-          </button>
-        )}
-        {!isSSH && onTeleportRequest && (
-          <button
-            onClick={handleTeleport}
-            className="p-1 transition-colors hover:bg-[#262626] text-fg-4 hover:text-fg-2"
-            title="Teleport to SSH remote"
-          >
-            <Upload size={12} />
-          </button>
-        )}
-        {isSSH && (
-          <button
-            onClick={handleReconnect}
-            className="p-1 transition-colors hover:bg-[#262626] text-fg-4 hover:text-fg-2"
-            title="Reconnect SSH session"
-          >
-            <RefreshCw size={12} />
-          </button>
-        )}
-        {isSSH && onDownload && (
-          <button
-            onClick={handleDownload}
-            className="p-1 transition-colors hover:bg-[#262626] text-fg-4 hover:text-fg-2"
-            title="Download to local folder"
-          >
-            <Download size={12} />
-          </button>
-        )}
-        <button
-          onClick={handleCommandCenterToggle}
-          className={`p-1 transition-colors ${
-            isInCommandCenter
-              ? 'text-accent hover:bg-accent/20'
-              : 'text-fg-4 hover:text-fg-2 hover:bg-[#262626]'
-          }`}
-          title={isInCommandCenter ? 'Remove from Command Center' : 'Add to Command Center'}
-        >
-          <LayoutGrid size={12} />
-        </button>
-        <button
-          onClick={handleDelete}
-          className="p-1 transition-colors hover:bg-diff-del/15 text-fg-4 hover:text-diff-del"
-          title="Delete session"
-        >
-          <Trash2 size={12} />
-        </button>
-      </div>
+      {hoverActions}
     </div>
   );
 }

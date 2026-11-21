@@ -166,7 +166,7 @@ export const SpeakerButton: React.FC<SpeakerButtonProps> = ({
     <div className="flex items-center gap-2">
       {/* Playing/buffering indicator with waveform */}
       {isPlaying && !isLoading && (
-        <div className="flex items-center gap-2 px-2 py-1 bg-accent/[0.13] shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)]" style={{ borderRadius: 0 }}>
+        <div className="flex items-center gap-2 px-2 py-1 bg-accent/[0.13] shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)]">
           <AudioWaveform isActive={!isBuffering} color="rgb(76, 154, 255)" barCount={6} height={12} />
           {isBuffering && (
             <span className="text-[11px] text-accent-text uppercase tracking-[0.04em]">
@@ -178,7 +178,7 @@ export const SpeakerButton: React.FC<SpeakerButtonProps> = ({
 
       {/* Loading indicator */}
       {isLoading && (
-        <div className="flex items-center gap-2 px-2 py-1 bg-accent/[0.13] shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)]" style={{ borderRadius: 0 }}>
+        <div className="flex items-center gap-2 px-2 py-1 bg-accent/[0.13] shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)]">
           <Radio className="w-3 h-3 text-accent-text animate-pulse" />
           <span className="text-[11px] text-accent-text uppercase tracking-[0.04em]">
             Streaming
@@ -198,7 +198,6 @@ export const SpeakerButton: React.FC<SpeakerButtonProps> = ({
           }
           ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}
         `}
-        style={{ borderRadius: 0 }}
         title={isPlaying ? 'Stop playback' : 'Play with text-to-speech'}
       >
         {isLoading ? (
@@ -211,7 +210,7 @@ export const SpeakerButton: React.FC<SpeakerButtonProps> = ({
 
         {/* Subtle animation when playing */}
         {isPlaying && !isLoading && (
-          <span className="absolute inset-0 border border-accent/60 animate-pulse" style={{ borderRadius: 0 }} />
+          <span className="absolute inset-0 border border-accent/60 animate-pulse" />
         )}
       </button>
     </div>

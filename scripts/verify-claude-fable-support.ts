@@ -80,18 +80,18 @@ assert.match(
 );
 assert.match(
   modelPricing,
-  /if \(normalized\.includes\('fable'\)\) return MODEL_PRICING\['claude-fable-5'\]/,
+  /if \(normalized\.includes\('fable'\)\) return MODEL_PRICING\['claude-fable-5-2'\]/,
   'Analytics pricing fallback must recognize Fable aliases',
 );
 assert.match(
   analyticsService,
-  /if \(\/\\b\(fable\)\\b\/\.test\(lower\)\) return 'claude-fable-5'/,
+  /if \(\/\\b\(fable\)\\b\/\.test\(lower\)\) return 'claude-fable-5-2'/,
   'Historical override inference must recognize user requests for Fable',
 );
 assert.match(
   tokenDashboard,
-  /if \(model\.includes\('fable-5'\)\) return 'Fable 5'/,
-  'Token dashboard must display a clean Fable 5 label',
+  /return formatModelLabel\(model\) \|\| model;/,
+  'Token dashboard must use the shared model label formatter (verify-model-catalog covers the labels)',
 );
 assert.match(
   harnessPolicy,

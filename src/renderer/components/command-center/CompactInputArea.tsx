@@ -244,7 +244,6 @@ export default function CompactInputArea({ sessionId, disabled, isStreaming }: C
           <button
             onClick={() => cancelStream(sessionId)}
             className="flex h-6 w-6 items-center justify-center bg-fg text-ink-0 hover:bg-white flex-shrink-0"
-            style={{ borderRadius: 0 }}
             title="Stop"
           >
             <Square size={10} fill="currentColor" strokeWidth={0} />

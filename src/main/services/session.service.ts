@@ -15,6 +15,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { transcriptService } from './transcript.service';
 import { hasExistingSessionTitle, rememberAutoSessionTitle, sanitizeSessionTitle } from './session-title.service';
 import { normalizeClaudeSdkSessionId } from '../../shared/utils/claude-session-id';
+import { stripPassphrase } from './machine-secrets.service';
 
 interface SessionCreateConfig {
   name: string;
@@ -52,7 +53,12 @@ export NODE_ENV=development
 
 const MAX_PERSISTED_DISCOVERED_SESSIONS = 250;
 
+/** Fired after each discovery pass (consumed by the workspace registry backfill). */
+export const sessionDiscoveryEvents = new EventEmitter();
+
 export class SessionService extends EventEmitter {
+  /** Sessions pruned at startup this run; read once by the workspace backfill. */
+  static prunedSessionsForBackfill: Session[] = [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private store: any;
   private dockerService: DockerService;
@@ -455,6 +461,9 @@ Only return the title, nothing else.`
       const updated = (s as any).updatedAt;
       const ts = updated ? new Date(updated).getTime() : 0;
       if (ts < cutoff) {
+        // Remember the project identity before the session disappears so the
+        // workspace registry backfill can still create its Project.
+        SessionService.prunedSessionsForBackfill.push(s);
         this.store.delete(`sessions.${sid}`);
         pruned++;
       }
@@ -494,6 +503,7 @@ Only return the title, nothing else.`
 
       this.lastDiscoveryTime = Date.now();
       this.persistDiscoveredSessions();
+      sessionDiscoveryEvents.emit('discovered');
 
       // Backfill AI names for any unnamed forks (one-time)
       this.backfillForkNames();
@@ -998,7 +1008,7 @@ Only return the title, nothing else.`
       worktreePath: originalSession.worktreePath,
       repoPath: originalSession.repoPath,
       isDevMode: originalSession.isDevMode,
-      sshConfig: originalSession.sshConfig,
+      sshConfig: stripPassphrase(originalSession.sshConfig),
     };
 
     // Store the forked session
@@ -1124,7 +1134,7 @@ Only return the title, nothing else.`
       worktreePath: parentSession.worktreePath,
       repoPath: parentSession.repoPath,
       isDevMode: parentSession.isDevMode,
-      sshConfig: parentSession.sshConfig,
+      sshConfig: stripPassphrase(parentSession.sshConfig),
       // For SSH forks: tell streamMessage to use resume+forkSession on first query
       ...(parentSession.sshConfig && parentSdkSessionId ? { forkFromSdkSessionId: parentSdkSessionId } : {}),
     };

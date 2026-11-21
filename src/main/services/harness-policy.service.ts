@@ -9,8 +9,9 @@ import type {
   EffortLevel as ClaudeEffortLevel,
   ThinkingConfig,
 } from '@anthropic-ai/claude-agent-sdk';
+import { permissionModeToAgyFlags, type AgyPermissionFlags } from '../../shared/utils/antigravity';
 
-export type CodexReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+export type CodexReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface HarnessPolicyTranslation {
   harness: Harness;
@@ -38,6 +39,7 @@ export interface HarnessPolicyTranslation {
   gemini?: {
     approvalMode?: 'default' | 'auto_edit' | 'yolo' | 'plan';
   };
+  antigravity?: AgyPermissionFlags;
 }
 
 const CLAUDE_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
@@ -58,8 +60,11 @@ export function normalizeMetaEffort(effort?: string): string | undefined {
   }
 }
 
+// Adaptive-thinking models must never get a budget (maxThinkingTokens → budget_tokens
+// is a 400 on all Claude 5.x models, incl. Haiku 5.5). Fable 5.x and Opus 5.5 also 400
+// on thinking: disabled, so effort is the only depth control for them.
 function supportsClaudeAdaptiveThinking(model: string): boolean {
-  return /fable-5|opus-(?:5|4-(?:6|7|8))|sonnet-(?:5|4-6)/i.test(model);
+  return /fable-5|opus-(?:5|4-(?:6|7|8))|sonnet-(?:5|4-6)|haiku-5/i.test(model);
 }
 
 function claudeFallbackThinkingTokens(effort?: string, model = ''): number | undefined {
@@ -88,7 +93,13 @@ function claudeEffort(effort?: string): ClaudeEffortLevel | undefined {
     : undefined;
 }
 
-function codexReasoningEffort(effort?: string): CodexReasoningEffort | undefined {
+// Codex catalog (0.171): GPT-6.x and GPT-5.6 accept low…max (most also 'ultra', which
+// Build does not expose). Older catalog entries top out at xhigh.
+function codexSupportsMaxEffort(model = ''): boolean {
+  return /gpt-(?:6|5\.6)/i.test(model);
+}
+
+function codexReasoningEffort(effort?: string, model?: string): CodexReasoningEffort | undefined {
   switch (normalizeMetaEffort(effort)) {
     case 'low':
       return 'low';
@@ -97,10 +108,12 @@ function codexReasoningEffort(effort?: string): CodexReasoningEffort | undefined
     case 'high':
       return 'high';
     case 'xhigh':
-    case 'max':
       return 'xhigh';
+    case 'max':
+      return codexSupportsMaxEffort(model) ? 'max' : 'xhigh';
     case 'minimal':
-      return 'minimal';
+      // The GPT-6 / 5.6 catalog dropped 'minimal'; its floor is 'low'.
+      return codexSupportsMaxEffort(model) ? 'low' : 'minimal';
     default:
       return undefined;
   }
@@ -209,7 +222,7 @@ export function translateHarnessPolicy(options: {
 
   if (options.harness === 'codex') {
     translated.codex = {
-      ...(codexReasoningEffort(effort) ? { modelReasoningEffort: codexReasoningEffort(effort) } : {}),
+      ...(codexReasoningEffort(effort, options.model) ? { modelReasoningEffort: codexReasoningEffort(effort, options.model) } : {}),
     };
   }
 
@@ -218,6 +231,10 @@ export function translateHarnessPolicy(options: {
       ...(permissionToCursorMode(options.permissionMode) ? { mode: permissionToCursorMode(options.permissionMode) } : {}),
       ...(options.permissionMode === 'plan' || options.permissionMode === 'dontAsk' ? { sandbox: 'enabled' } : {}),
     };
+  }
+
+  if (options.harness === 'antigravity') {
+    translated.antigravity = permissionModeToAgyFlags(options.permissionMode);
   }
 
   if (options.harness === 'gemini') {

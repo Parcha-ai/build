@@ -9,6 +9,8 @@ import MainContent from './components/layout/MainContent';
 import StatusBar from './components/layout/StatusBar';
 import LoginScreen from './components/auth/LoginScreen';
 import SettingsDialog from './components/settings/SettingsDialog';
+import WorkspaceDialogs from './components/projects/WorkspaceDialogs';
+import { newChatInCurrentProject } from './stores/workspace.store';
 import ApiKeyOnboarding from './components/onboarding/ApiKeyOnboarding';
 import QuickSearch from './components/editor/QuickSearch';
 import FileContentSearch from './components/editor/FileContentSearch';
@@ -26,6 +28,8 @@ import { getBrowserPartitionId } from '../shared/utils/browser-partition';
 import { openLinkInAppBrowser } from './utils/open-link-in-browser';
 import BrowserSessionTab from './components/preview/BrowserSessionTab';
 import BrowserPreviewBoundary from './components/preview/BrowserPreviewBoundary';
+import { TopBarControlsContext, SidebarTopStrip } from './components/layout/topbar';
+import { startUnreadTracking } from './stores/unread.store';
 import type { BrowserChatInsertPayload } from '../shared/types';
 
 // Check if we're running in Electron (has electronAPI) or browser preview mode
@@ -160,7 +164,6 @@ function PreviewMode() {
                 <div
                   key={name}
                   className="px-3 py-2 bg-claude-bg border border-claude-border text-sm font-mono text-claude-text-secondary"
-                  style={{ borderRadius: 0 }}
                 >
                   {name}
                 </div>
@@ -307,7 +310,7 @@ const StatusBarClock = memo(function StatusBarClock({
 
 // Segmented title-bar toggle: 28×24, active #262626
 const segBtn = (active: boolean) =>
-  `w-7 h-6 flex items-center justify-center transition-colors ${
+  `w-7 h-6 rounded-[8px] flex items-center justify-center transition-colors ${
     active ? 'bg-[#262626] text-fg' : 'text-fg-4 hover:text-fg-2'
   }`;
 
@@ -443,15 +446,6 @@ function ElectronApp() {
     }
   };
 
-  // Title bar breadcrumb: ›_ <project> / <branch>
-  const titleSession = sessions.find((s) => s.id === activeSessionId);
-  const titleProject = (() => {
-    if (!titleSession) return '';
-    const raw = titleSession.sshConfig?.remoteWorkdir || titleSession.repoPath || titleSession.worktreePath || '';
-    const base = raw.replace(/\/+$/, '').split('/').filter(Boolean).pop();
-    return base || titleSession.name || '';
-  })();
-  const titleBranch = titleSession?.branch || '';
 
   const [isInitialized, setIsInitialized] = useState(false);
 
@@ -470,6 +464,9 @@ function ElectronApp() {
   const activeSession = sessions.find((s) => s.id === activeSessionId);
 
   // Load lunch + bedtime settings
+  // Codex-style unread dots: mark chats whose turn finished while unseen.
+  useEffect(() => startUnreadTracking(), []);
+
   useEffect(() => {
     window.electronAPI.settings.get().then((settings) => {
       setLunchReminderEnabled(settings.lunchReminderEnabled || false);
@@ -767,6 +764,13 @@ function ElectronApp() {
         return;
       }
 
+      // Cmd+Shift+B: Toggle Software Factory board
+      if (primaryModifierPressed && e.shiftKey && !e.altKey && e.code === 'KeyB') {
+        e.preventDefault();
+        if (!e.repeat) useUIStore.getState().toggleFactory();
+        return;
+      }
+
       // Cmd+Shift+A: Toggle Agent View
       if (primaryModifierPressed && e.shiftKey && (e.key === 'a' || e.key === 'A')) {
         e.preventDefault();
@@ -794,6 +798,13 @@ function ElectronApp() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  // Sidebar "New chat" row → same one-click chat as ⌘N.
+  useEffect(() => {
+    const onNewChat = () => { void newChatInCurrentProject(); };
+    window.addEventListener('build:new-chat-in-project', onNewChat);
+    return () => window.removeEventListener('build:new-chat-in-project', onNewChat);
+  }, []);
+
   // Native shortcut bridge from the main process for packaged builds
   useEffect(() => {
     const unsubscribe = window.electronAPI.app.onShortcutTriggered(({ action }) => {
@@ -807,6 +818,9 @@ function ElectronApp() {
         case 'toggle-agent-view':
           useUIStore.getState().toggleAgentView();
           return;
+        case 'toggle-factory':
+          useUIStore.getState().toggleFactory();
+          return;
         case 'toggle-file-search':
           useEditorStore.getState().toggleFileSearch();
           return;
@@ -815,6 +829,9 @@ function ElectronApp() {
           return;
         case 'new-session':
           useUIStore.getState().openNewSessionDialog();
+          return;
+        case 'new-chat-in-project':
+          void newChatInCurrentProject();
           return;
         case 'browser-refresh': {
           const uiState = useUIStore.getState();
@@ -1024,50 +1041,13 @@ function ElectronApp() {
     return <LoginScreen />;
   }
 
-  return (
-    <div className={`h-screen w-screen flex flex-col bg-claude-bg overflow-hidden ${showEveningPlanningLock ? 'planning-lock-active' : ''}`}>
-      {/* Title bar with drag region and controls */}
-      <div
-        className="titlebar-drag-region relative h-10 flex-shrink-0 bg-ink-0 border-b border-line flex items-center gap-3.5 pr-3.5"
-        style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-      >
-        {/* Left: spacer for macOS traffic lights, then ›_ project / branch breadcrumb (draggable) */}
-        <div className="w-20 flex-shrink-0" />
-        <div className="flex-1 min-w-0 flex items-center">
-          {titleProject && (
-            <div className="max-w-[calc(50vw-150px)] min-w-0 pl-1 flex items-center gap-2 text-[12.5px] text-fg-3 pointer-events-none">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" className="text-fg flex-shrink-0">
-                <path d="m6 8 4 4-4 4" />
-                <path d="M13 16h5" />
-              </svg>
-              <span className="text-fg font-medium truncate flex-shrink-0 max-w-[45%]">{titleProject}</span>
-              {titleBranch && (
-                <>
-                  <span className="text-[#555555] flex-shrink-0">/</span>
-                  <span className="font-mono text-[12px] truncate">{titleBranch}</span>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Center: Clock with lunch/bedtime countdown — isolated component to avoid re-rendering entire app */}
-        <div className="absolute left-1/2 transform -translate-x-1/2 flex items-center">
-          <StatusBarClock lunchReminderEnabled={lunchReminderEnabled} lunchTime={lunchTime} bedtimeReminderEnabled={bedtimeReminderEnabled} bedtimeTime={bedtimeTime} />
-        </div>
-
+  const topBarControls = (
+    <div className="flex flex-shrink-0 items-center gap-3">
         {/* Panel toggles — ONE segmented group */}
         <div
-          className="titlebar-no-drag flex items-center gap-0.5 p-[3px] bg-[#181818] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]"
+          className="titlebar-no-drag flex items-center gap-0.5 p-[3px] rounded-[11px] bg-[#181818] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
-          <button
-            onClick={toggleSidebar}
-            className={segBtn(isSidebarOpen)}
-            title="Toggle Sidebar"
-          >
-            <PanelLeft size={14} />
-          </button>
           <button
             onClick={toggleTerminalPanel}
             className={segBtn(isTerminalPanelOpen)}
@@ -1124,7 +1104,7 @@ function ElectronApp() {
         {/* Command Center */}
         <button
           onClick={toggleCommandCenter}
-          className={`titlebar-no-drag h-[26px] px-2.5 flex items-center gap-1.5 text-[12px] transition-colors ${
+          className={`titlebar-no-drag h-[28px] w-[28px] rounded-[8px] justify-center flex items-center text-[12px] transition-colors ${
             isCommandCenterActive
               ? 'bg-[#262626] text-fg shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)]'
               : 'text-fg-2 hover:text-fg shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] hover:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)]'
@@ -1132,25 +1112,38 @@ function ElectronApp() {
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           title="Command Center (Cmd+Shift+G)"
         >
-          <LayoutGrid size={13} strokeWidth={1.8} />
-          Command Center
+          <LayoutGrid size={14} strokeWidth={1.8} />
         </button>
-      </div>
+    </div>
+  );
 
-      {/* Main layout */}
+  return (
+    <div className={`h-screen w-screen flex flex-col bg-claude-bg overflow-hidden ${showEveningPlanningLock ? 'planning-lock-active' : ''}`}>
+      {/* Main layout — Codex-style: no full-width title bar; each column owns
+          its slice of the top row (see components/layout/topbar.tsx). */}
+      <TopBarControlsContext.Provider value={topBarControls}>
       <div className="flex-1 flex overflow-hidden">
         {/* Sidebar */}
-        {isSidebarOpen && <Sidebar />}
+        {isSidebarOpen && (
+          <div className="flex min-h-0 flex-col border-r border-line bg-ink-0">
+            <SidebarTopStrip />
+            <div className="flex min-h-0 flex-1">
+              <Sidebar />
+            </div>
+          </div>
+        )}
 
         {/* Main content area */}
         <MainContent />
       </div>
+      </TopBarControlsContext.Provider>
 
       {/* Status bar */}
-      <StatusBar />
+      <StatusBar center={<StatusBarClock lunchReminderEnabled={lunchReminderEnabled} lunchTime={lunchTime} bedtimeReminderEnabled={bedtimeReminderEnabled} bedtimeTime={bedtimeTime} />} />
 
       {/* Settings Dialog */}
       <SettingsDialog />
+      <WorkspaceDialogs />
 
       <DockerHealthDashboard isOpen={isDockerHealthOpen} onClose={() => setDockerHealthOpen(false)} />
 

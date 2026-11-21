@@ -64,7 +64,7 @@ export default function PermissionDialog({ request, onApprove, onDeny, onBuildIt
         {/* Command/Input */}
         <div>
           <span className="text-[11px] uppercase text-fg-5" style={{ letterSpacing: '0.04em' }}>{request.toolName === 'Bash' ? 'Command:' : 'Input:'}</span>
-          <pre className="mt-1 max-h-60 overflow-auto bg-[#0B0B0B] p-2.5 font-mono text-[12px] leading-[1.6] text-fg-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]">
+          <pre className="mt-1 max-h-60 overflow-auto rounded-lg bg-[#0B0B0B] p-2.5 font-mono text-[12px] leading-[1.6] text-fg-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]">
             {formatInput()}
           </pre>
         </div>

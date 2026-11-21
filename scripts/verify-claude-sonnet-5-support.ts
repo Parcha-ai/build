@@ -39,44 +39,44 @@ assert.match(
 
 assert.match(
   sessionStore,
-  /PREFERRED_CLAUDE_FALLBACK_MODELS = \[\s*'claude-sonnet-5'/,
-  'Renderer fallback model handling must prefer Sonnet 5 for Claude fallback choices',
+  /PREFERRED_CLAUDE_FALLBACK_MODELS = \[\s*'claude-sonnet-5-5',\s*'claude-sonnet-5'/,
+  'Renderer fallback model handling must prefer Sonnet 5.5, then Sonnet 5, for Claude fallback choices',
 );
 assert.match(
   autoRouterService,
-  /return 'claude-sonnet-5';[\s\S]{0,220}function firstAvailable/,
-  'Auto Build cost-aware frontier downgrade should use Sonnet 5',
+  /return 'claude-sonnet-5-5';[\s\S]{0,220}function firstAvailable/,
+  'Auto Build cost-aware frontier downgrade should use Sonnet 5.5',
 );
 assert.match(
   autoRouterService,
-  /config\.fallbackModel,\s*'claude-sonnet-5',\s*'claude-sonnet-4-6'/,
-  'Auto Build continuation candidates should include Sonnet 5 before Sonnet 4.6',
+  /config\.fallbackModel,\s*'claude-sonnet-5-5',\s*'claude-sonnet-5'/,
+  'Auto Build continuation candidates should include Sonnet 5.5 before Sonnet 5',
 );
 assert.match(
   autoRouterService,
-  /candidates\.push\(config\.planModel, 'claude-sonnet-5', 'claude-sonnet-4-6'\)/,
-  'Auto Build planning candidates should include Sonnet 5 before Sonnet 4.6',
+  /candidates\.push\(config\.planModel, 'claude-sonnet-5-5', 'claude-sonnet-5'\)/,
+  'Auto Build planning candidates should include Sonnet 5.5 before Sonnet 5',
 );
 
 assert.match(
   modelPricing,
-  /'claude-sonnet-5': \{ input: 3, output: 15, cacheRead: 0\.30, cacheWrite: 3\.75 \}/,
-  'Analytics pricing must include Sonnet 5 pricing',
+  /'claude-sonnet-5': \{ input: 2, output: 10, cacheRead: 0\.20, cacheWrite: 2\.50 \}/,
+  'Analytics pricing must include Sonnet 5 pricing ($2/$10)',
 );
 assert.match(
   modelPricing,
-  /if \(normalized\.includes\('sonnet'\)\) return MODEL_PRICING\['claude-sonnet-5'\]/,
-  'Analytics pricing fallback must prefer Sonnet 5 for Sonnet aliases',
+  /if \(normalized\.includes\('sonnet'\)\) return MODEL_PRICING\['claude-sonnet-5-5'\]/,
+  'Analytics pricing fallback must prefer the current Sonnet (5.5) for Sonnet aliases',
 );
 assert.match(
   analyticsService,
-  /if \(\/\\b\(sonnet\)\\b\/\.test\(lower\)\) return 'claude-sonnet-5'/,
-  'Historical override inference must map Sonnet requests to Sonnet 5',
+  /if \(\/\\b\(sonnet\)\\b\/\.test\(lower\)\) return 'claude-sonnet-5-5'/,
+  'Historical override inference must map Sonnet requests to the current Sonnet (5.5)',
 );
 assert.match(
   tokenDashboard,
-  /if \(model\.includes\('sonnet-5'\)\) return 'Sonnet 5'/,
-  'Token dashboard must display a clean Sonnet 5 label',
+  /return formatModelLabel\(model\) \|\| model;/,
+  'Token dashboard must use the shared model label formatter (verify-model-catalog covers the labels)',
 );
 assert.match(
   harnessPolicy,

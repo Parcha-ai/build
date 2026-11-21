@@ -1,0 +1,425 @@
+/**
+ * Session factory: the single place sessions are created.
+ *
+ * - createLocalSession(): body of DEV_CREATE_SESSION (local folder, optional worktree).
+ * - createSshSession(): body of SSH_CREATE_SESSION (stores the session as
+ *   'creating', connects + runs pre-session setup in the background).
+ *
+ * The legacy IPC handlers and workspace CHAT_CREATE_IN_PROJECT both call these.
+ * SSH passphrases are NEVER persisted: see machine-secrets.service.ts.
+ */
+import { BrowserWindow } from 'electron';
+import { v4 as uuid } from 'uuid';
+import simpleGit from 'simple-git';
+import fs from 'fs/promises';
+import path from 'path';
+import os from 'os';
+import crypto from 'crypto';
+import { exec } from 'child_process';
+import { promisify } from 'util';
+import { CachedStore } from '../cached-store';
+import { getSessionStoreName } from '../store-names';
+import { IPC_CHANNELS } from '../../shared/constants/channels';
+import type { Session, SSHConfig } from '../../shared/types';
+import { normalizeRemoteWorkdir } from '../../shared/utils/remote-workdir';
+import { sshService } from './ssh.service';
+import { machineSecrets, stripPassphrase } from './machine-secrets.service';
+
+const execAsync = promisify(exec);
+
+// CachedStore instances are shared per name, so this is cheap.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const sessionStore = (): any => new CachedStore({ name: getSessionStoreName() });
+
+export interface LocalSessionInput {
+  name: string;
+  repoPath: string;
+  branch: string;
+  createWorktree?: boolean;
+  /**
+   * When set, the worktree gets a NEW branch `<prefix><id8>` based on `branch`
+   * (instead of checking out `branch`, which fails if it's already checked out).
+   */
+  worktreeBranchPrefix?: string;
+  machineId?: string;
+  projectId?: string;
+  model?: string;
+  role?: 'captain';
+}
+
+export interface SshSessionInput {
+  name: string;
+  sshConfig: SSHConfig;
+  resumeSessionId?: string;
+  parentSessionId?: string;
+  machineId?: string;
+  projectId?: string;
+  model?: string;
+  role?: 'captain';
+  /** Keep `name` even after a worktree script moves the working directory. */
+  preserveName?: boolean;
+  /** Workspace status hooks (not persisted). */
+  onConnected?: (session: Session) => void;
+  onConnectError?: (session: Session, error: unknown) => void;
+}
+
+/**
+ * Resolve a path to its main git repository.
+ * If the path is inside a worktree, returns the main repo path.
+ * Otherwise returns the path as-is.
+ */
+export async function getMainRepoPath(repoPath: string): Promise<string> {
+  const git = simpleGit(repoPath);
+  try {
+    // Check if this is a worktree by looking at the git dir
+    const gitDir = await git.raw(['rev-parse', '--git-dir']);
+    const trimmedGitDir = gitDir.trim();
+
+    // If git-dir contains '.git/worktrees/', this is a worktree
+    if (trimmedGitDir.includes('.git/worktrees/') || trimmedGitDir.includes('/.git/worktrees/')) {
+      // Get the common (main) git dir
+      const commonGitDir = await git.raw(['rev-parse', '--git-common-dir']);
+      const trimmedCommonDir = commonGitDir.trim();
+
+      // The main repo path is the parent of the .git directory
+      // commonGitDir returns something like "/path/to/main/repo/.git"
+      const mainRepoPath = path.dirname(trimmedCommonDir);
+      console.log(`[Worktree] Resolved worktree at ${repoPath} to main repo at ${mainRepoPath}`);
+      return mainRepoPath;
+    }
+  } catch (error) {
+    // Not a worktree or error - use as-is
+    console.log(`[Worktree] Path ${repoPath} is not a worktree, using as main repo`);
+  }
+  return repoPath;
+}
+
+/**
+ * Generate a stable hash for a path to use as directory name
+ */
+export function getPathHash(repoPath: string): string {
+  return crypto.createHash('md5').update(repoPath).digest('hex').substring(0, 8);
+}
+
+/**
+ * Get the last N path segments from a path (truncate from left)
+ * e.g., "/home/ubuntu/dev/parcha/grep3" with 2 segments -> "parcha/grep3"
+ */
+export function getPathTail(path: string, segments = 2): string {
+  const parts = path.split('/').filter(Boolean);
+  if (parts.length <= segments) {
+    return parts.join('/');
+  }
+  return parts.slice(-segments).join('/');
+}
+
+/**
+ * Send setup progress to all renderer windows
+ */
+export function sendSetupProgress(sessionId: string, status: 'running' | 'completed' | 'error', message?: string, output?: string, error?: string): void {
+  const windows = BrowserWindow.getAllWindows();
+  for (const win of windows) {
+    win.webContents.send(IPC_CHANNELS.SSH_SETUP_PROGRESS, { sessionId, status, message, output, error });
+  }
+}
+
+export function findMatchingLocalSession(config: SSHConfig, remoteSdkSessionId: string): { sessionId: string; name?: string } | undefined {
+  const storedSessions = (sessionStore().get('sessions') as Record<string, Session | undefined> | undefined) || {};
+  const sdkMappings = (sessionStore().get('sdkSessionMappings') as Record<string, string | undefined> | undefined) || {};
+
+  for (const [localSessionId, candidate] of Object.entries(storedSessions)) {
+    if (!candidate?.sshConfig) {
+      continue;
+    }
+    if (sdkMappings[localSessionId] !== remoteSdkSessionId) {
+      continue;
+    }
+    if (candidate.sshConfig.host !== config.host || candidate.sshConfig.username !== config.username) {
+      continue;
+    }
+
+    const candidateWorkdir = candidate.sshConfig.remoteWorkdir || candidate.worktreePath || candidate.repoPath;
+    if (candidateWorkdir !== config.remoteWorkdir) {
+      continue;
+    }
+
+    return {
+      sessionId: localSessionId,
+      name: candidate.name,
+    };
+  }
+
+  return undefined;
+}
+
+export async function createLocalSession(data: LocalSessionInput): Promise<Session> {
+  const sessionId = uuid();
+  let worktreePath = data.repoPath;
+  let worktreeInstructions: string | undefined;
+  let isWorktree = false;
+  let parentRepoPath: string | undefined;
+  let forkName: string | undefined;
+  let worktreeBranch: string | undefined;
+
+  // If creating a worktree, set up a new worktree directory
+  if (data.createWorktree) {
+    try {
+      // IMPORTANT: Always resolve to the main repo to avoid nested worktrees
+      const mainRepoPath = await getMainRepoPath(data.repoPath);
+      const git = simpleGit(mainRepoPath);
+      const isGit = await git.checkIsRepo();
+
+      if (isGit) {
+        // Use the session ID prefix for the worktree directory name
+        const worktreeDirName = `wt-${sessionId.substring(0, 8)}`;
+
+        // Use central location: ~/.claudette/worktrees/{repo-hash}/{worktree-dir}
+        const repoHash = getPathHash(mainRepoPath);
+        const centralWorktreesDir = path.join(os.homedir(), '.claudette', 'worktrees', repoHash);
+        worktreePath = path.join(centralWorktreesDir, worktreeDirName);
+
+        // Ensure the central directory exists
+        await fs.mkdir(centralWorktreesDir, { recursive: true });
+
+        // Create the worktree FROM THE MAIN REPO (prevents nesting issues)
+        console.log(`[Worktree] Creating worktree at ${worktreePath} from main repo ${mainRepoPath}`);
+        if (data.worktreeBranchPrefix) {
+          worktreeBranch = `${data.worktreeBranchPrefix}${sessionId.substring(0, 8)}`;
+          await git.raw(['worktree', 'add', '-b', worktreeBranch, worktreePath, data.branch]);
+        } else {
+          await git.raw(['worktree', 'add', worktreePath, data.branch]);
+        }
+
+        // Track the worktree relationship
+        isWorktree = true;
+        parentRepoPath = mainRepoPath;
+
+        // Execute worktree setup if configured
+        const claudetteDir = path.join(data.repoPath, '.claudette');
+        const scriptPath = path.join(claudetteDir, 'worktree-setup.sh');
+        const instructionsPath = path.join(claudetteDir, 'worktree-setup.md');
+
+        const [scriptExists, instructionsExist] = await Promise.all([
+          fs.access(scriptPath).then(() => true).catch(() => false),
+          fs.access(instructionsPath).then(() => true).catch(() => false),
+        ]);
+
+        if (scriptExists) {
+          console.log(`[Worktree Setup] Executing script: ${scriptPath}`);
+          try {
+            const { stdout, stderr } = await execAsync(`bash "${scriptPath}"`, {
+              cwd: worktreePath,
+              env: { ...process.env, WORKTREE_PATH: worktreePath, REPO_PATH: data.repoPath },
+            });
+            console.log(`[Worktree Setup] Script output:`, stdout);
+            if (stderr) console.warn(`[Worktree Setup] Script stderr:`, stderr);
+          } catch (error) {
+            console.error(`[Worktree Setup] Script execution failed:`, error);
+          }
+        } else if (instructionsExist) {
+          // Read instructions to store on the session - they'll be sent as the first message
+          worktreeInstructions = await fs.readFile(instructionsPath, 'utf-8');
+          console.log(`[Worktree Setup] Instructions loaded (will be sent as first message):`, worktreeInstructions.substring(0, 100) + '...');
+        }
+      }
+    } catch (error) {
+      console.error('Failed to create worktree:', error);
+      // Fall back to using the main repo path
+      worktreePath = data.repoPath;
+    }
+  }
+
+  // For worktrees, use the fork name as the session name
+  const sessionName = isWorktree && forkName ? forkName : data.name;
+
+  const session: Session = {
+    id: sessionId,
+    name: sessionName,
+    repoPath: data.repoPath,
+    worktreePath: worktreePath,
+    branch: isWorktree && worktreeBranch ? worktreeBranch : data.branch,
+    status: 'running', // Dev sessions are always "running"
+    ports: {
+      web: 3000,
+      api: 8080,
+      debug: 9229,
+    },
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    setupScript: '',
+    isDevMode: true, // Flag for dev mode sessions
+    worktreeInstructions, // Setup instructions to send to Claude
+    worktreeInstructionsSent: false, // Track if instructions have been sent
+    // Fork/worktree tracking
+    isWorktree,
+    parentRepoPath,
+    forkName,
+    ...(data.model ? { model: data.model } : {}),
+    ...(data.machineId ? { machineId: data.machineId } : {}),
+    ...(data.projectId ? { projectId: data.projectId } : {}),
+    ...(data.role ? { role: data.role } : {}),
+  };
+
+  // Save session
+  sessionStore().set(`sessions.${sessionId}`, session);
+  return session;
+}
+
+export async function createSshSession(data: SshSessionInput): Promise<Session> {
+  console.log('[SSH IPC] Creating SSH session:', data.name);
+
+  try {
+    const sessionId = uuid();
+    const normalizedRemoteWorkdir = normalizeRemoteWorkdir(data.sshConfig.remoteWorkdir) || '~';
+    // Runtime config (may carry a passphrase) is used to connect; the
+    // persisted copy never does. machine-secrets holds the passphrase so
+    // later reconnects (which only see the stored config) can fill it in.
+    const sshConfig: SSHConfig = {
+      ...data.sshConfig,
+      remoteWorkdir: normalizedRemoteWorkdir,
+      ...(data.machineId ? { machineId: data.machineId } : {}),
+    };
+    machineSecrets.captureFromConfig(sshConfig);
+    const persistedSshConfig: SSHConfig = stripPassphrase(sshConfig);
+
+    // Create session object
+    // Use host:parent/folder format for name if no custom name provided
+    const folderPath = getPathTail(normalizedRemoteWorkdir, 2);
+    const defaultName = `${sshConfig.host}:${folderPath}`;
+    const session: Session = {
+      id: sessionId,
+      name: data.name || defaultName,
+      repoPath: normalizedRemoteWorkdir, // Remote path
+      worktreePath: normalizedRemoteWorkdir,
+      branch: 'main', // We could detect this via SSH if needed
+      sshConfig: persistedSshConfig,
+      status: 'creating',
+      ports: { web: 0, api: 0, debug: 0 },
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      setupScript: '',
+      isDevMode: true, // Mark as dev mode (no Docker)
+      ...(data.resumeSessionId ? { sdkSessionId: data.resumeSessionId } : {}),
+      ...(data.parentSessionId ? { parentSessionId: data.parentSessionId } : {}),
+      ...(data.model ? { model: data.model } : {}),
+      ...(data.machineId ? { machineId: data.machineId } : {}),
+      ...(data.projectId ? { projectId: data.projectId } : {}),
+      ...(data.role ? { role: data.role } : {}),
+    };
+
+    const localResumeSource = data.resumeSessionId
+      ? findMatchingLocalSession(data.sshConfig, data.resumeSessionId)
+      : undefined;
+    if (localResumeSource) {
+      session.continuedFromSessionId = localResumeSource.sessionId;
+    }
+
+    // Persist the session in 'creating' state BEFORE kicking off SSH work so
+    // the renderer can close its dialog and show streaming setup progress in
+    // the chat view straight away (non-blocking session creation).
+    sessionStore().set(`sessions.${sessionId}`, session);
+    if (data.resumeSessionId) {
+      sessionStore().set(`sdkSessionMappings.${sessionId}`, data.resumeSessionId);
+    } else {
+      // Mark as a brand-new session so getMessages() won't search for old transcripts
+      // at the same remote path. The sentinel 'new' is replaced with the real SDK session
+      // ID on first message send (claude.service.ts stores it on system_id receipt).
+      sessionStore().set(`sdkSessionMappings.${sessionId}`, 'new');
+    }
+
+    // Emit an initial progress event so the chat view renders a setup block
+    // immediately, before any remote work has started.
+    sendSetupProgress(sessionId, 'running', 'Connecting to remote host...');
+
+    // Broadcast session status updates to the renderer so the sidebar/chat
+    // stays in sync as setup progresses. Uses the existing status-changed
+    // channel already handled by the renderer.
+    const broadcastStatus = () => {
+      const wins = BrowserWindow.getAllWindows();
+      for (const win of wins) {
+        if (!win.isDestroyed()) {
+          win.webContents.send(IPC_CHANNELS.SESSION_STATUS_CHANGED, session);
+        }
+      }
+    };
+
+    // Run SSH connect + setup asynchronously so the IPC call returns
+    // immediately. Progress and terminal state changes reach the renderer
+    // via SSH_SETUP_PROGRESS and SESSION_STATUS_CHANGED events.
+    (async () => {
+      try {
+        await sshService.connect(sessionId, sshConfig);
+        sendSetupProgress(sessionId, 'running', 'Connected to remote host');
+        data.onConnected?.(session);
+
+        if (sshConfig.worktreeScript || sshConfig.syncSettings !== false) {
+          console.log('[SSH IPC] Running pre-session setup...');
+          const setupResult = await sshService.runPreSessionSetup(
+            sessionId,
+            sshConfig,
+            (message) => {
+              console.log('[SSH IPC] Setup progress:', message);
+              sendSetupProgress(sessionId, 'running', undefined, message);
+            }
+          );
+
+          if (!setupResult.success) {
+            console.error('[SSH IPC] Pre-session setup failed:', setupResult.error);
+            session.status = 'error';
+            session.errorMessage = setupResult.error;
+            sendSetupProgress(sessionId, 'error', undefined, undefined, setupResult.error);
+          } else {
+            if (setupResult.workingDirectory) {
+              console.log('[SSH IPC] Updating session worktreePath to:', setupResult.workingDirectory);
+              const workingDirectory = normalizeRemoteWorkdir(setupResult.workingDirectory);
+              session.worktreePath = workingDirectory;
+              session.repoPath = workingDirectory;
+              if (session.sshConfig) {
+                session.sshConfig.remoteWorkdir = workingDirectory;
+              }
+              // Keep the live connection's config in step (it was the same
+              // object before persisted/runtime copies were split).
+              sshConfig.remoteWorkdir = workingDirectory;
+              if (!data.preserveName) {
+                const folderPath2 = getPathTail(workingDirectory, 2);
+                session.name = `${sshConfig.host}:${folderPath2}`;
+              }
+            }
+            if (setupResult.setupOutput) {
+              session.setupOutput = setupResult.setupOutput;
+            }
+            session.status = 'running';
+            sendSetupProgress(sessionId, 'completed', 'Setup completed successfully');
+          }
+        } else {
+          // Even when the user opts out of the broader Claude settings
+          // copy, initialize MCP once as part of session setup. This is
+          // deliberately outside model-turn startup.
+          void sshService.syncMcpConfigsToRemote(sessionId, sshConfig).catch((error) => {
+            console.warn('[SSH IPC] Background MCP session setup failed:', error);
+          });
+          session.status = 'running';
+          sendSetupProgress(sessionId, 'completed', 'Connected');
+        }
+      } catch (connError) {
+        console.error('[SSH IPC] Failed to establish SSH connection:', connError);
+        session.status = 'error';
+        session.errorMessage = connError instanceof Error ? connError.message : 'Connection failed';
+        data.onConnectError?.(session, connError);
+        sendSetupProgress(sessionId, 'error', undefined, undefined, session.errorMessage);
+      } finally {
+        session.updatedAt = new Date();
+        sessionStore().set(`sessions.${sessionId}`, session);
+        broadcastStatus();
+        console.log('[SSH IPC] SSH session setup finished:', sessionId, 'status:', session.status);
+      }
+    })();
+
+    // Return immediately with the pending session so the dialog can close.
+    console.log('[SSH IPC] SSH session record created (setup running async):', sessionId);
+    return session;
+  } catch (error) {
+    console.error('[SSH IPC] Failed to create SSH session:', error);
+    throw error;
+  }
+}

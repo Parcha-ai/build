@@ -128,7 +128,6 @@ export default function MentionAutocomplete({
         left: position.left,
         width: 340,
         maxHeight: 280,
-        borderRadius: 0,
       }}
     >
       {/* Header - brutalist */}
@@ -140,7 +139,6 @@ export default function MentionAutocomplete({
         <button
           onClick={onClose}
           className="p-1 text-fg-4 hover:bg-white/[0.05] hover:text-fg"
-          style={{ borderRadius: 0 }}
         >
           <X size={10} />
         </button>
@@ -182,7 +180,6 @@ export default function MentionAutocomplete({
               </span>
               <span
                 className="font-mono text-[9.5px] uppercase px-1 text-fg-4 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)]"
-                style={{ borderRadius: 0 }}
               >
                 {file.type === 'folder' ? 'DIR' : 'FILE'}
               </span>
@@ -194,15 +191,15 @@ export default function MentionAutocomplete({
       {/* Footer hint - brutalist */}
       <div className="px-3 py-1.5 flex items-center gap-3.5 font-mono text-[10.5px] border-t border-line text-fg-5">
         <span className="flex items-center gap-1">
-          <kbd className="text-fg-4" style={{ borderRadius: 0 }}>↑↓</kbd>
+          <kbd className="text-fg-4">↑↓</kbd>
           <span>nav</span>
         </span>
         <span className="flex items-center gap-1">
-          <kbd className="text-fg-4" style={{ borderRadius: 0 }}>↵</kbd>
+          <kbd className="text-fg-4">↵</kbd>
           <span>select</span>
         </span>
         <span className="flex items-center gap-1">
-          <kbd className="text-fg-4" style={{ borderRadius: 0 }}>esc</kbd>
+          <kbd className="text-fg-4">esc</kbd>
           <span>close</span>
         </span>
       </div>

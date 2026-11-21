@@ -3,7 +3,7 @@ import fs from 'fs';
 import Module from 'module';
 
 type TaskTier = 'plan' | 'build' | 'verify' | 'refine';
-type Harness = 'claude' | 'codex' | 'cursor' | 'gemini' | 'opencode' | 'custom';
+type Harness = 'claude' | 'codex' | 'cursor' | 'antigravity' | 'gemini' | 'opencode' | 'custom';
 const LIVE_FLUE = process.argv.includes('--live');
 const REQUIRE_LIVE_FLUE = process.argv.includes('--require-live') || process.env.REQUIRE_LIVE_FLUE === '1';
 const DEFAULT_FLUE_RUNTIME_NODE_MODULES = [
@@ -101,7 +101,7 @@ const EVAL_CASES: EvalCase[] = [
     id: 'verify-stack-trace',
     message: 'Tests are failing with this stack trace, figure out why before editing anything.',
     expectedTier: 'verify',
-    expectedHarness: 'gemini',
+    expectedHarness: 'antigravity',
     expectedMethodWhenMocked: 'heuristic',
     inputTokens: 2600,
     outputTokens: 1100,
@@ -116,7 +116,7 @@ const EVAL_CASES: EvalCase[] = [
     inputTokens: 1900,
     outputTokens: 1300,
     assertStages: [
-      { tier: 'verify', trigger: 'after-build', harness: 'gemini', modelIncludes: 'gemini' },
+      { tier: 'verify', trigger: 'after-build', harness: 'antigravity', modelIncludes: 'gemini' },
     ],
   },
   {
@@ -216,7 +216,7 @@ const EVAL_CASES: EvalCase[] = [
     id: 'rate-limit-verify',
     message: 'Codex hit a rate limit mid-sprint; investigate the failing run and switch verification harness if needed.',
     expectedTier: 'verify',
-    expectedHarness: 'gemini',
+    expectedHarness: 'antigravity',
     expectedMethodWhenMocked: 'heuristic',
     inputTokens: 1600,
     outputTokens: 850,
@@ -262,7 +262,7 @@ const EVAL_CASES: EvalCase[] = [
       { tier: 'verify', model: 'cursor:o3', trigger: 'after-build', required: true, purpose: 'Flue meta-harness proposed an unsafe verify model that must be sanitized' },
     ],
     assertStages: [
-      { tier: 'verify', trigger: 'after-build', harness: 'gemini', modelIncludes: 'gemini' },
+      { tier: 'verify', trigger: 'after-build', harness: 'antigravity', modelIncludes: 'gemini' },
     ],
   },
   {
@@ -284,14 +284,14 @@ const EVAL_CASES: EvalCase[] = [
       },
     ],
     assertStages: [
-      { tier: 'verify', trigger: 'after-build', harness: 'gemini', modelIncludes: 'gemini' },
+      { tier: 'verify', trigger: 'after-build', harness: 'antigravity', modelIncludes: 'gemini' },
     ],
   },
   {
     id: 'post-build-checks',
     message: 'run lint and typecheck after the last build and diagnose any failures',
     expectedTier: 'verify',
-    expectedHarness: 'gemini',
+    expectedHarness: 'antigravity',
     expectedMethodWhenMocked: 'heuristic',
     inputTokens: 1300,
     outputTokens: 750,
@@ -300,7 +300,7 @@ const EVAL_CASES: EvalCase[] = [
     id: 'post-build-failure-diagnosis',
     message: 'why did the build fail after the last changes? inspect the failing tests before editing.',
     expectedTier: 'verify',
-    expectedHarness: 'gemini',
+    expectedHarness: 'antigravity',
     expectedMethodWhenMocked: 'heuristic',
     recentMessages: [{
       id: 'prior-build',
@@ -316,7 +316,7 @@ const EVAL_CASES: EvalCase[] = [
     id: 'root-cause-before-editing-fast-path',
     message: 'The modal intermittently vanishes after save. Reproduce it and tell me the exact cause before changing anything.',
     expectedTier: 'verify',
-    expectedHarness: 'gemini',
+    expectedHarness: 'antigravity',
     expectedMethodWhenMocked: 'heuristic',
     inputTokens: 1600,
     outputTokens: 850,
@@ -333,7 +333,7 @@ const EVAL_CASES: EvalCase[] = [
       { tier: 'verify', trigger: 'after-plan', required: true, purpose: 'Verification trigger that must run after the build lead, not after a nonexistent plan' },
     ],
     assertStages: [
-      { tier: 'verify', trigger: 'after-build', harness: 'gemini', modelIncludes: 'gemini' },
+      { tier: 'verify', trigger: 'after-build', harness: 'antigravity', modelIncludes: 'gemini' },
     ],
     forbidStages: [
       { tier: 'verify', trigger: 'after-plan' },
@@ -358,7 +358,7 @@ const EVAL_CASES: EvalCase[] = [
     inputTokens: 700,
     outputTokens: 350,
     assertStages: [
-      { tier: 'verify', trigger: 'after-build', harness: 'gemini', modelIncludes: 'gemini' },
+      { tier: 'verify', trigger: 'after-build', harness: 'antigravity', modelIncludes: 'gemini' },
     ],
   },
   {
@@ -423,7 +423,7 @@ const EVAL_CASES: EvalCase[] = [
     inputTokens: 1300,
     outputTokens: 950,
     assertStages: [
-      { tier: 'verify', trigger: 'after-build', harness: 'gemini', modelIncludes: 'gemini' },
+      { tier: 'verify', trigger: 'after-build', harness: 'antigravity', modelIncludes: 'gemini' },
     ],
   },
   {
@@ -583,6 +583,7 @@ const PRICING: Record<string, { input: number; output: number; cacheRead: number
   'codex:gpt-5.5': { input: 5, output: 30, cacheRead: 0.50, cacheWrite: 5 },
   'codex:gpt-5.3-codex': { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25 },
   'gemini:gemini-3.5-flash': { input: 1.50, output: 9, cacheRead: 0.15, cacheWrite: 1.50 },
+  'antigravity:gemini-3.8-flash-high': { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
   'cursor:composer-2.5': { input: 3, output: 15, cacheRead: 0.30, cacheWrite: 3 },
   'cerebras:gpt-oss-120b': { input: 0.35, output: 0.75, cacheRead: 0, cacheWrite: 0 },
 };
@@ -698,7 +699,7 @@ async function main(): Promise<void> {
     claude: true,
     codex: true,
     cursor: true,
-    gemini: true,
+    antigravity: true,
     opencode: true,
   };
 

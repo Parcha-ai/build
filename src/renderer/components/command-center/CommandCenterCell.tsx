@@ -172,7 +172,7 @@ export default function CommandCenterCell({ session, forks, isFocused }: Command
   return (
     <div
       className="flex flex-col overflow-hidden bg-[#171717] transition-shadow"
-      style={{ borderRadius: 0, minWidth: 400, boxShadow: cellShadow }}
+      style={{ minWidth: 400, boxShadow: cellShadow }}
       onClick={handleFocus}
     >
       {/* Header — status dot, title, model tag; meta line; fork tabs */}
@@ -207,7 +207,6 @@ export default function CommandCenterCell({ session, forks, isFocused }: Command
           <button
             onClick={handleRemove}
             className="w-5 h-5 flex items-center justify-center text-fg-4 hover:text-diff-del hover:bg-white/5 flex-shrink-0"
-            style={{ borderRadius: 0 }}
             title="Remove from Command Center"
           >
             <X size={12} />

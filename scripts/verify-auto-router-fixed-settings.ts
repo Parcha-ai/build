@@ -103,7 +103,8 @@ async function main(): Promise<void> {
   assert.equal(config.prVerification, 'none');
   assert.equal(config.planModel, 'claude-opus-4-7');
   assert.equal(config.buildModel, 'codex:gpt-5.5');
-  assert.equal(config.verifyModel, 'gemini:gemini-3.5-flash');
+  // Saved Gemini CLI picks migrate to the Antigravity harness that replaced it.
+  assert.equal(config.verifyModel, 'antigravity:gemini-3.8-flash-high');
   assert.equal(config.refineModel, 'cursor:composer-2.5');
   assert.equal(config.fallbackModel, 'claude-sonnet-4-6');
   assert.equal(config.buildEffort, 'high');
@@ -168,7 +169,7 @@ async function main(): Promise<void> {
         claude: true,
         codex: true,
         cursor: true,
-        gemini: true,
+        antigravity: true,
         opencode: true,
       },
       skipMetaController: true,
@@ -187,7 +188,7 @@ async function main(): Promise<void> {
         claude: true,
         codex: true,
         cursor: true,
-        gemini: true,
+        antigravity: true,
         opencode: true,
       },
       skipMetaController: true,
@@ -206,7 +207,7 @@ async function main(): Promise<void> {
         claude: true,
         codex: true,
         cursor: true,
-        gemini: true,
+        antigravity: true,
         opencode: true,
       },
       skipMetaController: true,
@@ -237,7 +238,7 @@ async function main(): Promise<void> {
         claude: true,
         codex: true,
         cursor: true,
-        gemini: true,
+        antigravity: true,
         opencode: true,
       },
       skipMetaController: true,

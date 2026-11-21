@@ -8,6 +8,11 @@ import * as path from 'path';
 import * as os from 'os';
 import Store from 'electron-store';
 import { findUsableLocalExecutable, isUsableLocalExecutable } from '../utils/local-executable';
+import { getAntigravityService } from '../services/antigravity.service';
+import { getAntigravitySignInService } from '../services/antigravity-signin.service';
+import { workspaceRegistry, LOCAL_MACHINE_ID } from '../services/workspace-registry.service';
+import { resolveMachineEndpoint } from './workspace.ipc';
+import type { SSHConfig } from '../../shared/types';
 
 const execFileAsync = promisify(execFile);
 const authService = new AuthService();
@@ -178,27 +183,26 @@ async function checkCursorCli(): Promise<ProviderStatus> {
     : { ...base, loggedIn: false };
 }
 
-async function checkGeminiCli(): Promise<ProviderStatus> {
+async function checkAntigravityCli(): Promise<ProviderStatus> {
   const home = realUserHome();
-  const cli = await resolveCli(['gemini'], [
-    path.join(home, '.local', 'bin', 'gemini'),
-    path.join(home, '.npm-global', 'bin', 'gemini'),
-    '/usr/local/bin/gemini',
-    '/opt/homebrew/bin/gemini',
+  const cli = await resolveCli(['agy'], [
+    '/opt/homebrew/bin/agy',
+    path.join(home, '.local', 'bin', 'agy'),
+    '/usr/local/bin/agy',
   ]);
-  const settings = settingsStore.get('settings', {}) as Record<string, unknown>;
-  const hasKey = !!((settings.geminiApiKey as string | undefined)?.trim() || settingsStore.get('googleApiKey') || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
-  const ready = cli.installed && hasKey;
-  return {
+  const base = {
     installed: cli.installed,
-    loggedIn: ready,
-    method: hasKey ? 'apiKey' : undefined,
-    detail: ready ? 'Gemini API key configured' : hasKey ? 'API key found; install Gemini CLI' : cli.installed ? 'CLI installed; add API key' : undefined,
     path: cli.path,
     version: cli.version,
-    installCommand: 'npm install -g @google/gemini-cli',
-    docsUrl: 'https://github.com/google-gemini/gemini-cli',
+    ...(cli.installed ? {} : { installCommand: 'brew install --cask antigravity-cli' }),
+    docsUrl: 'https://antigravity.google/docs/install?tab=cli',
   };
+  if (!cli.installed) return { ...base, loggedIn: false };
+  // `agy models` is the cheapest signed-in probe: it refuses before Google sign-in.
+  const listing = await getAntigravityService().listModels({ force: true });
+  return listing.authenticated
+    ? { ...base, loggedIn: true, method: 'cli', detail: `Signed in with Google (${listing.models.length} models)` }
+    : { ...base, loggedIn: false, detail: listing.detail || 'CLI installed; run `agy` to sign in with Google' };
 }
 
 async function checkOpenCodeCli(): Promise<ProviderStatus> {
@@ -324,15 +328,52 @@ export function registerAuthHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.AUTH_CHECK_PROVIDERS, async () => {
-    const [claude, codex, cursor, gemini, opencode, prime] = await Promise.all([
+    const [claude, codex, cursor, antigravity, opencode, prime] = await Promise.all([
       checkClaudeCli(),
       checkCodexCli(),
       checkCursorCli(),
-      checkGeminiCli(),
+      checkAntigravityCli(),
       checkOpenCodeCli(),
       checkPrimeAgentCli(),
     ]);
-    return { claude, codex, cursor, gemini, opencode, prime };
+    return { claude, codex, cursor, antigravity, opencode, prime };
+  });
+
+  // ── Antigravity (agy) Google sign-in, on this Mac or any SSH machine ──
+  const agySshConfigFor = async (machineId?: string): Promise<SSHConfig | undefined> => {
+    if (!machineId || machineId === LOCAL_MACHINE_ID) return undefined;
+    const machine = workspaceRegistry.getMachine(machineId);
+    if (!machine) throw new Error(`Unknown machine: ${machineId}`);
+    return resolveMachineEndpoint(machine);
+  };
+  const agyError = (error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) });
+
+  ipcMain.handle(IPC_CHANNELS.ANTIGRAVITY_SIGNIN_START, async (_event, machineId?: string) => {
+    try {
+      const started = await getAntigravitySignInService().start(await agySshConfigFor(machineId));
+      return { ok: true as const, ...started };
+    } catch (error) {
+      if (error instanceof Error && error.message === 'ALREADY_SIGNED_IN') return { ok: true as const, alreadySignedIn: true };
+      return agyError(error);
+    }
+  });
+  ipcMain.handle(IPC_CHANNELS.ANTIGRAVITY_SIGNIN_SUBMIT, async (_event, loginId: string, code: string) => {
+    try {
+      return { ok: true as const, ...(await getAntigravitySignInService().submit(loginId, code)) };
+    } catch (error) {
+      return agyError(error);
+    }
+  });
+  ipcMain.handle(IPC_CHANNELS.ANTIGRAVITY_SIGNIN_CANCEL, async (_event, loginId: string) => {
+    getAntigravitySignInService().cancel(loginId);
+    return { ok: true as const };
+  });
+  ipcMain.handle(IPC_CHANNELS.ANTIGRAVITY_SIGNIN_STATUS, async (_event, machineId?: string) => {
+    try {
+      return { ok: true as const, ...(await getAntigravitySignInService().status(await agySshConfigFor(machineId))) };
+    } catch (error) {
+      return agyError(error);
+    }
   });
 
   ipcMain.handle(IPC_CHANNELS.AUTH_SETUP_PROVIDER, async (_event, provider: string) => {

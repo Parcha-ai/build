@@ -14,7 +14,6 @@ export default function CommandCenterButton() {
           ? 'bg-[rgba(76,154,255,0.13)] text-accent-text'
           : 'text-fg-3 hover:bg-claude-surface-hover hover:text-fg'
       }`}
-      style={{ borderRadius: 0 }}
       title="Toggle Command Center (Cmd+Shift+G)"
     >
       <LayoutGrid size={14} />

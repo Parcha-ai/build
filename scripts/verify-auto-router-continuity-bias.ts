@@ -66,7 +66,7 @@ const ALL_REMOTE_CAPABILITIES = {
   claude: true,
   codex: true,
   cursor: true,
-  gemini: true,
+  antigravity: true,
   opencode: true,
 };
 
@@ -134,8 +134,9 @@ async function runContinuityAssertions(): Promise<void> {
       'use gemini to check it',
       baseOptions,
     );
-    assert.equal(explicitSwitch.resolvedHarness, 'gemini', 'explicit harness request must be honored');
-    assert.match(explicitSwitch.reason, /explicitly requested gemini/);
+    // "gemini" now names Google's Antigravity harness (Gemini CLI was retired).
+    assert.equal(explicitSwitch.resolvedHarness, 'antigravity', 'explicit harness request must be honored');
+    assert.match(explicitSwitch.reason, /explicitly requested antigravity/);
 
     // 4b. Explicit request beats the tier's configured model too (buildModel
     // is codex, but the user asked for claude).
@@ -215,12 +216,12 @@ async function runContinuityAssertions(): Promise<void> {
     assert.equal(resolvedPrWorkflow.tier, 'build');
     assert.equal(resolvedPrWorkflow.planningGate.action, 'none');
     assert.equal(resolvedPrWorkflow.resolvedHarness, 'claude');
-    assert.equal(resolvedPrWorkflow.resolvedModel, 'claude-fable-5');
+    assert.equal(resolvedPrWorkflow.resolvedModel, 'claude-fable-5-2');
     assert.equal(resolvedPrWorkflow.categoryId, 'pr');
     assert.equal(resolvedPrWorkflow.categoryLabel, 'Pull requests');
     assert.equal(resolvedPrWorkflow.missionControl?.categoryId, 'pr');
     assert.equal(resolvedPrWorkflow.orchestration?.mode, 'single');
-    assert.match(resolvedPrWorkflow.reason, /First-class PR category uses configured model claude-fable-5/);
+    assert.match(resolvedPrWorkflow.reason, /First-class PR category uses configured model claude-fable-5-2/);
 
     const nativePrWorkflow = await autoRouterService.classifyAndRoute(
       'native-pr-workflow-executes',
@@ -229,7 +230,7 @@ async function runContinuityAssertions(): Promise<void> {
     );
     assert.equal(nativePrWorkflow.tier, 'build');
     assert.equal(nativePrWorkflow.categoryId, 'pr');
-    assert.equal(nativePrWorkflow.resolvedModel, 'claude-fable-5');
+    assert.equal(nativePrWorkflow.resolvedModel, 'claude-fable-5-2');
     assert.equal(nativePrWorkflow.orchestration?.mode, 'single');
     assert.equal(nativePrWorkflow.orchestration?.handoffPrompt, '');
 
@@ -244,7 +245,7 @@ async function runContinuityAssertions(): Promise<void> {
     assert.equal(pendingPrWorkflow.tier, 'build');
     assert.equal(pendingPrWorkflow.categoryId, 'pr');
     assert.equal(pendingPrWorkflow.resolvedHarness, 'claude');
-    assert.equal(pendingPrWorkflow.resolvedModel, 'claude-fable-5');
+    assert.equal(pendingPrWorkflow.resolvedModel, 'claude-fable-5-2');
     assert.equal(pendingPrWorkflow.orchestration?.mode, 'single');
 
     const frustratedPrWorkflow = await autoRouterService.classifyAndRoute(
@@ -254,7 +255,7 @@ async function runContinuityAssertions(): Promise<void> {
     );
     assert.equal(frustratedPrWorkflow.tier, 'build');
     assert.equal(frustratedPrWorkflow.planningGate.action, 'none');
-    assert.equal(frustratedPrWorkflow.resolvedModel, 'claude-fable-5');
+    assert.equal(frustratedPrWorkflow.resolvedModel, 'claude-fable-5-2');
     assert.equal(frustratedPrWorkflow.missionControl?.categoryId, 'pr');
 
     // This is the exact shape seen by Fable after a cross-harness transcript
@@ -268,7 +269,7 @@ async function runContinuityAssertions(): Promise<void> {
     );
     assert.equal(syncedCreatePrWorkflow.tier, 'build');
     assert.equal(syncedCreatePrWorkflow.planningGate.action, 'none');
-    assert.equal(syncedCreatePrWorkflow.resolvedModel, 'claude-fable-5');
+    assert.equal(syncedCreatePrWorkflow.resolvedModel, 'claude-fable-5-2');
     assert.equal(syncedCreatePrWorkflow.missionControl?.categoryId, 'pr');
     assert.match(syncedCreatePrWorkflow.reason, /explicitly invoked a mutating execution workflow/i);
 
@@ -291,7 +292,7 @@ async function runContinuityAssertions(): Promise<void> {
     );
     assert.equal(prStatus.tier, 'verify');
     assert.equal(prStatus.planningGate.action, 'none');
-    assert.equal(prStatus.resolvedModel, 'gemini:gemini-3.5-flash');
+    assert.equal(prStatus.resolvedModel, 'antigravity:gemini-3.8-flash-high');
     assert.match(prStatus.reason, /status lookup is verification, not planning/);
 
     const planLoopComplaint = await autoRouterService.classifyAndRoute(

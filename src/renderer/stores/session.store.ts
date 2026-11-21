@@ -7,6 +7,7 @@ import { buildCompletedStreamMessage } from '../../shared/utils/stream-finalizat
 import { extractContentBlockText, stringifyToolResultForDisplay } from '../../shared/utils/content-block-text';
 import { PARABLE_MODE_ID } from '../../shared/config/parable';
 import { CASCADE_MODE_ID } from '../../shared/config/cascade';
+import { isLegacyGeminiCliModel, migrateLegacyGeminiModel } from '../../shared/utils/antigravity';
 import { getSessionDisplayName } from '../utils/session-display';
 
 // Check if running in Electron environment
@@ -246,6 +247,10 @@ function buildMetaGoalContinuationPrompt(goal: MetaGoalState): string {
 // Effort levels: maps to Claude API's effort parameter
 // low = fast/efficient, medium = balanced, high = full capability (default), max = maximum (Opus only)
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+// Effort availability per model lives in shared/utils/model-capabilities so main,
+// renderer and verify scripts agree. Re-exported here for renderer callers.
+export { supportsEffortLevel } from '../../shared/utils/model-capabilities';
 
 // Legacy: Keep ThinkingMode as alias for backward compatibility during migration
 export type ThinkingMode = EffortLevel | 'off' | 'thinking' | 'ultrathink';
@@ -597,14 +602,16 @@ export function isCodexModel(model?: string | null): boolean {
 
 export function isNonClaudeHarness(model?: string | null): boolean {
   if (!model) return false;
-  return model.startsWith('codex:') || model.startsWith('cursor:') || model.startsWith('gemini:') || model.startsWith('opencode:') || model.startsWith('prime:');
+  return model.startsWith('codex:') || model.startsWith('cursor:') || model.startsWith('antigravity:') || model.startsWith('gemini:') || model.startsWith('opencode:') || model.startsWith('prime:');
 }
 
 export function harnessFromModel(model?: string | null): Harness {
   if (!model) return 'claude';
   if (model.startsWith('codex:')) return 'codex';
   if (model.startsWith('cursor:')) return 'cursor';
-  if (model.startsWith('gemini:')) return 'gemini';
+  if (model.startsWith('antigravity:')) return 'antigravity';
+  // Retired Gemini CLI ids run on Antigravity.
+  if (model.startsWith('gemini:')) return 'antigravity';
   if (model.startsWith('opencode:')) return 'opencode';
   if (model.startsWith('prime:')) return 'prime';
   if (model.startsWith('custom:')) return 'custom';
@@ -624,28 +631,45 @@ export function normalizePermissionModeForModel(model?: string | null, mode?: Pe
 }
 
 const PREFERRED_CLAUDE_FALLBACK_MODELS = [
+  'claude-sonnet-5-5',
   'claude-sonnet-5',
   'claude-sonnet-4-6',
-  'claude-sonnet-4-5-20250929',
-  'claude-sonnet-4-20250514',
+  'claude-haiku-5-5',
   'claude-haiku-4-5-20251001',
-  'claude-fable-5',
+  'claude-opus-5-5',
+  'claude-fable-5-2',
   'claude-opus-5',
+  'claude-fable-5',
   'claude-opus-4-8',
   'claude-opus-4-7',
   'claude-opus-4-6',
 ];
 
 const PREFERRED_CODEX_FALLBACK_MODELS = [
+  'codex:gpt-6.2-sol',
+  'codex:gpt-6.1-terra',
+  'codex:gpt-6.2-astra',
+  'codex:gpt-6-luna',
+  'codex:gpt-6.1-sol',
+  'codex:gpt-6-sol',
   'codex:gpt-5.6-sol',
   'codex:gpt-5.6-terra',
   'codex:gpt-5.6-luna',
-  'codex:gpt-5.5',
-  'codex:gpt-5.4',
-  'codex:gpt-5.3-codex',
-  'codex:o3',
-  'codex:gpt-5.4-mini',
 ];
+
+// Picker entries removed because the provider retired (or is about to retire) them.
+const RETIRED_MODEL_REPLACEMENTS: Record<string, string> = {
+  'claude-sonnet-4-5-20250929': 'claude-sonnet-5-5', // retires 2026-11-30
+  'claude-sonnet-4-5': 'claude-sonnet-5-5',
+  'claude-sonnet-4-20250514': 'claude-sonnet-5-5', // retired 2026-06-15
+  'codex:gpt-5.5': 'codex:gpt-6.2-sol',
+  'codex:gpt-5.4': 'codex:gpt-6.2-sol',
+  'codex:gpt-5.4-mini': 'codex:gpt-6-luna',
+  'codex:gpt-5.3-codex': 'codex:gpt-6.2-sol',
+  'codex:gpt-5.3-codex-spark': 'codex:gpt-6-luna',
+  'codex:o3': 'codex:gpt-6.2-sol',
+  // gemini:* (retired Gemini CLI harness) is handled by migrateLegacyGeminiModel.
+};
 
 interface LoadMessagesOptions {
   replaceWhileStreaming?: boolean;
@@ -1440,7 +1464,7 @@ function extractAutoBuildSection(content: string, title: string): string {
 type WorkflowFailuresMetadata = NonNullable<NonNullable<ChatMessage['metadata']>['workflowFailures']>;
 
 function isHarnessValue(value: unknown): value is Harness {
-  return value === 'claude' || value === 'codex' || value === 'cursor' || value === 'gemini' || value === 'opencode' || value === 'prime' || value === 'custom';
+  return value === 'claude' || value === 'codex' || value === 'cursor' || value === 'antigravity' || value === 'gemini' || value === 'opencode' || value === 'prime' || value === 'custom';
 }
 
 function isTaskTierValue(value: unknown): value is TaskTier {
@@ -2783,9 +2807,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           needsUpdate = true;
           console.log(`[SessionStore] Migrating session ${sessionId} from ${modelId} to Opus 4.7`);
         } else if (modelId === 'codex') {
-          fixedSelections[sessionId] = 'codex:o3';
+          fixedSelections[sessionId] = 'codex:gpt-6.2-sol';
           needsUpdate = true;
-          console.log(`[SessionStore] Migrating session ${sessionId} from 'codex' to 'codex:o3'`);
+          console.log(`[SessionStore] Migrating session ${sessionId} from 'codex' to 'codex:gpt-6.2-sol'`);
         } else if (modelId === 'codex:gpt-5.6') {
           fixedSelections[sessionId] = 'codex:gpt-5.6-sol';
           needsUpdate = true;
@@ -2795,6 +2819,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         } else if (modelId === 'codex:gpt-5.6-mini') {
           fixedSelections[sessionId] = 'codex:gpt-5.6-luna';
           needsUpdate = true;
+        } else if (isLegacyGeminiCliModel(modelId)) {
+          // The Gemini CLI harness was replaced by Antigravity (Nov 2026).
+          fixedSelections[sessionId] = migrateLegacyGeminiModel(modelId);
+          needsUpdate = true;
+          console.log(`[SessionStore] Migrating session ${sessionId} from Gemini CLI ${modelId} to ${fixedSelections[sessionId]}`);
+        } else if (RETIRED_MODEL_REPLACEMENTS[modelId]) {
+          // Retired / shut-down models: move the selection to the current successor.
+          fixedSelections[sessionId] = RETIRED_MODEL_REPLACEMENTS[modelId];
+          needsUpdate = true;
+          console.log(`[SessionStore] Migrating session ${sessionId} from retired ${modelId} to ${fixedSelections[sessionId]}`);
         } else {
           fixedSelections[sessionId] = modelId;
         }
@@ -4418,6 +4452,24 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       sendMessage(data.sessionId, data.prompt);
     }) || noop;
 
+    // Agent bus (main) → a Captain's message for one of the project's chats.
+    // Send it through the normal path so it shows up in that chat and queues
+    // behind a running turn like any user message.
+    const unsubCaptainDeliver = window.electronAPI.workspace?.onCaptainDeliver?.((delivery) => {
+      console.log(`[SessionStore] Captain message for ${delivery.toSessionId} from ${delivery.fromSessionId}`);
+      const ack = window.electronAPI.workspace?.ackCaptainDelivery;
+      const current = get();
+      if (!current.sessions.some((session) => session.id === delivery.toSessionId)) {
+        console.warn(`[SessionStore] Captain target ${delivery.toSessionId} is not loaded; dropping message`);
+        ack?.(delivery.id, 'failed', 'Target chat is not loaded in Build');
+        return;
+      }
+      const busy = Boolean(current.isStreaming[delivery.toSessionId] || current.isProcessingQueue[delivery.toSessionId]);
+      void current.sendMessage(delivery.toSessionId, delivery.text, undefined, busy ? { forceQueue: true } : undefined)
+        .then(() => ack?.(delivery.id, busy ? 'queued' : 'delivered'))
+        .catch((error: unknown) => ack?.(delivery.id, 'failed', error instanceof Error ? error.message : String(error)));
+    }) || noop;
+
     // Listen for queue:send-next from the main-process MessageQueueService.
     // When the main process decides it's time to send the next queued message,
     // remove it from the local queue display and send through the normal flow.
@@ -4558,6 +4610,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       unsubRemoteTurnRecoverable();
       unsubSystemResumed();
       unsubWakeup();
+      unsubCaptainDeliver();
       unsubQueueSendNext();
       unsubQueueStateChanged();
     };
@@ -5630,7 +5683,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         const currentState = get();
         const sourceModel = currentState.activeStreamModel[status.sessionId]
           || getSessionModel(currentState, status.sessionId)
-          || 'claude-opus-4-6';
+          || 'claude-opus-5-5';
         const fallbackModel = getPreferredCompactionFallbackModel(currentState.availableModels, sourceModel);
         const hasAutoModel = currentState.availableModels.some((model) => model.id === 'auto');
         const recommendedModel = hasAutoModel ? 'auto' : fallbackModel;

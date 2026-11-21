@@ -120,7 +120,6 @@ export default function LoginScreen() {
             <div className="flex items-center gap-3 mb-4">
               <div
                 className="w-10 h-10 flex items-center justify-center bg-amber/15"
-                style={{ borderRadius: 0 }}
               >
                 <AlertCircle size={20} className="text-amber" />
               </div>
@@ -142,7 +141,6 @@ export default function LoginScreen() {
             {devError && (
               <div
                 className="mb-4 p-2.5 text-[12.5px] bg-diff-del/10 shadow-[inset_0_0_0_1px_rgba(248,81,73,0.45)] text-diff-del-text"
-                style={{ borderRadius: 0 }}
               >
                 {devError}
               </div>
@@ -209,7 +207,6 @@ export default function LoginScreen() {
         {/* Login card - brutalist */}
         <div
           className="p-5 bg-ink-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1),0_16px_40px_rgba(0,0,0,0.4)]"
-          style={{ borderRadius: 0 }}
         >
           <h2 className="text-[11px] font-medium uppercase tracking-[0.04em] mb-4 text-center text-fg-4">
             SIGN IN TO CONTINUE
@@ -218,7 +215,6 @@ export default function LoginScreen() {
           {(error || devError) && (
             <div
               className="mb-4 p-2.5 text-[12.5px] bg-diff-del/10 shadow-[inset_0_0_0_1px_rgba(248,81,73,0.45)] text-diff-del-text"
-              style={{ borderRadius: 0 }}
             >
               {error || devError}
             </div>

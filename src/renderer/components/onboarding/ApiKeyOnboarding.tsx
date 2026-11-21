@@ -44,7 +44,7 @@ type ProvidersState = {
   claude: ProviderStatus;
   codex: ProviderStatus;
   cursor: ProviderStatus;
-  gemini: ProviderStatus;
+  antigravity: ProviderStatus;
   opencode: ProviderStatus;
   prime: ProviderStatus;
 };
@@ -53,7 +53,7 @@ const SCAN_PHASES = [
   { label: 'Detecting Claude Code', duration: 600 },
   { label: 'Detecting Codex', duration: 500 },
   { label: 'Detecting Cursor Agent', duration: 500 },
-  { label: 'Detecting Gemini CLI', duration: 500 },
+  { label: 'Detecting Antigravity CLI', duration: 500 },
   { label: 'Detecting OpenCode', duration: 500 },
   { label: 'Detecting Prime Agent', duration: 500 },
   { label: 'Scanning local sessions', duration: 700 },
@@ -73,7 +73,7 @@ export default function ApiKeyOnboarding() {
     claude: { loggedIn: false },
     codex: { loggedIn: false },
     cursor: { loggedIn: false },
-    gemini: { loggedIn: false },
+    antigravity: { loggedIn: false },
     opencode: { loggedIn: false },
     prime: { loggedIn: false },
   });
@@ -158,7 +158,7 @@ export default function ApiKeyOnboarding() {
   useEffect(() => {
     if (!isOnboardingOpen || !scanComplete) return;
     const allReady = providers.claude.loggedIn && providers.codex.loggedIn
-      && providers.cursor.loggedIn && providers.gemini.loggedIn
+      && providers.cursor.loggedIn && providers.antigravity.loggedIn
       && providers.opencode.loggedIn && providers.prime.loggedIn;
     if (allReady) return;
 
@@ -168,9 +168,9 @@ export default function ApiKeyOnboarding() {
         .catch(() => undefined);
     }, 3000);
     return () => clearInterval(interval);
-  }, [isOnboardingOpen, scanComplete, providers.claude.loggedIn, providers.codex.loggedIn, providers.cursor.loggedIn, providers.gemini.loggedIn, providers.opencode.loggedIn, providers.prime.loggedIn]);
+  }, [isOnboardingOpen, scanComplete, providers.claude.loggedIn, providers.codex.loggedIn, providers.cursor.loggedIn, providers.antigravity.loggedIn, providers.opencode.loggedIn, providers.prime.loggedIn]);
 
-  const anyLoggedIn = providers.claude.loggedIn || providers.codex.loggedIn || providers.cursor.loggedIn || providers.gemini.loggedIn || providers.opencode.loggedIn || providers.prime.loggedIn;
+  const anyLoggedIn = providers.claude.loggedIn || providers.codex.loggedIn || providers.cursor.loggedIn || providers.antigravity.loggedIn || providers.opencode.loggedIn || providers.prime.loggedIn;
   const showApiKeyOption = scanComplete && (showApiKeyInput || !anyLoggedIn);
 
   if (!isOnboardingOpen) return null;
@@ -179,7 +179,6 @@ export default function ApiKeyOnboarding() {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
       <div
         className="w-[520px] max-h-[90vh] overflow-y-auto bg-ink-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1),0_16px_40px_rgba(0,0,0,0.4)]"
-        style={{ borderRadius: 0 }}
       >
         {/* Header */}
         <div className="p-6 pb-4 border-b border-line">
@@ -249,19 +248,11 @@ export default function ApiKeyOnboarding() {
           />
           <ProviderRow
             icon={<Terminal size={18} />}
-            label="Gemini CLI"
-            status={providers.gemini}
+            label="Antigravity CLI"
+            status={providers.antigravity}
             phaseActive={scanPhase === 3 && !scanComplete}
             phaseDone={scanPhase > 3 || scanComplete}
             phaseLabel={SCAN_PHASES[3].label}
-            apiKeyConfig={{
-              placeholder: 'Gemini API key',
-              onSave: async (key) => {
-                await window.electronAPI.settings.set({ geminiApiKey: key });
-                const res = await window.electronAPI.auth?.checkProviders?.();
-                if (res) setProviders(res);
-              },
-            }}
           />
           <ProviderRow
             icon={<Terminal size={18} />}
@@ -305,7 +296,6 @@ export default function ApiKeyOnboarding() {
               onClick={handleContinue}
               disabled={!anyLoggedIn}
               className="w-full h-9 flex items-center justify-center gap-2 px-4 bg-fg text-ink-0 text-[13px] font-semibold hover:bg-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-              style={{ borderRadius: 0 }}
             >
               <Check size={14} />
               Continue to Build
@@ -503,7 +493,6 @@ function ProviderRow({
                 onKeyDown={(e) => { if (e.key === 'Enter' && keyValue.trim()) handleSaveKey(); }}
                 placeholder={apiKeyConfig.placeholder}
                 className="w-full h-8 px-2 pr-8 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-[12.5px] font-mono text-fg placeholder:text-fg-5 focus:outline-none focus:ring-1 focus:ring-accent/50"
-                style={{ borderRadius: 0 }}
               />
               <button
                 type="button"
@@ -518,7 +507,6 @@ function ProviderRow({
               onClick={handleSaveKey}
               disabled={!keyValue.trim() || saving}
               className="h-8 px-3 text-[13px] font-semibold bg-fg text-ink-0 hover:bg-white disabled:opacity-40"
-              style={{ borderRadius: 0 }}
             >
               {saving ? <Loader2 size={11} className="animate-spin" /> : 'Save'}
             </button>

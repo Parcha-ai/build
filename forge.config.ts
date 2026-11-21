@@ -121,6 +121,11 @@ const config: ForgeConfig = {
           'valibot',
           'docx',
           'monaco-editor',
+          // Chrome extensions in the in-app browser (chrome-extensions.service).
+          // Loaded with the real require and ship their own preload scripts;
+          // electron-chrome-extensions carries patches/ (native messaging).
+          'electron-chrome-extensions',
+          'electron-chrome-web-store',
         ];
 
         for (const pkg of externalPackages) {

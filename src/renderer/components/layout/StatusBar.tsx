@@ -34,7 +34,7 @@ function getSubagentType(input: Record<string, unknown>): string | null {
 
 const EMPTY_TOOL_CALLS: never[] = [];
 
-export default function StatusBar() {
+export default function StatusBar({ center }: { center?: React.ReactNode } = {}) {
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const sessions = useSessionStore((s) => s.sessions);
   const updateSession = useSessionStore((s) => s.updateSession);
@@ -218,7 +218,10 @@ export default function StatusBar() {
   };
 
   return (
-    <div className="h-[26px] flex-shrink-0 flex items-center gap-4 px-3.5 text-[11px] font-mono bg-ink-0 border-t border-line text-fg-4">
+    <div className="relative h-[26px] flex-shrink-0 flex items-center gap-4 px-3.5 text-[11px] font-mono bg-ink-0 border-t border-line text-fg-4">
+      {center && (
+        <div className="pointer-events-auto absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center">{center}</div>
+      )}
       {/* Left section */}
       <div className="flex items-center gap-4 min-w-0">
         {/* Branch dropdown */}

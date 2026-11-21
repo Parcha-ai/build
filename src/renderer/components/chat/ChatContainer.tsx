@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { MainTopBarLeading, useTopBarControls, dragStyle, TOPBAR_HEIGHT_CLASS } from '../layout/topbar';
 import { useSessionStore, withMaterializedSession, type BackgroundTask } from '../../stores/session.store';
 import { useAudioStore } from '../../stores/audio.store';
 import { useUIStore } from '../../stores/ui.store';
@@ -127,6 +128,8 @@ interface ChatContainerProps {
   onClosePane?: () => void;
   /** Session/fork tab segmented control rendered in the header row (primary pane only). */
   headerTabs?: React.ReactNode;
+  /** Render the session header inside the window title bar (Codex-style single top bar). */
+  hoistHeader?: boolean;
 }
 
 // Stable empty arrays/objects to avoid reference changes when session data is missing
@@ -137,7 +140,11 @@ const EMPTY_QUEUE: never[] = [];
 const EMPTY_BG_TASKS: never[] = [];
 const EMPTY_MONITORS: never[] = [];
 
-export default function ChatContainer({ session, onClosePane, headerTabs }: ChatContainerProps) {
+export default function ChatContainer({ session, onClosePane, headerTabs, hoistHeader }: ChatContainerProps) {
+  // Primary pane owns the main column's slice of the top row (Codex-style):
+  // drag region, title, tabs, and the app's panel controls on the right.
+  const topBarControls = useTopBarControls();
+  const headerInTitlebar = Boolean(hoistHeader);
   // Per-session data selectors — only re-render when THIS session's data changes
   const sessionMessages = useSessionStore(useCallback((s) => s.messages[session.id] || EMPTY_MESSAGES, [session.id]));
   const isSessionStreaming = useSessionStore(useCallback((s) => s.isStreaming[session.id] || false, [session.id]));
@@ -637,10 +644,19 @@ export default function ChatContainer({ session, onClosePane, headerTabs }: Chat
   return (
     <div className="flex-1 flex overflow-hidden min-w-0">
     <div className={`flex-1 flex flex-col overflow-hidden bg-ink-2 min-w-0 ${reduceContinuousMotion ? 'reduce-continuous-motion' : ''}`}>
-      {/* Header - graphite session header: ONE 52px row (title left; git + tabs + actions right) */}
-      <div className="h-[52px] flex-shrink-0 border-b border-white/[0.06] flex items-center gap-3 px-5">
-        <div className="flex min-w-0 flex-shrink items-center gap-2">
-          <h2 className="truncate text-[14px] font-semibold text-fg" style={{ letterSpacing: '-0.02em' }}>
+      {/* Session header: portaled into the title bar for the primary pane,
+          inline (44px) for split panes. */}
+      {(() => {
+        const headerEl = (
+      <div
+        className={headerInTitlebar
+          ? `titlebar-drag-region ${TOPBAR_HEIGHT_CLASS} flex-shrink-0 border-b border-line bg-ink-0 flex items-center gap-3 pl-3 pr-3`
+          : 'h-11 flex-shrink-0 border-b border-white/[0.06] flex items-center gap-3 px-4'}
+        style={headerInTitlebar ? dragStyle : undefined}
+      >
+        {headerInTitlebar && <MainTopBarLeading />}
+        <div className="flex min-w-[96px] max-w-[45%] flex-shrink items-center gap-2">
+          <h2 className="truncate text-[13.5px] font-semibold text-fg" style={{ letterSpacing: '-0.02em' }}>
             {getSessionDisplayName(session)}
           </h2>
           <ChevronDown size={12} strokeWidth={2.2} className="flex-shrink-0 text-fg-4" />
@@ -659,12 +675,12 @@ export default function ChatContainer({ session, onClosePane, headerTabs }: Chat
 
         <div className="flex-1" />
 
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="titlebar-no-drag flex min-w-0 items-center gap-2.5" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
           <SessionGitInfo sessionId={session.id} />
           {headerTabs}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="titlebar-no-drag flex items-center gap-1.5" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
           {onClosePane && (
             <button
               onClick={onClosePane}
@@ -702,7 +718,15 @@ export default function ChatContainer({ session, onClosePane, headerTabs }: Chat
             <History size={14} />
           </button>
         </div>
+        {headerInTitlebar && topBarControls && (
+          <div className="titlebar-no-drag flex items-center" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+            {topBarControls}
+          </div>
+        )}
       </div>
+        );
+        return headerEl;
+      })()}
 
       {/* Error banner for sessions with error status */}
       {session.status === 'error' && (

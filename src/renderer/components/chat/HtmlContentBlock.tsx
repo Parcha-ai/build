@@ -77,7 +77,7 @@ export default function HtmlContentBlock({ html, messageId }: HtmlContentBlockPr
         ref={iframeRef}
         srcDoc={enhancedHtml}
         sandbox="allow-scripts"
-        className="w-full bg-[#0B0B0B] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]"
+        className="w-full rounded-xl bg-[#0B0B0B] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]"
         style={{ height, minHeight: 200, maxHeight: 2000 }}
         title="HTML Response"
       />

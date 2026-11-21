@@ -68,7 +68,7 @@ assert.match(
 );
 assert.match(claudeService, /: \[secureEnvContext, ensureCascadeContext\(conversationContext\)\]/);
 assert.match(claudeService, /effectiveCursorContext = ensureCascadeContext\(cursorContext\)/);
-assert.match(claudeService, /effectiveGeminiContext = ensureCascadeContext\(geminiContext\)/);
+assert.match(claudeService, /effectiveContext = ensureCascadeContext\(antigravityContext\)/);
 assert.match(claudeService, /ensureCascadeContext\(openCodeContext\)/);
 assert.match(sshService, /LEGACY_BUNDLED_ADHD_SKILL_SHA256/);
 assert.match(sshService, /disableLegacyBundledOutputSkills/);

@@ -1,5 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { X, RefreshCw, Settings } from 'lucide-react';
+import { formatModelLabel } from '../../../shared/utils/model-labels';
+import { getKnownModelPricing } from '../../../shared/config/model-pricing';
 
 interface AnalyticsSummary {
   todayTotalCost: number;
@@ -48,27 +50,16 @@ function formatTokens(tokens: number): string {
 
 function getModelShortName(model: string): string {
   if (model.includes('glm-5.2') || model.includes('zai-glm')) return 'GLM 5.2';
-  if (model.includes('fable-5')) return 'Fable 5';
-  if (model.includes('sonnet-5')) return 'Sonnet 5';
-  if (model.includes('opus-5')) return 'Opus 5';
-  if (model.includes('opus-4-8')) return 'Opus 4.8';
-  if (model.includes('opus-4-7')) return 'Opus 4.7';
-  if (model.includes('opus-4-6')) return 'Opus 4.6';
-  if (model.includes('opus')) return 'Opus';
-  if (model.includes('sonnet-4-6')) return 'Sonnet 4.6';
-  if (model.includes('sonnet-4-5')) return 'Sonnet 4.5';
-  if (model.includes('sonnet')) return 'Sonnet';
-  if (model.includes('haiku')) return 'Haiku';
-  if (model.includes('codex')) return 'Codex';
-  return model.split('/').pop() || model;
+  return formatModelLabel(model) || model;
 }
 
 function getCostTier(model: string): string {
-  if (model.includes('glm-5.2') || model.includes('zai-glm')) return '$';
-  if (model.includes('opus')) return '$$$';
-  if (model.includes('sonnet')) return '$$';
-  if (model.includes('haiku')) return '$';
-  return '$$';
+  // Bucket by list output price per 1M tokens from the shared pricing catalog.
+  const pricing = getKnownModelPricing(model);
+  if (!pricing) return '$$';
+  if (pricing.output >= 20) return '$$$';
+  if (pricing.output >= 5) return '$$';
+  return '$';
 }
 
 function getHarnessLabel(harness: string): string {

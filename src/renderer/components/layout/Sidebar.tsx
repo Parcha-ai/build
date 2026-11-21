@@ -5,12 +5,15 @@ import SessionList from '../session/SessionList';
 import AgentSidebarContent from '../agent-view/AgentSidebarContent';
 import TaskList from '../tasks/TaskList';
 import NewSessionDialog from '../session/NewSessionDialog';
-import { Plus, LogOut, GripVertical, LayoutGrid, Users, BarChart3, SlidersHorizontal } from 'lucide-react';
+import { LogOut, GripVertical, LayoutGrid, Users, BarChart3, SlidersHorizontal, SquarePen, Search, KanbanSquare } from 'lucide-react';
+import { useEditorStore } from '../../stores/editor.store';
 
 export default function Sidebar() {
   const { logout, user } = useAuthStore();
   const { sidebarWidth, setSidebarWidth, isCommandCenterActive, toggleCommandCenter, isAgentViewActive, toggleAgentView, isAnalyticsPanelOpen, toggleAnalyticsPanel, isNewSessionDialogOpen, setNewSessionDialogOpen } = useUIStore();
   const openSettings = useUIStore((s) => s.openSettings);
+  const isFactoryActive = useUIStore((s) => s.isFactoryActive);
+  const toggleFactory = useUIStore((s) => s.toggleFactory);
   const [isResizing, setIsResizing] = useState(false);
   const [todayCost, setTodayCost] = useState<number | null>(null);
 
@@ -60,7 +63,7 @@ export default function Sidebar() {
     .join('') || '?';
 
   const navRowClass = (active: boolean) =>
-    `w-full h-8 flex items-center gap-2.5 px-2.5 text-[13px] text-left transition-colors ${
+    `w-full h-8 flex items-center gap-2.5 px-2.5 rounded-md text-[13px] text-left transition-colors ${
       active
         ? 'bg-claude-surface-hover text-fg'
         : 'text-fg-3 hover:bg-claude-surface-hover hover:text-fg-2'
@@ -74,16 +77,29 @@ export default function Sidebar() {
       >
       {/* New session + primary nav */}
       <div className="px-2.5 pt-3 flex flex-col">
+        {/* Codex-style top rows: New chat (in the current project) + Search. */}
         {!isAgentViewActive && (
-          <button
-            onClick={() => setNewSessionDialogOpen(true)}
-            className="h-9 w-full flex items-center gap-2 px-3 bg-claude-surface-hover shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)] text-[13px] font-medium text-fg hover:bg-[#262626] transition-colors"
-            title="New Session"
-          >
-            <Plus size={15} strokeWidth={2} />
-            <span className="flex-1 text-left">New session</span>
-            <span className="font-mono text-[11px] text-fg-4">⌘N</span>
-          </button>
+          <div className="flex flex-col gap-px">
+            <button
+              onClick={() => window.dispatchEvent(new CustomEvent('build:new-chat-in-project'))}
+              onContextMenu={(e) => { e.preventDefault(); setNewSessionDialogOpen(true); }}
+              className={navRowClass(false)}
+              title="New chat in the current project (⌘N) — right-click for the full new-session dialog (⇧⌘N)"
+            >
+              <SquarePen size={15} strokeWidth={1.8} />
+              <span className="flex-1 text-fg-2">New chat</span>
+              <span className="font-mono text-[11px] text-fg-5">⌘N</span>
+            </button>
+            <button
+              onClick={() => useEditorStore.getState().toggleQuickSearch()}
+              className={navRowClass(false)}
+              title="Search (⌘K)"
+            >
+              <Search size={15} strokeWidth={1.8} />
+              <span className="flex-1">Search</span>
+              <span className="font-mono text-[11px] text-fg-5">⌘K</span>
+            </button>
+          </div>
         )}
 
         <div className={`flex flex-col gap-px ${!isAgentViewActive ? 'mt-3' : ''}`}>
@@ -103,6 +119,16 @@ export default function Sidebar() {
           >
             <Users size={15} strokeWidth={1.8} className={isAgentViewActive ? 'text-accent' : ''} />
             <span className="flex-1">Agent view</span>
+          </button>
+          <button
+            onClick={toggleFactory}
+            className={navRowClass(isFactoryActive)}
+            title="Software Factory (Cmd+Shift+B)"
+            data-nav="factory"
+          >
+            <KanbanSquare size={15} strokeWidth={1.8} className={isFactoryActive ? 'text-accent' : ''} />
+            <span className="flex-1">Factory</span>
+            <span className="font-mono text-[11px] text-fg-5">⇧⌘B</span>
           </button>
           <button
             onClick={toggleAnalyticsPanel}

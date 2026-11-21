@@ -51,7 +51,7 @@ const cliCapabilities = {
   claude: true,
   codex: true,
   cursor: true,
-  gemini: true,
+  antigravity: true,
   opencode: true,
 };
 

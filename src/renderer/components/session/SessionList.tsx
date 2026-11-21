@@ -1,37 +1,117 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { ChevronRight, ChevronDown, Plus, Loader2, Search, GitFork, Focus } from 'lucide-react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import { ChevronDown, Loader2, Search, Focus, MessageSquare, Plus, MoreHorizontal, Check } from 'lucide-react';
 import { useSessionStore } from '../../stores/session.store';
 import SessionCard from './SessionCard';
-import NewSessionDialog from './NewSessionDialog';
 import TeleportDialog from './TeleportDialog';
 import DownloadSessionDialog from './DownloadSessionDialog';
 import { useUIStore } from '../../stores/ui.store';
 import { useTaskStore } from '../../stores/task.store';
 import { getFirstVisibleTabSession, getSidebarSessionDisplayName } from '../../utils/session-display';
 import type { Session } from '../../../shared/types';
+import type { Machine, Project, WorkspaceSnapshot } from '../../../shared/types/workspace';
+import { groupSessionsByProject } from '../../utils/project-grouping';
+import {
+  useWorkspaceStore,
+  mapSessionsToProjects,
+  machineState,
+  type OrganizeMode,
+  type ProjectSort,
+} from '../../stores/workspace.store';
+import ProjectRow from '../projects/ProjectRow';
+import { isCaptainSession } from '../../../shared/utils/captain';
+import { AnchoredPopover, MenuItem } from '../projects/workspace-ui';
 
-interface ProjectGroup {
-  path: string;
-  name: string;
+// Per-project collapse state, persisted across restarts. true = collapsed.
+const PROJECT_COLLAPSE_KEY = 'grep-sidebar-project-collapsed';
+// Standalone chats shown before "Show more".
+const CHATS_LIMIT = 10;
+// Projects with activity in this window start expanded (until the user toggles them).
+const AUTO_EXPAND_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+function readCollapseState(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(PROJECT_COLLAPSE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeCollapseState(state: Record<string, boolean>) {
+  try {
+    localStorage.setItem(PROJECT_COLLAPSE_KEY, JSON.stringify(state));
+  } catch {
+    // Storage unavailable — collapse state just won't persist.
+  }
+}
+
+const sessionTime = (s: Session) => {
+  const t = new Date(s.updatedAt).getTime();
+  return Number.isFinite(t) ? t : 0;
+};
+const sessionCreated = (s: Session) => {
+  const t = new Date(s.createdAt).getTime();
+  return Number.isFinite(t) ? t : 0;
+};
+
+/**
+ * When the main process has no workspace registry (older build / IPC missing),
+ * synthesise a read-only registry from the legacy path grouping so the sidebar
+ * still shows Projects.
+ */
+function legacySnapshot(sessions: Session[]): WorkspaceSnapshot {
+  const groups = groupSessionsByProject(sessions.filter((s) => !s.parentSessionId));
+  const machines = new Map<string, Machine>();
+  const projects: Project[] = [];
+  for (const g of groups) {
+    if (!machines.has(g.machineId)) {
+      machines.set(g.machineId, {
+        id: g.machineId, source: g.machineId === 'local' ? 'local' : 'managed', displayName: g.machineLabel,
+        legacyKeys: [g.machineId], createdAt: 0, updatedAt: 0,
+      });
+    }
+    projects.push({
+      id: g.key, machineId: g.machineId, path: g.folderPath || g.projectName, name: g.name,
+      source: 'migrated', createdAt: g.lastActivity, updatedAt: g.lastActivity,
+    });
+  }
+  return { machines: Array.from(machines.values()), projects, statuses: {} };
+}
+
+interface ProjectEntry {
+  project: Project;
+  machine?: Machine;
   sessions: Session[];
-  mostRecentUpdate: Date;
-  forks: ProjectGroup[]; // Worktree forks of this project (as nested groups)
-  type: 'local' | 'ssh';  // Distinguish project types
-  sshHost?: string;       // For SSH projects, the host name
+  lastActivity: number;
 }
 
 export default function SessionList() {
-  const sessions = useSessionStore((s) => s.sessions);
+  const allSessions = useSessionStore((s) => s.sessions);
+  // Project Captains live in the Project view, not the chat list.
+  const sessions = useMemo(() => allSessions.filter((s) => !isCaptainSession(s)), [allSessions]);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const rawSetActiveSession = useSessionStore((s) => s.setActiveSession);
   const isLoadingSessions = useSessionStore((s) => s.isLoadingSessions);
   const loadSessions = useSessionStore((s) => s.loadSessions);
   const startSession = useSessionStore((s) => s.startSession);
 
+  const registrySnapshot = useWorkspaceStore((s) => s.snapshot);
+  const registryLoaded = useWorkspaceStore((s) => s.loaded);
+  const organize = useWorkspaceStore((s) => s.organize);
+  const sort = useWorkspaceStore((s) => s.sort);
+  const setOrganize = useWorkspaceStore((s) => s.setOrganize);
+  const setSort = useWorkspaceStore((s) => s.setSort);
+  const openAddProject = useWorkspaceStore((s) => s.openAddProject);
+  useEffect(() => { useWorkspaceStore.getState().init(); }, []);
+
   // When clicking a session in the sidebar, deactivate Command Center
   const setActiveSession = useCallback((sessionId: string) => {
     if (useUIStore.getState().isCommandCenterActive) {
       useUIStore.getState().toggleCommandCenter();
+    }
+    if (useUIStore.getState().isFactoryActive) {
+      useUIStore.getState().toggleFactory();
     }
     rawSetActiveSession(sessionId);
   }, [rawSetActiveSession]);
@@ -51,12 +131,10 @@ export default function SessionList() {
     return activeSession.id === rootId || activeSession.parentSessionId === rootId;
   }, [activeSessionId, sessions]);
 
-  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set());
-  const [newSessionDialogOpen, setNewSessionDialogOpen] = useState(false);
-  const [newSessionInitialPath, setNewSessionInitialPath] = useState<string>('');
-  const [newSessionInitialName, setNewSessionInitialName] = useState<string>('');
-  const [showAllRecentSessions, setShowAllRecentSessions] = useState(false);
+  const [projectCollapse, setProjectCollapse] = useState<Record<string, boolean>>(readCollapseState);
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
+  const [chatsShowAll, setChatsShowAll] = useState(false);
+  const [organizeAnchor, setOrganizeAnchor] = useState<HTMLElement | null>(null);
   const toggleSection = useCallback((key: string) => {
     setCollapsedSections(prev => {
       const next = new Set(prev);
@@ -67,186 +145,71 @@ export default function SessionList() {
   const [teleportSession, setTeleportSession] = useState<Session | null>(null);
   const [downloadSession, setDownloadSession] = useState<Session | null>(null);
 
-  // Track sessions that have been visited during this app instance
-  const [visitedSessionIds, setVisitedSessionIds] = useState<Set<string>>(new Set());
-
   // Drag-and-drop reorder for starred sessions
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
 
-  // Add active session to visited sessions when it changes
-  useEffect(() => {
-    if (activeSessionId && !visitedSessionIds.has(activeSessionId)) {
-      setVisitedSessionIds(prev => new Set([...prev, activeSessionId]));
+  // Registry (or the legacy fallback when the main process has none).
+  const legacy = registryLoaded && !registrySnapshot;
+  const snapshot = useMemo(
+    () => registrySnapshot ?? (legacy ? legacySnapshot(sessions) : null),
+    [registrySnapshot, legacy, sessions],
+  );
+
+  // Every non-starred root chat filed under its project (see mapSessionsToProjects).
+  // Starred chats live in Pinned; forks are represented by their root row.
+  const mapping = useMemo(
+    () => mapSessionsToProjects(sessions.filter(s => !s.isStarred), snapshot),
+    [sessions, snapshot],
+  );
+  // projectId → every session id in it (incl. forks + starred), for "Mark all as read".
+  const allIdsByProject = useMemo(() => {
+    const full = mapSessionsToProjects(sessions, snapshot).projectOf;
+    const out = new Map<string, string[]>();
+    for (const [sid, pid] of full) out.set(pid, [...(out.get(pid) || []), sid]);
+    return out;
+  }, [sessions, snapshot]);
+
+  const machinesById = useMemo(() => new Map((snapshot?.machines ?? []).map(m => [m.id, m])), [snapshot]);
+
+  const projectEntries = useMemo<ProjectEntry[]>(() => {
+    const entries: ProjectEntry[] = [];
+    for (const project of snapshot?.projects ?? []) {
+      if (project.hidden) continue;
+      const list = mapping.byProject.get(project.id) || [];
+      const lastActivity = Math.max(
+        list.length ? sessionTime(list[0]) : 0,
+        project.lastOpenedAt || 0,
+        project.createdAt || 0,
+      );
+      entries.push({ project, machine: machinesById.get(project.machineId), sessions: list, lastActivity });
     }
-  }, [activeSessionId]);
+    return entries;
+  }, [snapshot, mapping, machinesById]);
 
-  // Group sessions by project path and sort them - but only re-compute when session IDs change
-  // This ensures stable ordering that doesn't reshuffle while you're using the app
-  // NOTE: This hook MUST be before any early returns to satisfy React's rules of hooks
-  const sortedProjects = useMemo(() => {
-    if (sessions.length === 0) return [];
-
-    const projectGroups = new Map<string, ProjectGroup>();
-    const forkSessions: Session[] = []; // Collect fork sessions for second pass
-    const sshHostGroups = new Map<string, ProjectGroup>(); // SSH sessions grouped by host
-
-    // First pass: separate SSH and local sessions, create project groups
-    sessions.forEach(session => {
-      // Skip conversation forks UNLESS it's the active session — active session
-      // must always be visible in the sidebar so the user can find where they are.
-      if (session.parentSessionId && session.id !== activeSessionId) {
-        return;
+  const sortEntries = useCallback((list: ProjectEntry[], mode: ProjectSort) => {
+    return [...list].sort((a, b) => {
+      const ao = a.project.order, bo = b.project.order;
+      if (ao !== undefined || bo !== undefined) {
+        if (ao === undefined) return 1;
+        if (bo === undefined) return -1;
+        if (ao !== bo) return ao - bo;
       }
-
-      // Handle SSH sessions - group by host
-      if (session.sshConfig) {
-        const host = session.sshConfig.host;
-        const hostKey = `ssh://${session.sshConfig.username}@${host}`;
-
-        if (!sshHostGroups.has(hostKey)) {
-          sshHostGroups.set(hostKey, {
-            path: hostKey,
-            name: host,
-            sessions: [],
-            mostRecentUpdate: new Date(session.updatedAt),
-            forks: [],
-            type: 'ssh',
-            sshHost: host,
-          });
-        }
-
-        const group = sshHostGroups.get(hostKey)!;
-        group.sessions.push(session);
-
-        const sessionDate = new Date(session.updatedAt);
-        if (sessionDate > group.mostRecentUpdate) {
-          group.mostRecentUpdate = sessionDate;
-        }
-        return;
-      }
-
-      // Collect fork sessions for second pass
-      if (session.isWorktree && session.parentRepoPath) {
-        forkSessions.push(session);
-        return;
-      }
-
-      const projectPath = session.worktreePath;
-      if (!projectGroups.has(projectPath)) {
-        // Determine if this is a Claudette-managed worktree (old style without parent tracking)
-        const isClaudetteWorktree = projectPath.includes('.claudette-worktrees/') ||
-                                    projectPath.includes('.claudette/worktrees/');
-
-        let projectName: string;
-        if (isClaudetteWorktree) {
-          // For old-style Claudette worktrees, use the session name
-          projectName = session.name;
-        } else {
-          // For regular directories, use parent/folder format for disambiguation
-          // e.g., "/home/user/dev/myorg/myapp" -> "myorg/myapp"
-          const pathParts = projectPath.split('/').filter(Boolean);
-          if (pathParts.length >= 2) {
-            projectName = `${pathParts[pathParts.length - 2]}/${pathParts[pathParts.length - 1]}`;
-          } else {
-            projectName = pathParts[pathParts.length - 1] || 'Unknown';
-          }
-        }
-
-        projectGroups.set(projectPath, {
-          path: projectPath,
-          name: projectName,
-          sessions: [],
-          mostRecentUpdate: new Date(session.updatedAt),
-          forks: [],
-          type: 'local',
-        });
-      }
-
-      const group = projectGroups.get(projectPath)!;
-      group.sessions.push(session);
-
-      const sessionDate = new Date(session.updatedAt);
-      if (sessionDate > group.mostRecentUpdate) {
-        group.mostRecentUpdate = sessionDate;
-      }
+      return mode === 'created'
+        ? (b.project.createdAt || 0) - (a.project.createdAt || 0)
+        : b.lastActivity - a.lastActivity;
     });
+  }, []);
 
-    // Second pass: group fork sessions under their parent projects
-    forkSessions.forEach(session => {
-      const parentPath = session.parentRepoPath!;
-      const parentGroup = projectGroups.get(parentPath);
-
-      if (parentGroup) {
-        // Check if we already have a fork group for this worktree path
-        let forkGroup = parentGroup.forks.find(f => f.path === session.worktreePath);
-        if (!forkGroup) {
-          // Use the session's descriptive name (AI-generated)
-          forkGroup = {
-            path: session.worktreePath,
-            name: session.name, // Use the descriptive session name
-            sessions: [],
-            mostRecentUpdate: new Date(session.updatedAt),
-            forks: [], // Forks don't have sub-forks
-            type: 'local',
-          };
-          parentGroup.forks.push(forkGroup);
-        }
-        forkGroup.sessions.push(session);
-
-        // Update timestamps
-        const sessionDate = new Date(session.updatedAt);
-        if (sessionDate > forkGroup.mostRecentUpdate) {
-          forkGroup.mostRecentUpdate = sessionDate;
-        }
-        if (sessionDate > parentGroup.mostRecentUpdate) {
-          parentGroup.mostRecentUpdate = sessionDate;
-        }
-      } else {
-        // Orphan fork - parent not in our list, create a standalone group
-        const projectPath = session.worktreePath;
-        if (!projectGroups.has(projectPath)) {
-          projectGroups.set(projectPath, {
-            path: projectPath,
-            name: session.name,
-            sessions: [],
-            mostRecentUpdate: new Date(session.updatedAt),
-            forks: [],
-            type: 'local',
-          });
-        }
-        projectGroups.get(projectPath)!.sessions.push(session);
-      }
-    });
-
-    // Merge local and SSH project groups
-    const allProjects = [
-      ...Array.from(projectGroups.values()),
-      ...Array.from(sshHostGroups.values()),
-    ];
-
-    // Sort projects by most recent activity (most recently used first)
-    const sorted = allProjects.sort((a, b) =>
-      b.mostRecentUpdate.getTime() - a.mostRecentUpdate.getTime()
-    );
-
-    // Sort sessions and forks within each project by last used (newest first)
-    sorted.forEach(project => {
-      project.sessions.sort((a, b) =>
-        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-      );
-      project.forks.sort((a, b) =>
-        b.mostRecentUpdate.getTime() - a.mostRecentUpdate.getTime()
-      );
-      project.forks.forEach(fork => {
-        fork.sessions.sort((a, b) =>
-          new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-        );
-      });
-    });
-
-    return sorted;
-  }, [sessions.map(s => s.id).join(',')]); // Only re-sort when session IDs change (add/remove)
+  // Pinned projects follow manual order first, then the chosen sort.
+  const pinnedProjects = useMemo(
+    () => sortEntries(projectEntries.filter(e => e.project.pinned), sort),
+    [projectEntries, sortEntries, sort],
+  );
+  const projects = useMemo(
+    () => sortEntries(projectEntries.filter(e => !e.project.pinned), sort),
+    [projectEntries, sortEntries, sort],
+  );
 
   // Starred sessions — deduplicated by path for SSH sessions.
   // Multiple SSH sessions sharing the same remote path collapse to one entry
@@ -274,7 +237,6 @@ export default function SessionList() {
         result.push(s);
       }
     }
-    // Add deduplicated SSH sessions, sorted by starredAt
     const sshSessions = Array.from(sshPathMap.values()).sort((a, b) => {
       const aTime = a.starredAt ? new Date(a.starredAt).getTime() : 0;
       const bTime = b.starredAt ? new Date(b.starredAt).getTime() : 0;
@@ -284,49 +246,29 @@ export default function SessionList() {
     return result;
   }, [sessions]);
 
-  // Recent sessions (running + recently used, excluding starred)
-  // Limited to 10 most recent for the "Recent" section
-  const recentSessions = useMemo(() => {
-    const sevenDaysAgo = Date.now() - (7 * 24 * 60 * 60 * 1000);
+  // "In one list": every non-pinned chat (project + standalone) chronologically.
+  const oneList = useMemo(() => {
+    if (organize !== 'list') return [];
+    const pinnedIds = new Set(pinnedProjects.map(e => e.project.id));
+    const list: Session[] = [...mapping.standalone];
+    for (const [pid, ss] of mapping.byProject) if (!pinnedIds.has(pid)) list.push(...ss);
+    return list.sort((a, b) => (sort === 'created' ? sessionCreated(b) - sessionCreated(a) : sessionTime(b) - sessionTime(a)));
+  }, [organize, mapping, pinnedProjects, sort]);
 
-    return sessions
-      .filter(s =>
-        !s.isStarred && // Exclude starred sessions — they have their own section
-        !s.parentSessionId && ( // Exclude conversation forks
-          s.status === 'running' || // Show all running sessions
-          visitedSessionIds.has(s.id) || // Show visited sessions
-          new Date(s.updatedAt).getTime() > sevenDaysAgo // Show recently used sessions
-        )
-      )
-      .sort((a, b) => {
-        // Currently active session goes first
-        if (a.id === activeSessionId) return -1;
-        if (b.id === activeSessionId) return 1;
-        // Then sort by most recently used
-        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-      })
-      .slice(0, 10); // Limit to 10 most recent
-  }, [sessions, visitedSessionIds, activeSessionId]);
+  const isProjectCollapsed = useCallback((entry: ProjectEntry, containsActive: boolean) => {
+    const stored = projectCollapse[entry.project.id];
+    if (stored !== undefined) return stored;
+    if (entry.sessions.length === 0) return false; // show "No chats"
+    return !(containsActive || Date.now() - entry.lastActivity < AUTO_EXPAND_WINDOW_MS);
+  }, [projectCollapse]);
 
-  const handleCreateSessionInFolder = (projectPath: string, projectName: string) => {
-    // Open dialog to create a new session in the same folder
-    const timestamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    const sessionName = `${projectName} - ${timestamp}`;
-
-    setNewSessionInitialPath(projectPath);
-    setNewSessionInitialName(sessionName);
-    setNewSessionDialogOpen(true);
-  };
-
-  const toggleProject = (projectPath: string) => {
-    const newExpanded = new Set(expandedProjects);
-    if (newExpanded.has(projectPath)) {
-      newExpanded.delete(projectPath);
-    } else {
-      newExpanded.add(projectPath);
-    }
-    setExpandedProjects(newExpanded);
-  };
+  const toggleProject = useCallback((projectId: string, currentlyCollapsed: boolean) => {
+    setProjectCollapse(prev => {
+      const next = { ...prev, [projectId]: !currentlyCollapsed };
+      writeCollapseState(next);
+      return next;
+    });
+  }, []);
 
   // Focus Mode: dim entire session list when active.
   // Keep these store hooks before early returns so the hook order stays stable
@@ -337,11 +279,112 @@ export default function SessionList() {
   const activeTask = focusModeEnabled ? focusTasks.find((t: any) => t.id === focusActiveTaskId) : null;
   const focusSessionId = activeTask?.sessionId;
 
+  const renderChatRow = useCallback((session: Session) => (
+    <SessionCard
+      key={session.id}
+      session={session}
+      isActive={isSidebarSessionActive(session)}
+      onClick={() => setActiveSidebarSession(session)}
+      isFork={session.isWorktree}
+      compact
+      displayName={getSidebarSessionDisplayName(session, sessions)}
+      onTeleportRequest={setTeleportSession}
+      onDownload={setDownloadSession}
+    />
+  ), [isSidebarSessionActive, setActiveSidebarSession, sessions]);
+
+  // Drag-to-reorder projects (Codex-style). Dropping onto the other section
+  // also pins/unpins. 'end:pinned' / 'end:projects' = drop after the last row.
+  const [dragProjectId, setDragProjectId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const PROJECT_DRAG_TYPE = 'application/x-build-project';
+
+  const dropProject = useCallback((targetId: string | null, toPinned: boolean) => {
+    const id = dragProjectId;
+    setDragProjectId(null);
+    setDropTarget(null);
+    if (!id || id === targetId) return;
+    const order = [...pinnedProjects, ...projects].map(e => e.project.id);
+    // Dropping at the end of a section = before the first row of the next one.
+    const beforeId = targetId ?? (toPinned ? (projects.find(e => e.project.id !== id)?.project.id ?? null) : null);
+    const wasPinned = !!pinnedProjects.find(e => e.project.id === id);
+    void useWorkspaceStore.getState()
+      .moveProject(id, beforeId, { order, ...(wasPinned !== toPinned ? { pinned: toPinned } : {}) })
+      .catch(err => console.error('[Sidebar] moveProject failed:', err));
+  }, [dragProjectId, pinnedProjects, projects]);
+
+  const projectDragProps = (entry: ProjectEntry): React.HTMLAttributes<HTMLDivElement> => ({
+    onDragStart: (e) => {
+      e.dataTransfer.setData(PROJECT_DRAG_TYPE, entry.project.id);
+      e.dataTransfer.setData('text/plain', entry.project.name);
+      e.dataTransfer.effectAllowed = 'move';
+      setDragProjectId(entry.project.id);
+    },
+    onDragEnd: () => { setDragProjectId(null); setDropTarget(null); },
+    onDragOver: (e) => {
+      if (!dragProjectId) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      if (dropTarget !== entry.project.id) setDropTarget(entry.project.id);
+    },
+    onDrop: (e) => {
+      if (!dragProjectId) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dropProject(entry.project.id, !!entry.project.pinned);
+    },
+  });
+
+  const sectionEndDrop = (key: 'pinned' | 'projects'): React.HTMLAttributes<HTMLDivElement> => ({
+    onDragOver: (e) => {
+      if (!dragProjectId) return;
+      e.preventDefault();
+      if (dropTarget !== `end:${key}`) setDropTarget(`end:${key}`);
+    },
+    onDrop: (e) => {
+      if (!dragProjectId) return;
+      e.preventDefault();
+      dropProject(null, key === 'pinned');
+    },
+  });
+
+  const renderProject = (entry: ProjectEntry) => {
+    const containsActive = entry.sessions.some(s => isSidebarSessionActive(s));
+    const collapsed = isProjectCollapsed(entry, containsActive);
+    return (
+      <ProjectRow
+        key={entry.project.id}
+        project={entry.project}
+        machine={entry.machine}
+        state={machineState(snapshot, entry.project.machineId)}
+        sessions={entry.sessions}
+        allSessionIds={allIdsByProject.get(entry.project.id) || []}
+        collapsed={collapsed}
+        containsActive={containsActive}
+        onToggle={() => toggleProject(entry.project.id, collapsed)}
+        isSessionActive={isSidebarSessionActive}
+        renderSession={renderChatRow}
+        dragProps={legacy ? undefined : projectDragProps(entry)}
+        dropBefore={dropTarget === entry.project.id && dragProjectId !== entry.project.id}
+        isDragging={dragProjectId === entry.project.id}
+      />
+    );
+  };
+
+  const endDropZone = (key: 'pinned' | 'projects') => dragProjectId ? (
+    <div {...sectionEndDrop(key)} className="relative h-3">
+      {dropTarget === `end:${key}` && <div className="pointer-events-none absolute top-0 left-2 right-2 h-0.5 rounded-full bg-accent" />}
+    </div>
+  ) : null;
+
+  const sectionLabel = 'text-[11px] text-fg-4 uppercase tracking-[0.04em]';
+  const headerIconBtn = 'w-6 h-6 flex items-center justify-center rounded-sm text-fg-4 hover:text-fg hover:bg-claude-surface-hover';
+
   // Show loading state while scanning for sessions
   if (isLoadingSessions) {
     return (
       <div className="p-6 flex flex-col items-center justify-center text-fg-4">
-        <div className="w-10 h-10 flex items-center justify-center mb-3 bg-ink-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]">
+        <div className="w-10 h-10 flex items-center justify-center mb-3 rounded-lg bg-ink-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]">
           <Search size={18} className="text-accent animate-pulse" />
         </div>
         <div className="text-[11px] uppercase tracking-[0.04em] mb-1 text-fg-3">
@@ -355,13 +398,11 @@ export default function SessionList() {
     );
   }
 
-  if (sessions.length === 0) {
-    return (
-      <div className="p-4 text-center text-fg-4 text-[13px]">
-        <p>No sessions yet.</p>
-        <p className="mt-1 text-[11.5px] text-fg-5">Click + to create one.</p>
-      </div>
-    );
+  const standaloneChats = organize === 'list' ? [] : mapping.standalone;
+  const visibleChats = chatsShowAll ? standaloneChats : standaloneChats.slice(0, CHATS_LIMIT);
+  if (!chatsShowAll) {
+    const hiddenActive = standaloneChats.slice(CHATS_LIMIT).filter(isSidebarSessionActive);
+    visibleChats.push(...hiddenActive);
   }
 
   return (
@@ -374,9 +415,7 @@ export default function SessionList() {
           <div className="mb-3 pb-1 border-b border-line">
             <div className="px-2.5 py-1.5 flex items-center gap-1.5">
               <Focus size={11} className="text-accent" />
-              <span className="text-[11px] text-fg-4 uppercase tracking-[0.04em]">
-                Focus
-              </span>
+              <span className={sectionLabel}>Focus</span>
             </div>
             <SessionCard
               session={focusSession}
@@ -390,18 +429,17 @@ export default function SessionList() {
 
       {/* Rest of sessions — dimmed in Focus Mode */}
       <div className={focusModeEnabled ? 'opacity-20 pointer-events-none' : ''}>
-      {/* Starred Sessions section — SSH sessions grouped by remote folder */}
-      {starredSessions.length > 0 && (
+      {/* Pinned — pinned (starred) chats and pinned projects, Codex-style */}
+      {(starredSessions.length > 0 || pinnedProjects.length > 0) && (
         <div className="mb-3">
           <button
             onClick={() => toggleSection('starred')}
             className="w-full px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] text-fg-4 hover:text-fg-3 uppercase tracking-[0.04em] transition-colors"
           >
+            <span>Pinned</span>
             <ChevronDown size={11} strokeWidth={2.4} className={`transition-transform ${collapsedSections.has('starred') ? '-rotate-90' : ''}`} />
-            <span>Starred</span>
-            <span className="ml-auto font-mono text-[10.5px] text-fg-5 normal-case">{starredSessions.length}</span>
           </button>
-          {!collapsedSections.has('starred') && <div className="flex flex-col gap-[2px]">
+          {!collapsedSections.has('starred') && <div className="flex flex-col gap-px">
             {starredSessions.map((session) => (
               <div
                 key={session.id}
@@ -460,182 +498,118 @@ export default function SessionList() {
                   displayName={getSidebarSessionDisplayName(session, sessions)}
                   onTeleportRequest={setTeleportSession}
                   onDownload={setDownloadSession}
+                  compact
+                  leadingIcon={<MessageSquare size={13} strokeWidth={1.8} />}
                 />
               </div>
             ))}
+            {pinnedProjects.map(renderProject)}
+            {endDropZone('pinned')}
           </div>}
         </div>
       )}
 
-      {/* Recent Sessions section */}
-      {recentSessions.length > 0 && (
-        <div className="mb-3">
+      {/* Projects — registry projects (incl. empty ones), or one chronological list */}
+      <div className="mb-3">
+        <div className="group/projects pl-2.5 pr-1 py-1 flex items-center gap-1.5">
+          <span className={`flex-1 ${sectionLabel}`}>{organize === 'list' ? 'Chats' : 'Projects'}</span>
           <button
-            onClick={() => toggleSection('recent')}
-            className="w-full px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] text-fg-4 hover:text-fg-3 uppercase tracking-[0.04em] transition-colors"
+            onClick={(e) => setOrganizeAnchor(organizeAnchor ? null : e.currentTarget)}
+            className={`${headerIconBtn} ${organizeAnchor ? 'text-fg bg-claude-surface-hover' : ''}`}
+            title="Organize"
+            aria-haspopup="menu"
           >
-            <ChevronDown size={11} strokeWidth={2.4} className={`transition-transform ${collapsedSections.has('recent') ? '-rotate-90' : ''}`} />
-            <span>Recent</span>
-            <span className="ml-auto font-mono text-[10.5px] text-fg-5 normal-case">{recentSessions.length}</span>
+            <MoreHorizontal size={14} />
           </button>
-          {!collapsedSections.has('recent') && <div className="flex flex-col gap-[2px]">
-            {recentSessions.slice(0, showAllRecentSessions ? undefined : 5).map((session) => (
-              <SessionCard
-                key={session.id}
-                session={session}
-                isActive={isSidebarSessionActive(session)}
-                onClick={() => setActiveSidebarSession(session)}
-                isFork={session.isWorktree}
-                displayName={getSidebarSessionDisplayName(session, sessions)}
-                onTeleportRequest={setTeleportSession}
-                onDownload={setDownloadSession}
-              />
-            ))}
-
-            {/* Show more/less button */}
-            {recentSessions.length > 5 && (
-              <button
-                onClick={() => setShowAllRecentSessions(!showAllRecentSessions)}
-                className="w-full h-7 px-2.5 text-left text-[11.5px] text-fg-4 hover:text-fg-2 hover:bg-claude-surface-hover transition-colors"
+          <button
+            onClick={() => openAddProject()}
+            className={headerIconBtn}
+            title="Add new project"
+            disabled={legacy}
+          >
+            <Plus size={14} strokeWidth={2} />
+          </button>
+        </div>
+        {organizeAnchor && (
+          <AnchoredPopover anchor={organizeAnchor} onClose={() => setOrganizeAnchor(null)} width={200}>
+            <div className="build-composer-menu-label">Organize</div>
+            {([['project', 'By project'], ['list', 'In one list']] as Array<[OrganizeMode, string]>).map(([mode, label]) => (
+              <MenuItem
+                key={mode}
+                onClick={() => { setOrganize(mode); setOrganizeAnchor(null); }}
+                hint={organize === mode ? <Check size={13} /> : undefined}
               >
-                {showAllRecentSessions ? 'Show less' : `Show ${recentSessions.length - 5} more`}
+                {label}
+              </MenuItem>
+            ))}
+            <div className="build-composer-menu-divider" />
+            <div className="build-composer-menu-label">Sort by</div>
+            {([['updated', 'Last updated'], ['created', 'Created']] as Array<[ProjectSort, string]>).map(([mode, label]) => (
+              <MenuItem
+                key={mode}
+                onClick={() => { setSort(mode); setOrganizeAnchor(null); }}
+                hint={sort === mode ? <Check size={13} /> : undefined}
+              >
+                {label}
+              </MenuItem>
+            ))}
+          </AnchoredPopover>
+        )}
+
+        {organize === 'project' ? (
+          <div className="flex flex-col gap-px">
+            {projects.map(renderProject)}
+            {endDropZone('projects')}
+            {projects.length === 0 && pinnedProjects.length === 0 && registryLoaded && (
+              <button
+                onClick={() => openAddProject()}
+                className="h-8 px-2.5 flex items-center gap-2 rounded-md text-[13px] text-fg-4 hover:text-fg-2 hover:bg-claude-surface-hover"
+              >
+                <Plus size={14} />
+                Add a project
               </button>
             )}
-          </div>}
-        </div>
-      )}
-
-      {/* Project folders section */}
-      {sortedProjects.length > 0 && (
-        <div>
-          <div className="px-2.5 pt-3 pb-1.5 flex items-center gap-1.5">
-            <span className="text-[11px] text-fg-5 uppercase tracking-[0.04em]">
-              All projects
-            </span>
           </div>
-          {sortedProjects.map((project) => {
-            const isExpanded = expandedProjects.has(project.path);
-            const hasActiveSession = project.sessions.some(s => s.id === activeSessionId) ||
-                                     project.forks.some(f => f.sessions.some(s => s.id === activeSessionId));
-            const totalSessions = project.sessions.length + project.forks.reduce((sum, f) => sum + f.sessions.length, 0);
+        ) : (
+          <div className="flex flex-col gap-px">
+            {oneList.map(renderChatRow)}
+            {oneList.length === 0 && <div className="h-7 px-2.5 flex items-center text-[12px] text-fg-5">No chats</div>}
+          </div>
+        )}
+      </div>
 
-            return (
-              <div key={project.path} className="mb-1">
-                {/* Project header */}
-                <div
-                  className={`w-full px-2.5 py-1.5 flex items-center gap-2 group hover:bg-claude-surface-hover transition-colors ${
-                    hasActiveSession ? 'text-fg-2' : ''
-                  }`}
+      {/* Chats — standalone chats that don't belong to a project */}
+      {standaloneChats.length > 0 && (
+        <div>
+          <button
+            onClick={() => toggleSection('chats')}
+            className="w-full px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] text-fg-4 hover:text-fg-3 uppercase tracking-[0.04em] transition-colors"
+          >
+            <span>Chats</span>
+            <ChevronDown size={11} strokeWidth={2.4} className={`transition-transform ${collapsedSections.has('chats') ? '-rotate-90' : ''}`} />
+          </button>
+          {!collapsedSections.has('chats') && (
+            <div className="flex flex-col gap-px">
+              {visibleChats.map(renderChatRow)}
+              {standaloneChats.length > CHATS_LIMIT && (
+                <button
+                  onClick={() => setChatsShowAll(v => !v)}
+                  className="h-7 px-2.5 text-left rounded-md text-[12px] text-fg-4 hover:text-fg-2 hover:bg-claude-surface-hover transition-colors"
                 >
-                  <button
-                    onClick={() => toggleProject(project.path)}
-                    className="flex items-center gap-2 flex-1 min-w-0 text-left"
-                  >
-                    {isExpanded ? (
-                      <ChevronDown size={11} strokeWidth={2.4} className="flex-shrink-0 text-fg-4" />
-                    ) : (
-                      <ChevronRight size={11} strokeWidth={2.4} className="flex-shrink-0 text-fg-4" />
-                    )}
-                    <span className={`flex-1 min-w-0 truncate text-[11px] uppercase tracking-[0.04em] ${hasActiveSession ? 'text-fg-2' : 'text-fg-4'}`}>
-                      {project.name}
-                    </span>
-                    {project.type === 'ssh' && (
-                      <span className="flex-shrink-0 text-[10px] px-1.5 py-px bg-claude-surface-hover text-fg-3">
-                        SSH{project.sshHost ? ` · ${project.sshHost}` : ''}
-                      </span>
-                    )}
-                    <span className="flex-shrink-0 font-mono text-[10.5px] text-fg-5">
-                      {totalSessions}
-                    </span>
-                  </button>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleCreateSessionInFolder(project.path, project.name);
-                    }}
-                    className="p-1 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-[#262626] text-fg-4 hover:text-fg"
-                    title="New session in this folder"
-                  >
-                    <Plus size={12} />
-                  </button>
-                </div>
-
-                {/* Sessions and forks under this project */}
-                {isExpanded && (
-                  <div className="ml-3 relative flex flex-col gap-[2px]">
-                    {/* Worktrees section - shown FIRST, flat list with tree branch lines */}
-                    {project.forks.length > 0 && (() => {
-                      const allWorktreeSessions = project.forks.flatMap(fork => fork.sessions);
-                      return (
-                        <div className="relative mb-2">
-                          {/* Worktrees label */}
-                          <div className="px-2 py-1 flex items-center gap-1.5">
-                            <GitFork size={10} className="text-fg-4" />
-                            <span className="text-[10.5px] text-fg-4 uppercase tracking-[0.04em]">
-                              Worktrees
-                            </span>
-                          </div>
-
-                          {/* Vertical line from label down through all sessions */}
-                          <div
-                            className="absolute left-4 top-6 w-px bg-line-strong"
-                            style={{ height: `calc(100% - 24px)` }}
-                          />
-
-                          {/* Flat list of all worktree sessions with branch lines */}
-                          {allWorktreeSessions.map((session, idx) => (
-                            <div key={session.id} className="relative">
-                              {/* Horizontal branch line */}
-                              <div className="absolute left-4 top-4 w-3 h-px bg-line-strong" />
-
-                              <div className="ml-5">
-                                <SessionCard
-                                  session={session}
-                                  isActive={isSidebarSessionActive(session)}
-                                  onClick={() => setActiveSidebarSession(session)}
-                                  isFork={true}
-                                  displayName={getSidebarSessionDisplayName(session, sessions)}
-                                  onTeleportRequest={setTeleportSession}
-                                  onDownload={setDownloadSession}
-                                />
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      );
-                    })()}
-
-                    {/* Regular sessions - shown AFTER worktrees */}
-                    {project.sessions.map((session) => (
-                      <SessionCard
-                        key={session.id}
-                        session={session}
-                        isActive={isSidebarSessionActive(session)}
-                        onClick={() => setActiveSidebarSession(session)}
-                        displayName={getSidebarSessionDisplayName(session, sessions)}
-                        onTeleportRequest={setTeleportSession}
-                        onDownload={setDownloadSession}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+                  {chatsShowAll ? 'Show less' : 'Show more'}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {/* New Session Dialog */}
-      <NewSessionDialog
-        isOpen={newSessionDialogOpen}
-        onClose={() => {
-          setNewSessionDialogOpen(false);
-          setNewSessionInitialPath('');
-          setNewSessionInitialName('');
-        }}
-        initialPath={newSessionInitialPath}
-        initialName={newSessionInitialName}
-      />
+      {sessions.length === 0 && projectEntries.length === 0 && registryLoaded && (
+        <div className="p-4 text-center text-fg-4 text-[13px]">
+          <p>No chats yet.</p>
+          <p className="mt-1 text-[11.5px] text-fg-5">Add a project to start one.</p>
+        </div>
+      )}
 
       {/* Teleport to SSH Dialog */}
       {teleportSession && (

@@ -127,7 +127,7 @@ const DEFAULT_CONFIG = { icon: Play, label: 'Tool', color: 'text-fg-3' };
 
 // Graphite tokens shared by tool rows
 const MONO_FONT = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
-const WELL = 'bg-[#0B0B0B] p-2.5 font-mono text-[12px] leading-[1.6] text-fg-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]';
+const WELL = 'rounded-lg bg-[#0B0B0B] p-2.5 font-mono text-[12px] leading-[1.6] text-fg-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]';
 const SECTION_LABEL = 'mb-1 text-[11px] uppercase tracking-[0.04em] text-fg-5';
 const EDITOR_FRAME = 'overflow-hidden shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]';
 
@@ -1230,7 +1230,7 @@ export default function ToolCallCard({ toolCall, isLatest = false, isLatestToolC
   }
 
   // Graphite card: ink-1 with a 7% inset hairline; shell output sits on the darker well
-  const cardClasses = `overflow-hidden shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] ${
+  const cardClasses = `overflow-hidden rounded-xl shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] ${
     isShellCard ? 'bg-[#0B0B0B]' : 'bg-ink-1'
   }`;
 

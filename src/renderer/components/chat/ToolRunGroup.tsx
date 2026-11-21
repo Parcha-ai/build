@@ -107,7 +107,7 @@ export default function ToolRunGroup({ toolCalls, isLive: isLiveProp = false, on
   const canExpand = toolCalls.length > 0;
 
   return (
-    <div className="overflow-hidden bg-ink-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]" data-testid="tool-run-group">
+    <div className="overflow-hidden rounded-xl bg-ink-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]" data-testid="tool-run-group">
       <button
         type="button"
         onClick={() => { if (canExpand) setUserExpanded(!isExpanded); }}

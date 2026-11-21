@@ -18,10 +18,30 @@ import DesignPanel from '../design/DesignPanel';
 import SetupProgress from '../session/SetupProgress';
 import CommandCenterGrid from '../command-center/CommandCenterGrid';
 import AgentView from '../agent-view/AgentView';
+import FactoryBoard from '../factory/FactoryBoard';
+import ProjectView from '../projects/ProjectView';
+import { isCaptainSession } from '../../../shared/utils/captain';
+import { useWorkspaceStore } from '../../stores/workspace.store';
 import EmptyState from './EmptyState';
 import { X, GripVertical, GripHorizontal, Smartphone, Monitor, ArrowLeft, Plus } from 'lucide-react';
 import { getSessionDisplayName } from '../../utils/session-display';
 import { getBrowserPartitionId } from '../../../shared/utils/browser-partition';
+import { MainTopBarLeading, useTopBarControls, dragStyle, noDragStyle, TOPBAR_HEIGHT_CLASS } from './topbar';
+
+/** Main-column top row for non-chat views (Command Center, Agent view, setup). */
+function GenericTopBar({ title }: { title: string }) {
+  const controls = useTopBarControls();
+  return (
+    <div
+      className={`titlebar-drag-region ${TOPBAR_HEIGHT_CLASS} flex flex-shrink-0 items-center gap-3 border-b border-line bg-ink-0 pl-3 pr-3`}
+      style={dragStyle}
+    >
+      <MainTopBarLeading />
+      <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-fg" style={{ letterSpacing: '-0.02em' }}>{title}</span>
+      <div className="titlebar-no-drag flex items-center" style={noDragStyle}>{controls}</div>
+    </div>
+  );
+}
 
 const PRIMARY_MODIFIER_KEY: 'metaKey' | 'ctrlKey' = /mac/i.test(navigator.platform) ? 'metaKey' : 'ctrlKey';
 
@@ -67,6 +87,7 @@ export default function MainContent() {
   const commandCenterFocusedSessionId = useUIStore((s) => s.commandCenterFocusedSessionId);
   const setCommandCenterFocusedSession = useUIStore((s) => s.setCommandCenterFocusedSession);
   const isAgentViewActive = useUIStore((s) => s.isAgentViewActive);
+  const isFactoryActive = useUIStore((s) => s.isFactoryActive);
   const agentViewSelectedSessionId = useUIStore((s) => s.agentViewSelectedSessionId);
   const isEditorOpen = useEditorStore((s) => s.isEditorOpen);
   const closeEditor = useEditorStore((s) => s.closeEditor);
@@ -126,6 +147,17 @@ export default function MainContent() {
     : null;
   const artifactTargetSessionId = chatTargetSessionId;
   const isSessionSetup = activeSession?.status === 'setup' || activeSetupProgress?.status === 'running';
+  // Project view = the active chat is a project's Captain (and no other
+  // full-width view is up): Captain chat on the left, project board on the right.
+  const isProjectViewActive = isCaptainSession(activeSession)
+    && !isFactoryActive && !isAgentViewActive && !isCommandCenterActive && !isSessionSetup;
+  const projectViewProject = useWorkspaceStore(useCallback(
+    (s) => (isProjectViewActive && activeSession?.projectId
+      ? s.snapshot?.projects.find((p) => p.id === activeSession.projectId)
+      : undefined),
+    [isProjectViewActive, activeSession?.projectId],
+  ));
+  const isOverviewActive = isFactoryActive || isProjectViewActive;
 
   // When Command Center is deactivated, restore activeSessionId from the last focused cell
   const prevCommandCenterActive = React.useRef(isCommandCenterActive);
@@ -480,12 +512,21 @@ export default function MainContent() {
         <div
           className="flex flex-col overflow-hidden min-w-0 bg-ink-2 transition-all duration-200"
           style={{
-            flexBasis: hasSidePanel ? flexBasis.main : '100%',
+            flexBasis: hasSidePanel && !isOverviewActive ? flexBasis.main : '100%',
             flexShrink: 1,
             flexGrow: 1,
           }}
         >
-          {isAgentViewActive ? (
+          {(isFactoryActive || isAgentViewActive || isCommandCenterActive || isSessionSetup) && (
+            <GenericTopBar
+              title={isFactoryActive ? 'Software Factory' : isAgentViewActive ? 'Agent view' : isCommandCenterActive ? 'Command Center' : (activeSession?.name || 'Setting up')}
+            />
+          )}
+          {isFactoryActive ? (
+            <FactoryBoard />
+          ) : isProjectViewActive ? (
+            <ProjectView session={activeSession} project={projectViewProject} />
+          ) : isAgentViewActive ? (
             <AgentView />
           ) : isCommandCenterActive ? (
             <CommandCenterGrid />
@@ -503,6 +544,7 @@ export default function MainContent() {
                 <div className="flex-1 min-w-0 flex overflow-hidden">
                   <ChatContainer
                     session={activeSession}
+                    hoistHeader
                     headerTabs={<ForkTabs sessionId={activeSession.id} variant="inline" />}
                   />
                 </div>
@@ -531,9 +573,10 @@ export default function MainContent() {
           )}
         </div>
 
-        {/* Resizable side panel */}
+        {/* Resizable side panel. The Factory board is a full-width overview:
+            hide (not unmount) the panels so webviews/terminals keep their state. */}
         {hasSidePanel && (
-          <>
+          <div className={isOverviewActive ? 'hidden' : 'contents'}>
             {/* Resize handle with split toggle button */}
             <div
               className={`w-px flex flex-col items-center bg-line hover:w-4 hover:bg-claude-surface-hover transition-all group cursor-col-resize ${
@@ -579,8 +622,14 @@ export default function MainContent() {
                 {/* Browser panel — independent from chat/session tab selection. */}
                 {isBrowserPanelOpen && (
                   <div className={`flex flex-col overflow-hidden ${isGitPanelOpen || isEditorOpen ? 'flex-1' : 'h-full'}`}>
-                    <div className="h-10 flex-shrink-0 flex items-center justify-between border-b border-line bg-ink-1">
-                      <div className="flex-1 flex items-center overflow-x-auto">
+                    <div
+                      className="titlebar-drag-region h-11 flex-shrink-0 flex items-center justify-between border-b border-line bg-ink-0"
+                      style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+                    >
+                      <div
+                        className="titlebar-no-drag flex min-w-0 items-center gap-0.5 overflow-x-auto px-1.5 [scrollbar-width:none]"
+                        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                      >
                         {browserTabsForPartition.map((tab) => (
                           <BrowserSessionTab
                             key={tab.id}
@@ -594,7 +643,7 @@ export default function MainContent() {
                           type="button"
                           onClick={() => createTabForSession()}
                           disabled={!chatTargetSession}
-                          className="h-full px-2 text-fg-4 hover:text-fg hover:bg-claude-surface-hover disabled:opacity-30"
+                          className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-[8px] text-fg-4 hover:text-fg hover:bg-white/[0.06] disabled:opacity-30"
                           title="New browser tab"
                           aria-label="New browser tab"
                         >
@@ -606,9 +655,13 @@ export default function MainContent() {
                           </span>
                         )}
                       </div>
+                      <div className="flex-1 self-stretch" />
                       <button
                         onClick={toggleBrowserPanel}
-                        className="w-7 h-7 mx-2 flex items-center justify-center hover:bg-claude-surface-hover text-fg-4 hover:text-fg flex-shrink-0"
+                        className="titlebar-no-drag w-7 h-7 mx-2 rounded-[8px] flex items-center justify-center hover:bg-white/[0.06] text-fg-4 hover:text-fg flex-shrink-0"
+                        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                        title="Close browser"
+                        aria-label="Close browser"
                       >
                         <X size={14} />
                       </button>
@@ -792,7 +845,7 @@ export default function MainContent() {
                 </div>
               )}
             </div>
-          </>
+          </div>
         )}
       </div>
 

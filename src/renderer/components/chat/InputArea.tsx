@@ -1,11 +1,13 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
-import { X, Image, FileCode, Target, File, Folder, Brain, Square, Code, Smartphone, RefreshCw, Paperclip, Workflow, MoreHorizontal, Shield, ChevronDown, Check, Plus, ArrowUp, Lightbulb, RadioTower, Zap, FileType } from 'lucide-react';
-import { useSessionStore, type PermissionMode, type ThinkingMode, type EffortLevel, migrateThinkingMode, normalizePermissionModeForModel } from '../../stores/session.store';
+import { X, Image, FileCode, Target, File, Folder, Brain, Square, Code, Smartphone, RefreshCw, Paperclip, Workflow, MoreHorizontal, Shield, ChevronDown, Check, Plus, ArrowUp, Lightbulb, RadioTower, Zap, FileType, ShieldQuestion, ShieldOff, ShieldX, PencilLine, ClipboardList } from 'lucide-react';
+import { useSessionStore, type PermissionMode, type ThinkingMode, type EffortLevel, migrateThinkingMode, normalizePermissionModeForModel, getSupportedPermissionModes, supportsEffortLevel } from '../../stores/session.store';
+import { getKnownModelPricing } from '../../../shared/config/model-pricing';
 import { useUIStore } from '../../stores/ui.store';
 import { useAudioStore } from '../../stores/audio.store';
 import MentionAutocomplete, { type Mention } from './MentionAutocomplete';
 import CommandAutocomplete, { type CommandAutocompleteHandle } from './CommandAutocomplete';
 import { MessageQueuePanel } from './MessageQueuePanel';
+import ConnectionBanner from './ConnectionBanner';
 import SecureInput from './SecureInput';
 import CompactionSwitchNotice from './CompactionSwitchNotice';
 import { VoiceComposerControl, type VoiceComposerControlHandle, type VoiceComposerRemoteState } from './VoiceComposerControl';
@@ -56,7 +58,7 @@ const PERMISSION_MODE_CONFIG: Record<PermissionMode, { prompt: string; label: st
 };
 
 // Effort level config for UI (replaces thinking mode)
-const EFFORT_LEVEL_CONFIG: Record<ThinkingMode, { label: string; color: string; description: string; opusOnly?: boolean }> = {
+const EFFORT_LEVEL_CONFIG: Record<ThinkingMode, { label: string; color: string; description: string }> = {
   // Legacy values (for backward compatibility during migration)
   off: {
     label: 'LOW',
@@ -93,15 +95,59 @@ const EFFORT_LEVEL_CONFIG: Record<ThinkingMode, { label: string; color: string; 
     label: 'XHIGH',
     color: 'is-accent',
     description: 'Extended deep thinking - more thorough reasoning',
-    opusOnly: true,
   },
   max: {
     label: 'MAX',
     color: 'is-accent',
-    description: 'Maximum capability (Opus only)',
-    opusOnly: true,
+    description: 'Maximum capability',
   },
 };
+
+// Icon per approval mode. The composer shows just the icon (tinted by mode
+// colour); the menu shows icon + label + description.
+const PERMISSION_MODE_ICON: Record<PermissionMode, typeof Shield> = {
+  auto: Zap,
+  acceptEdits: PencilLine,
+  default: ShieldQuestion,
+  bypassPermissions: ShieldOff,
+  plan: ClipboardList,
+  dontAsk: ShieldX,
+};
+
+const PERMISSION_MODE_NAME: Record<PermissionMode, string> = {
+  auto: 'Auto',
+  acceptEdits: 'Accept edits',
+  default: 'Ask',
+  bypassPermissions: 'Bypass',
+  plan: 'Plan',
+  dontAsk: 'Deny unapproved',
+};
+
+// Effort reads as signal bars: one bar per level, lit up to the current one.
+const EFFORT_BAR_LEVEL: Record<string, number> = { LOW: 1, MED: 2, HIGH: 3, XHIGH: 4, MAX: 5 };
+
+function EffortBars({ label, className = '' }: { label: string; className?: string }) {
+  const lit = EFFORT_BAR_LEVEL[label] ?? 3;
+  return (
+    <svg width="15" height="13" viewBox="0 0 15 13" className={className} aria-hidden="true">
+      {[0, 1, 2, 3, 4].map((i) => {
+        const h = 3 + i * 2.5;
+        return (
+          <rect
+            key={i}
+            x={i * 3}
+            y={13 - h}
+            width="2"
+            height={h}
+            rx="0.8"
+            fill="currentColor"
+            opacity={i < lit ? 1 : 0.22}
+          />
+        );
+      })}
+    </svg>
+  );
+}
 
 // Human-readable effort names for the composer pill (mockup: "Ultrathink").
 const EFFORT_DISPLAY_NAME: Record<string, string> = {
@@ -205,7 +251,7 @@ function GStackLauncher({ sessionId, onClose }: { sessionId: string; onClose: ()
     <div
       ref={menuRef}
       className="build-composer-menu fixed w-72 z-50 overflow-hidden"
-      style={{ bottom: '80px', maxHeight: 'calc(100vh - 120px)', borderRadius: 0 }}
+      style={{ bottom: '80px', maxHeight: 'calc(100vh - 120px)' }}
     >
       <div className="build-composer-menu-label flex items-center justify-between">
         <span>GStack Skills</span>
@@ -223,7 +269,6 @@ function GStackLauncher({ sessionId, onClose }: { sessionId: string; onClose: ()
             onClick={handleInstall}
             disabled={isInstalling}
             className="h-8 px-3 bg-fg text-ink-0 text-[12.5px] font-semibold hover:bg-white disabled:opacity-50"
-            style={{ borderRadius: 0 }}
           >
             {isInstalling ? 'Installing...' : 'Install GStack'}
           </button>
@@ -581,6 +626,8 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   // Effort level selector state
   const [showEffortDropdown, setShowEffortDropdown] = useState(false);
   const effortDropdownRef = useRef<HTMLDivElement>(null);
+  const [showModeMenu, setShowModeMenu] = useState(false);
+  const modeMenuRef = useRef<HTMLDivElement>(null);
 
   // Get current model display name
   const currentModelInfo = useMemo(() => {
@@ -701,6 +748,18 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     }
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showEffortDropdown]);
+
+  // Close approval-mode menu on outside click
+  useEffect(() => {
+    if (!showModeMenu) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (modeMenuRef.current && !modeMenuRef.current.contains(event.target as Node)) {
+        setShowModeMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showModeMenu]);
 
   // Close the compact toolbar menu on outside click or Escape.
   useEffect(() => {
@@ -1798,13 +1857,26 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     }
   };
 
-  // Auto-resize textarea
+  // Auto-resize textarea — on content change AND on width change. Measuring
+  // only on content change froze a two-line height whenever the composer first
+  // mounted narrow (placeholder wrapped) and later widened.
   useEffect(() => {
     const elem = textareaRef.current;
-    if (elem) {
+    if (!elem) return;
+    const fit = () => {
       elem.style.height = 'auto';
       elem.style.height = `${Math.min(elem.scrollHeight, 200)}px`;
-    }
+    };
+    fit();
+    let lastWidth = elem.offsetWidth;
+    const observer = new ResizeObserver(() => {
+      if (elem.offsetWidth !== lastWidth) {
+        lastWidth = elem.offsetWidth;
+        fit();
+      }
+    });
+    observer.observe(elem);
+    return () => observer.disconnect();
   }, [message]);
 
   // Voice mode hotkeys: DISABLED
@@ -1938,12 +2010,15 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
   return (
     <div className="build-composer-wrap">
+      {/* Remote machine connection state (Codex-style "Connecting to M…") */}
+      <ConnectionBanner sessionId={sessionId} />
+
       {/* Message Queue Panel */}
       <MessageQueuePanel sessionId={sessionId} />
 
       <div
         ref={containerRef}
-        className={`build-composer-shell relative flex flex-col gap-2.5 ${voiceComposerExpanded ? 'build-composer-voice-active' : ''} ${isDragging ? 'is-dragging' : ''}`}
+        className={`build-composer-shell relative flex flex-col gap-2 ${voiceComposerExpanded ? 'build-composer-voice-active' : ''} ${isDragging ? 'is-dragging' : ''}`}
         data-voice-composer-active={voiceComposerExpanded || undefined}
         onDragOver={handleDragOver}
         onDragEnter={handleDragEnter}
@@ -2088,7 +2163,6 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
         <div
           ref={historyDropdownRef}
           className="build-composer-menu absolute bottom-full left-0 right-0 mb-2 max-h-64 overflow-y-auto z-50"
-          style={{ borderRadius: 0 }}
         >
           <div className="build-composer-menu-label flex items-center justify-between">
             <span>History</span>
@@ -2115,7 +2189,6 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
             <div
               key={index}
               className="flex items-center gap-1.5 bg-ink-4 py-1 pl-1.5 pr-1 text-[12px] text-fg-2"
-              style={{ borderRadius: 0 }}
             >
               {getAttachmentIcon(attachment)}
               <span className="truncate max-w-[180px] font-mono text-[11.5px] text-fg-2">
@@ -2124,7 +2197,6 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
               <button
                 onClick={() => removeAttachment(index)}
                 className="p-0.5 text-fg-4 hover:bg-white/[0.06] hover:text-fg"
-                style={{ borderRadius: 0 }}
               >
                 <X size={10} />
               </button>
@@ -2143,7 +2215,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       )}
 
       {/* Input row - CLI style - always visible */}
-      <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-1.5">
         {/* Prompt + Input */}
         <div className="flex items-center gap-2">
           {/* Secure Input */}
@@ -2154,9 +2226,9 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
               onChange={handleInputChange}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
-              placeholder={disabled ? 'Session inactive' : isVoiceModeActive ? 'Add context or type a message…' : isSending ? `Queue a follow-up — it lands when this turn ends${hasQueuedMessages ? ` (${effectiveQueuedCount} queued)` : ''}` : 'Message Build — @ to mention, drop or paste files'}
+              placeholder={disabled ? 'Session inactive' : isVoiceModeActive ? 'Add context or type a message…' : isSending ? `Queue a follow-up — it lands when this turn ends${hasQueuedMessages ? ` (${effectiveQueuedCount} queued)` : ''}` : 'Message Build — / commands, @ files'}
               disabled={disabled}
-              className={`w-full py-0.5 resize-none focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed min-h-[24px] max-h-[200px] bg-transparent text-[14.5px] text-fg placeholder:text-fg-4 leading-6 caret-accent ${
+              className={`w-full py-0.5 resize-none focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed min-h-[22px] max-h-[200px] bg-transparent text-[14px] text-fg placeholder:text-fg-5 leading-[22px] caret-accent ${
                 useAudioStore.getState().recordingStates[sessionId]?.isRecording ? 'border-l-2 border-diff-del pl-2' : ''
               }`}
               rows={1}
@@ -2180,37 +2252,76 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
             <Plus size={15} strokeWidth={2} />
           </button>
 
-          <button
-            type="button"
-            onClick={() => cyclePermissionMode(sessionId)}
-            disabled={modeChangeDisabled}
-            className={`build-composer-pill ${modeConfig.color}`}
-            title={`${permissionModeTitle} · ⇧Tab`}
-            aria-label={`Permission mode: ${modeConfig.label.toLowerCase()}`}
-          >
-            <Shield size={13} strokeWidth={1.8} className="flex-none" />
-            {!isCompactToolbar && <span className="inline-block lowercase first-letter:uppercase">{modeConfig.label}</span>}
-          </button>
+          <div className="relative flex-none" ref={modeMenuRef}>
+            {(() => {
+              const ModeIcon = PERMISSION_MODE_ICON[currentMode] || Shield;
+              return (
+                <button
+                  type="button"
+                  onClick={() => setShowModeMenu((v) => !v)}
+                  disabled={modeChangeDisabled}
+                  className={`build-composer-icon-btn is-ghost ${modeConfig.color} ${showModeMenu ? '!bg-white/[0.06]' : ''}`}
+                  title={`Approvals: ${PERMISSION_MODE_NAME[currentMode]} — ${modeConfig.description} · ⇧Tab to cycle`}
+                  aria-label={`Approval mode: ${PERMISSION_MODE_NAME[currentMode]}`}
+                  aria-haspopup="menu"
+                  aria-expanded={showModeMenu}
+                >
+                  <ModeIcon size={15} strokeWidth={1.8} />
+                </button>
+              );
+            })()}
+            {showModeMenu && (
+              <div role="menu" className="build-composer-menu absolute bottom-full left-0 mb-2 z-50 min-w-64">
+                <div className="build-composer-menu-label">Approvals</div>
+                {getSupportedPermissionModes(currentModel).map((mode) => {
+                  const cfg = PERMISSION_MODE_CONFIG[mode];
+                  const Icon = PERMISSION_MODE_ICON[mode] || Shield;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={mode === currentMode}
+                      onClick={() => {
+                        setPermissionMode(sessionId, mode);
+                        setShowModeMenu(false);
+                      }}
+                      className={`build-composer-menu-item ${mode === currentMode ? 'is-selected' : ''}`}
+                    >
+                      <Icon size={15} strokeWidth={1.8} className={`flex-none ${cfg.color}`} />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[12.5px] text-fg">{PERMISSION_MODE_NAME[mode]}</div>
+                        <div className="text-[11.5px] text-fg-3">{cfg.description}</div>
+                      </div>
+                      {mode === currentMode && <Check size={14} strokeWidth={2.4} className="flex-none text-accent" />}
+                    </button>
+                  );
+                })}
+                <div className="build-composer-menu-divider" />
+                <div className="px-2.5 pb-1 pt-0.5 font-mono text-[10.5px] text-fg-5">⇧Tab cycles modes</div>
+              </div>
+            )}
+          </div>
 
           <div className="relative flex-none" ref={effortDropdownRef}>
             <button
               type="button"
               onClick={() => setShowEffortDropdown(!showEffortDropdown)}
               disabled={disabled}
-              className={`build-composer-pill ${effortConfig.color}`}
-              title={`${effortConfig.description} (click to change)`}
+              className={`build-composer-icon-btn is-ghost ${effortConfig.color === 'is-accent' ? 'text-accent-text' : ''} ${showEffortDropdown ? '!bg-white/[0.06]' : ''}`}
+              title={`${EFFORT_DISPLAY_NAME[effortConfig.label] || effortConfig.label} — ${effortConfig.description}`}
               aria-label={EFFORT_DISPLAY_NAME[effortConfig.label] || effortConfig.label}
+              aria-haspopup="menu"
+              aria-expanded={showEffortDropdown}
             >
-              <Lightbulb size={13} strokeWidth={1.8} className="flex-none" />
-              {!isCompactToolbar && <span>{EFFORT_DISPLAY_NAME[effortConfig.label] || effortConfig.label}</span>}
+              <EffortBars label={effortConfig.label} />
             </button>
             {showEffortDropdown && (
-              <div className="build-composer-menu absolute bottom-full left-0 mb-2 z-50 min-w-56">
+              <div className="build-composer-menu absolute bottom-full left-0 mb-2 z-50 min-w-60">
                 <div className="build-composer-menu-label">Effort</div>
-                {(['low', 'medium', 'high', 'max'] as EffortLevel[]).map((level) => {
+                {(['low', 'medium', 'high', 'xhigh', 'max'] as EffortLevel[]).map((level) => {
                   const config = EFFORT_LEVEL_CONFIG[level];
-                  const isOpus = currentModel.includes('opus');
-                  const isDisabled = config.opusOnly && !isOpus;
+                  const isDisabled = !supportsEffortLevel(currentModel, level);
 
                   return (
                     <button
@@ -2226,11 +2337,12 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
                         level === migratedThinkingMode ? 'is-selected' : ''
                       } ${isDisabled ? 'opacity-40 cursor-not-allowed' : ''}`}
                     >
+                      <EffortBars label={config.label} className={level === migratedThinkingMode ? 'text-accent-text' : 'text-fg-3'} />
                       <div className="min-w-0 flex-1">
-                        <div className="font-mono text-[12px] text-fg">{config.label}</div>
+                        <div className="text-[12.5px] text-fg">{(EFFORT_DISPLAY_NAME[config.label] || config.label).replace(/ effort$/, '')}</div>
                         <div className="text-[11.5px] text-fg-3">
                           {config.description}
-                          {isDisabled && ' (Opus only)'}
+                          {isDisabled && ' (not supported by this model)'}
                         </div>
                       </div>
                       {level === migratedThinkingMode && <Check size={14} strokeWidth={2.4} className="flex-none text-accent" />}
@@ -2358,12 +2470,12 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
               // Two-level menu: Harness → Models
 
               const groups: Record<string, typeof availableModels> = {};
-              const groupOrder = ['claude', 'cursor', 'codex', 'gemini', 'opencode', 'prime', 'custom'];
+              const groupOrder = ['claude', 'cursor', 'codex', 'antigravity', 'opencode', 'prime', 'custom'];
               const groupLabels: Record<string, string> = {
                 claude: 'Claude',
                 cursor: 'Cursor',
                 codex: 'Codex',
-                gemini: 'Gemini CLI',
+                antigravity: 'Antigravity',
                 opencode: 'DeepSeek',
                 prime: 'Prime Agent',
                 custom: 'Custom',
@@ -2377,7 +2489,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
                 let group = 'claude';
                 if (model.id.startsWith('codex:')) group = 'codex';
                 else if (model.id.startsWith('cursor:')) group = 'cursor';
-                else if (model.id.startsWith('gemini:')) group = 'gemini';
+                else if (model.id.startsWith('antigravity:')) group = 'antigravity';
                 else if (model.id.startsWith('opencode:')) group = 'opencode';
                 else if (model.id.startsWith('prime:')) group = 'prime';
                 else if (model.id.startsWith('custom:')) group = 'custom';
@@ -2403,7 +2515,8 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
               let currentHarness = currentModel === 'auto' || currentModel === PARABLE_MODE_ID ? '' : 'claude';
               if (currentModel.startsWith('codex:')) currentHarness = 'codex';
               else if (currentModel.startsWith('cursor:')) currentHarness = 'cursor';
-              else if (currentModel.startsWith('gemini:')) currentHarness = 'gemini';
+              // Retired gemini:* selections run on Antigravity.
+              else if (currentModel.startsWith('antigravity:') || currentModel.startsWith('gemini:')) currentHarness = 'antigravity';
               else if (currentModel.startsWith('opencode:')) currentHarness = 'opencode';
               else if (currentModel.startsWith('prime:')) currentHarness = 'prime';
               else if (currentModel.startsWith('custom:')) currentHarness = 'custom';
@@ -2493,7 +2606,10 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
                       {groupLabels[activeHarness]} Models
                     </div>
                     {activeModels.map(model => {
-                      const costTier = model.id.includes('opus') ? '$$$' : model.id.includes('haiku') ? '$' : '$$';
+                      // Tier by real list price (blended in/out per 1M), not by model name.
+                      const price = getKnownModelPricing(model.id.replace(/^[a-z]+:/, ''));
+                      const blended = price ? price.input + price.output / 4 : undefined;
+                      const costTier = blended === undefined ? '' : blended >= 12 ? '$$$' : blended >= 2 ? '$$' : '$';
                       const costColor = 'text-fg-4';
                       return (
                       <button
@@ -2560,23 +2676,6 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       </div>
       </div>
 
-      {/* Keybinding hints — mirror handleKeyDown: Enter sends (queues while a
-          turn runs), Shift+Enter is a newline, Cmd/Ctrl+Enter interrupts. */}
-      <div className="build-composer-hint" aria-hidden="true">
-        {isSending ? (
-          <>
-            <span>⏎ queue</span>
-            <span>⌘⏎ interrupt &amp; send</span>
-          </>
-        ) : (
-          <>
-            <span>⏎ send</span>
-            <span>⇧⏎ newline</span>
-          </>
-        )}
-        <span>/ commands</span>
-        <span>@ files</span>
-      </div>
     </div>
   );
 }
