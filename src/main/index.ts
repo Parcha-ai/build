@@ -98,6 +98,7 @@ import { registerDesignHandlers } from './ipc/design.ipc';
 import { registerOpenClawHandlers } from './ipc/openclaw.ipc';
 import { registerAnalyticsHandlers } from './ipc/analytics.ipc';
 import { registerQueueHandlers } from './ipc/queue.ipc';
+import { registerTaskHandlers } from './ipc/tasks.ipc';
 import { registerPomodoroHandlers } from './ipc/pomodoro.ipc';
 import { registerRomaHandlers } from './ipc/roma.ipc';
 import { registerWorkspaceHandlers } from './ipc/workspace.ipc';
@@ -1001,6 +1002,7 @@ function registerIPCHandlers(): void {
   registerPomodoroHandlers(ipcMain);
   registerRomaHandlers(ipcMain, broadcastToAll);
   registerWorkspaceHandlers(ipcMain);
+  registerTaskHandlers(ipcMain);
 
   // Wakeup scheduler — fires timers for ScheduleWakeup/CronCreate and sends
   // the prompt back to the renderer so it flows through the normal sendMessage path.

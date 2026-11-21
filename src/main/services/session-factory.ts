@@ -20,9 +20,10 @@ import { promisify } from 'util';
 import { CachedStore } from '../cached-store';
 import { getSessionStoreName } from '../store-names';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
-import type { Session, SSHConfig } from '../../shared/types';
+import type { RemoteWorktreeConfig, Session, SSHConfig } from '../../shared/types';
 import { normalizeRemoteWorkdir } from '../../shared/utils/remote-workdir';
 import { sshService } from './ssh.service';
+import { validateRemoteWorktreeConfig } from './remote-worktree';
 import { machineSecrets, stripPassphrase } from './machine-secrets.service';
 
 const execAsync = promisify(exec);
@@ -45,6 +46,8 @@ export interface LocalSessionInput {
   projectId?: string;
   model?: string;
   role?: 'captain';
+  /** Sidebar project label; defaults to the session name. */
+  projectName?: string;
 }
 
 export interface SshSessionInput {
@@ -52,6 +55,10 @@ export interface SshSessionInput {
   sshConfig: SSHConfig;
   resumeSessionId?: string;
   parentSessionId?: string;
+  /** Create a structured remote Git worktree after connecting. */
+  worktree?: RemoteWorktreeConfig;
+  /** Sidebar project label for top-level sessions; defaults to the session name. */
+  projectName?: string;
   machineId?: string;
   projectId?: string;
   model?: string;
@@ -235,6 +242,7 @@ export async function createLocalSession(data: LocalSessionInput): Promise<Sessi
   const session: Session = {
     id: sessionId,
     name: sessionName,
+    projectName: data.projectName || data.name || sessionName,
     repoPath: data.repoPath,
     worktreePath: worktreePath,
     branch: isWorktree && worktreeBranch ? worktreeBranch : data.branch,
@@ -270,6 +278,12 @@ export async function createSshSession(data: SshSessionInput): Promise<Session> 
 
   try {
     const sessionId = uuid();
+    if (data.worktree) {
+      if (data.resumeSessionId || data.sshConfig.worktreeScript?.trim()) {
+        throw new Error('A new remote Git worktree cannot also resume a session or run a worktree script.');
+      }
+      validateRemoteWorktreeConfig(data.sshConfig.remoteWorkdir, data.worktree, sessionId);
+    }
     const normalizedRemoteWorkdir = normalizeRemoteWorkdir(data.sshConfig.remoteWorkdir) || '~';
     // Runtime config (may carry a passphrase) is used to connect; the
     // persisted copy never does. machine-secrets holds the passphrase so
@@ -288,10 +302,13 @@ export async function createSshSession(data: SshSessionInput): Promise<Session> 
     const defaultName = `${sshConfig.host}:${folderPath}`;
     const session: Session = {
       id: sessionId,
-      name: data.name || defaultName,
+      name: data.name || data.worktree?.branch || defaultName,
+      ...(!data.parentSessionId
+        ? { projectName: data.projectName || data.name || data.worktree?.branch || defaultName }
+        : {}),
       repoPath: normalizedRemoteWorkdir, // Remote path
       worktreePath: normalizedRemoteWorkdir,
-      branch: 'main', // We could detect this via SSH if needed
+      branch: data.worktree?.branch || 'main',
       sshConfig: persistedSshConfig,
       status: 'creating',
       ports: { web: 0, api: 0, debug: 0 },
@@ -351,6 +368,31 @@ export async function createSshSession(data: SshSessionInput): Promise<Session> 
         await sshService.connect(sessionId, sshConfig);
         sendSetupProgress(sessionId, 'running', 'Connected to remote host');
         data.onConnected?.(session);
+        if (!sessionStore().get(`sessions.${sessionId}`)) {
+          // Deleted while connecting.
+          sshService.disconnect(sessionId);
+          return;
+        }
+
+        if (data.worktree) {
+          sendSetupProgress(sessionId, 'running', 'Creating remote Git worktree...');
+          const created = await sshService.createRemoteWorktree(
+            sessionId, sshConfig, data.worktree,
+            (output) => sendSetupProgress(sessionId, 'running', undefined, output),
+          );
+          session.repoPath = created.repositoryPath;
+          session.parentRepoPath = created.repositoryPath;
+          session.worktreePath = created.workingDirectory;
+          session.branch = created.branch;
+          session.isWorktree = true;
+          sshConfig.remoteWorkdir = created.workingDirectory;
+          if (session.sshConfig) session.sshConfig.remoteWorkdir = created.workingDirectory;
+          // Persist the created checkout before optional settings work.
+          if (sessionStore().get(`sessions.${sessionId}`)) {
+            sessionStore().set(`sessions.${sessionId}`, session);
+          }
+          sendSetupProgress(sessionId, 'running', `Worktree created: ${created.workingDirectory}`);
+        }
 
         if (sshConfig.worktreeScript || sshConfig.syncSettings !== false) {
           console.log('[SSH IPC] Running pre-session setup...');
@@ -366,21 +408,25 @@ export async function createSshSession(data: SshSessionInput): Promise<Session> 
           if (!setupResult.success) {
             console.error('[SSH IPC] Pre-session setup failed:', setupResult.error);
             session.status = 'error';
-            session.errorMessage = setupResult.error;
-            sendSetupProgress(sessionId, 'error', undefined, undefined, setupResult.error);
+            session.errorMessage = session.isWorktree
+              ? `${setupResult.error || 'Settings setup failed.'} The worktree was preserved at ${session.worktreePath} on branch ${session.branch}.`
+              : setupResult.error;
+            sendSetupProgress(sessionId, 'error', undefined, undefined, session.errorMessage);
           } else {
             if (setupResult.workingDirectory) {
               console.log('[SSH IPC] Updating session worktreePath to:', setupResult.workingDirectory);
               const workingDirectory = normalizeRemoteWorkdir(setupResult.workingDirectory);
               session.worktreePath = workingDirectory;
-              session.repoPath = workingDirectory;
+              // Structured worktrees retain their canonical source repo;
+              // setup changes the checkout cwd, not the repository identity.
+              if (!data.worktree) session.repoPath = workingDirectory;
               if (session.sshConfig) {
                 session.sshConfig.remoteWorkdir = workingDirectory;
               }
               // Keep the live connection's config in step (it was the same
               // object before persisted/runtime copies were split).
               sshConfig.remoteWorkdir = workingDirectory;
-              if (!data.preserveName) {
+              if (!data.preserveName && !data.name && !data.worktree) {
                 const folderPath2 = getPathTail(workingDirectory, 2);
                 session.name = `${sshConfig.host}:${folderPath2}`;
               }
@@ -404,13 +450,21 @@ export async function createSshSession(data: SshSessionInput): Promise<Session> 
       } catch (connError) {
         console.error('[SSH IPC] Failed to establish SSH connection:', connError);
         session.status = 'error';
-        session.errorMessage = connError instanceof Error ? connError.message : 'Connection failed';
+        const detail = connError instanceof Error ? connError.message : 'Connection failed';
+        session.errorMessage = session.isWorktree
+          ? `${detail} The worktree was preserved at ${session.worktreePath} on branch ${session.branch}.`
+          : detail;
         data.onConnectError?.(session, connError);
         sendSetupProgress(sessionId, 'error', undefined, undefined, session.errorMessage);
       } finally {
         session.updatedAt = new Date();
-        sessionStore().set(`sessions.${sessionId}`, session);
-        broadcastStatus();
+        // A deletion during setup must not resurrect the session record.
+        if (sessionStore().get(`sessions.${sessionId}`)) {
+          sessionStore().set(`sessions.${sessionId}`, session);
+          broadcastStatus();
+        } else {
+          sshService.disconnect(sessionId);
+        }
         console.log('[SSH IPC] SSH session setup finished:', sessionId, 'status:', session.status);
       }
     })();

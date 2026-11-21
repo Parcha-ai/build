@@ -456,7 +456,7 @@ function isMetaHarnessSpeed(value: unknown): value is MetaHarnessSpeed {
 }
 
 function isMetaWorkflowMode(value: unknown): value is MetaWorkflowMode {
-  return value === 'auto' || value === 'single' || value === 'lead-with-delegates' || value === 'sequential' || value === 'dynamic';
+  return value === 'auto' || value === 'single' || value === 'lead-with-delegates' || value === 'sequential' || value === 'dynamic' || value === 'manager-workers';
 }
 
 function isMetaVerificationMode(value: unknown): value is MetaVerificationMode {
@@ -1622,6 +1622,50 @@ function isFableModel(model?: string): boolean {
   return /^claude-fable-5(?:-\d+)?$/i.test(model || '');
 }
 
+// Fable refuses requests that can be read as asking for hidden chain-of-thought.
+// Conversation sync can carry an old request like "stream the thinking" into an
+// otherwise harmless follow-up, so inspect the recent transcript before routing.
+// Keep the transcript unchanged and select a compatible model instead.
+function hasReasoningExtractionContext(message: string, recentMessages?: ChatMessage[]): boolean {
+  const transcript = [
+    ...(recentMessages || []).slice(-30).map((item) => (
+      typeof item.content === 'string' ? item.content : ''
+    )),
+    message,
+  ].join('\n').slice(-30000);
+
+  const reasoningTerms = '(?:chain[- ]of[- ]thought|thought process|internal (?:thoughts?|reasoning|thinking)|reasoning trace|scratchpad|thinking)';
+  const exposureTerms = '(?:stream(?:ing)?|show(?:ing)?|display(?:ing)?|reveal(?:ing)?|expos(?:e|ing)|print(?:ing)?|return(?:ing)?|capture|visible)';
+  return new RegExp(`(?:${exposureTerms}.{0,100}${reasoningTerms}|${reasoningTerms}.{0,100}${exposureTerms})`, 'i')
+    .test(transcript);
+}
+
+function fableSafeLead(
+  lead: ModelChoice,
+  tier: TaskTier,
+  config: AutoRouterConfig,
+  options: ModelAvailabilityOptions,
+  reasoningExtractionRisk: boolean,
+): ModelChoice {
+  if (!reasoningExtractionRisk || !isFableModel(lead.model)) return lead;
+
+  const fallbackModel = Array.from(new Set([
+    resolveModelForTier(tier, config),
+    config.planModel,
+    config.fallbackModel,
+    'claude-sonnet-4-6',
+  ])).find((model) => (
+    !isFableModel(model) && hasConfiguredCredentialForModel(model, options)
+  ));
+  if (!fallbackModel) return lead;
+
+  return {
+    model: fallbackModel,
+    harness: harnessFromModel(fallbackModel),
+    reason: `${lead.reason}; selected ${fallbackModel} because recent context discusses exposing internal reasoning, which Fable may refuse`,
+  };
+}
+
 function frontierClaudeCandidatesForTier(tier: TaskTier, config: AutoRouterConfig): string[] {
   const configured = resolveModelForTier(tier, config);
   const customTierModels = getConfiguredAutoRouterCategories()
@@ -2632,6 +2676,7 @@ class AutoRouterService {
     const phase = mergeSessionPhase(storedPhase, inferredPhase);
     sessionPhases.set(sessionId, phase);
     const signals = extractTaskSignals(message, routeOptions.attachmentCount || 0, routeOptions.attachmentTypes || []);
+    const reasoningExtractionRisk = hasReasoningExtractionContext(message, routeOptions.recentMessages);
     const manualPlanMode = routeOptions.permissionMode === 'plan';
     const nonPlanningGitIntent = manualPlanMode
       ? undefined
@@ -2895,13 +2940,16 @@ class AutoRouterService {
     // continuity and explicit execution-harness requests. The user can still
     // leave it deliberately through /build-now.
     const prePlanLead: ModelChoice | undefined = planningGate.action === 'start'
-      ? {
+      ? fableSafeLead({
         model: config.prePlanModel,
         harness: harnessFromModel(config.prePlanModel),
         reason: 'Selected the configured pre-build 80/20 model',
-      }
+      }, 'plan', config, routeOptions, reasoningExtractionRisk)
       : undefined;
     if (prePlanLead) {
+      if (prePlanLead.model !== config.prePlanModel) {
+        console.log(`[AutoRouter] ${sessionId}: avoided Fable reasoning-extraction refusal; selected ${prePlanLead.model}`);
+      }
       result = {
         tier: 'plan',
         confidence: Math.max(result.confidence, planningGate.confidence),
@@ -2939,7 +2987,18 @@ class AutoRouterService {
         reason: `First-class PR category uses configured model ${prCategoryForPolicy.model}`,
       }
       : undefined;
-    const lead = prePlanLead || explicitHarnessLead || prLead || approvedExecutionLead || customCategoryLead || metaLead || continuationLead || chooseModelForTier(result.tier, config, signals, routeOptions);
+    const proposedLead = prePlanLead || explicitHarnessLead || prLead || approvedExecutionLead || customCategoryLead || metaLead || continuationLead || chooseModelForTier(result.tier, config, signals, routeOptions);
+    const lead = prePlanLead || fableSafeLead(
+      proposedLead,
+      result.tier,
+      config,
+      routeOptions,
+      reasoningExtractionRisk,
+    );
+    if (lead.model !== proposedLead.model) {
+      console.log(`[AutoRouter] ${sessionId}: avoided Fable reasoning-extraction refusal; selected ${lead.model}`);
+      metaOrchestration = undefined;
+    }
     const resolvedModel = lead.model;
     const matchedCategoryForPolicy = prePlanLead
       ? undefined
@@ -3011,6 +3070,13 @@ class AutoRouterService {
         ...orchestration.stages[0],
         ...routePolicy,
       };
+    }
+    if (routePolicy.workflow === 'manager-workers') {
+      // Native workers remain inside the manager turn. Application-owned
+      // follow-up stages would duplicate their work and bypass integration.
+      orchestration.mode = 'manager-workers';
+      orchestration.stages = orchestration.stages.slice(0, 1);
+      orchestration.handoffPrompt = prePlanLead ? orchestration.handoffPrompt : '';
     }
     const goalObjective = routeOptions.goalObjective?.trim();
 

@@ -92,6 +92,37 @@ function buildPermissionConfig(permissionMode?: string): string {
   });
 }
 
+/** Inline OpenCode configuration is scoped to this process, never the repository. */
+export function openCodeManagerConfig(existing?: string): string {
+  const config = existing ? JSON.parse(existing) : {};
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error('OPENCODE_CONFIG_CONTENT must contain a JSON object.');
+  }
+  return JSON.stringify({
+    ...config,
+    agent: {
+      ...config.agent,
+      'build-manager': {
+        mode: 'primary',
+        description: 'Manage bounded native workers and integrate their results.',
+        prompt: 'Delegate independent work with explicit ownership to build-worker and build-reviewer using the native Task tool. Preserve shared changes, wait for results, integrate and verify before answering. Respect current permissions and user constraints. Never claim workers ran unless the native tool was used.',
+      },
+      'build-worker': {
+        mode: 'subagent',
+        description: 'Implement a bounded assignment with explicit file ownership.',
+        prompt: 'Complete only the assigned scope. Preserve other workers edits, respect inherited permissions, and report changed files, checks and blockers. Do not delegate further.',
+        permission: { task: 'deny' },
+      },
+      'build-reviewer': {
+        mode: 'subagent',
+        description: 'Inspect assigned changes and report concrete defects without editing files.',
+        prompt: 'Review the assigned changes without editing files. Respect inherited permissions. Return concrete findings and evidence to the manager. Do not delegate further.',
+        permission: { edit: 'deny', task: 'deny' },
+      },
+    },
+  });
+}
+
 function resolveOpenCodeModel(model: string): string {
   const modelId = model.replace('opencode:', '');
   if (modelId.includes('/')) return modelId;
@@ -243,6 +274,10 @@ class OpenCodeService {
     env.OPENCODE_DISABLE_AUTOUPDATE = 'true';
     env.OPENCODE_DISABLE_TERMINAL_TITLE = 'true';
     env.OPENCODE_ENABLE_EXPERIMENTAL_MODELS = 'true';
+    if (policy?.workflow === 'manager-workers') {
+      args.push('--agent', 'build-manager');
+      env.OPENCODE_CONFIG_CONTENT = openCodeManagerConfig(env.OPENCODE_CONFIG_CONTENT);
+    }
 
     console.log(`[OpenCode Service] Local spawn via ${openCodeCommand.label}: ${openCodeCommand.command} ${args.slice(0, openCodeCommand.prefixArgs.length + 1).join(' ')} <${effectiveMessage.length} chars>`);
 
@@ -258,6 +293,7 @@ class OpenCodeService {
     const apiKey = this.getApiKey() || '';
     const effectiveMessage = prependPolicyPreamble(message, policy?.promptPreamble);
     const permissionConfig = buildPermissionConfig(permissionMode);
+    const managerWorkers = policy?.workflow === 'manager-workers';
     const skipFlag = permissionMode !== 'plan' && permissionMode !== 'dontAsk'
       ? ' --dangerously-skip-permissions'
       : '';
@@ -274,7 +310,7 @@ class OpenCodeService {
       'trap cleanup_prompt_file EXIT',
       'cat > "$prompt_file"',
       'if command -v opencode >/dev/null 2>&1; then opencode_cmd="$(command -v opencode)"; opencode_prefix=""; elif command -v npx >/dev/null 2>&1; then opencode_cmd="$(command -v npx)"; opencode_prefix="-y opencode-ai"; else echo "OpenCode runner not found on remote. Install OpenCode with: npm install -g opencode-ai, or install Node/npm for npx fallback." >&2; exit 127; fi',
-      `"$opencode_cmd" \${opencode_prefix} run "$(cat "$prompt_file")" --model ${quoteForRemoteShell(opencodeModel)} --format json --dir ${remotePathForShell(remoteDir)}${skipFlag}`,
+      `"$opencode_cmd" \${opencode_prefix} run "$(cat "$prompt_file")" --model ${quoteForRemoteShell(opencodeModel)} --format json --dir ${remotePathForShell(remoteDir)}${skipFlag}${managerWorkers ? ' --agent build-manager' : ''}`,
     ].filter(Boolean).join(' && ');
 
     const abortController = new AbortController();
@@ -292,6 +328,7 @@ class OpenCodeService {
         OPENCODE_DISABLE_AUTOUPDATE: 'true',
         OPENCODE_DISABLE_TERMINAL_TITLE: 'true',
         OPENCODE_ENABLE_EXPERIMENTAL_MODELS: 'true',
+        ...(managerWorkers ? { OPENCODE_CONFIG_CONTENT: openCodeManagerConfig(policy?.env?.OPENCODE_CONFIG_CONTENT) } : {}),
       },
       signal: abortController.signal,
       closeStdinOnEnd: true,

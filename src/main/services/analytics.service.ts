@@ -382,6 +382,8 @@ function inferOverrideModelFromUserMessage(message: string): string | undefined 
   if (/\b(codex|openai)\b/.test(lower)) return 'codex:gpt-6.2-sol';
   if (/\b(antigravity|agy|gemini)\b/.test(lower)) return 'antigravity:gemini-4-neon-high';
   if (/\b(opencode|deepseek)\b/.test(lower)) return 'opencode:deepseek-v4-pro';
+  // Explicit point releases first; bare family names resolve to the current generation.
+  if (/\bfable\s*5\.1\b/.test(lower)) return 'claude-fable-5-1';
   if (/\b(fable)\b/.test(lower)) return 'claude-fable-5-2';
   if (/\b(haiku)\b/.test(lower)) return 'claude-haiku-5-5';
   if (/\b(sonnet)\b/.test(lower)) return 'claude-sonnet-5-5';

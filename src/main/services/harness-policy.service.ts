@@ -1,3 +1,4 @@
+import { assertNativeManagerWorkersSupported, nativeManagerInstructions } from './native-manager-workers';
 import type {
   Harness,
   MetaHarnessPolicy,
@@ -11,7 +12,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk';
 import { permissionModeToAgyFlags, type AgyPermissionFlags } from '../../shared/utils/antigravity';
 
-export type CodexReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type CodexReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
 
 export interface HarnessPolicyTranslation {
   harness: Harness;
@@ -67,6 +68,10 @@ function supportsClaudeAdaptiveThinking(model: string): boolean {
   return /fable-5|opus-(?:5|4-(?:6|7|8))|sonnet-(?:5|4-6)|haiku-5/i.test(model);
 }
 
+function requiresClaudeAdaptiveThinking(model: string): boolean {
+  return /(?:claude-)?(?:fable-5(?:-\d+)?|opus-5-5)(?:$|\[|:)/i.test(model);
+}
+
 function claudeFallbackThinkingTokens(effort?: string, model = ''): number | undefined {
   const normalized = normalizeMetaEffort(effort);
   const isOpus = /opus/i.test(model);
@@ -93,13 +98,19 @@ function claudeEffort(effort?: string): ClaudeEffortLevel | undefined {
     : undefined;
 }
 
-// Codex catalog (0.171): GPT-6.x and GPT-5.6 accept low…max (most also 'ultra', which
-// Build does not expose). Older catalog entries top out at xhigh.
+// Codex catalog (0.171): GPT-6.x and GPT-5.6 accept low…max; the astra/sol/terra
+// tiers also accept 'ultra'. Older catalog entries top out at xhigh.
 function codexSupportsMaxEffort(model = ''): boolean {
   return /gpt-(?:6|5\.6)/i.test(model);
 }
 
-function codexReasoningEffort(effort?: string, model?: string): CodexReasoningEffort | undefined {
+function codexSupportsUltraEffort(model = ''): boolean {
+  return codexSupportsMaxEffort(model) && /gpt-(?:6(?:\.\d+)?|5\.6)-(?:astra|sol|terra)\b/i.test(model);
+}
+
+function codexReasoningEffort(effort?: string, model = ''): CodexReasoningEffort | undefined {
+  const supportsMax = codexSupportsMaxEffort(model);
+  const supportsUltra = codexSupportsUltraEffort(model);
   switch (normalizeMetaEffort(effort)) {
     case 'low':
       return 'low';
@@ -110,10 +121,12 @@ function codexReasoningEffort(effort?: string, model?: string): CodexReasoningEf
     case 'xhigh':
       return 'xhigh';
     case 'max':
-      return codexSupportsMaxEffort(model) ? 'max' : 'xhigh';
+      return supportsMax ? 'max' : 'xhigh';
+    case 'ultra':
+      return supportsUltra ? 'ultra' : supportsMax ? 'max' : 'xhigh';
     case 'minimal':
       // The GPT-6 / 5.6 catalog dropped 'minimal'; its floor is 'low'.
-      return codexSupportsMaxEffort(model) ? 'low' : 'minimal';
+      return supportsMax ? 'low' : 'minimal';
     default:
       return undefined;
   }
@@ -187,6 +200,7 @@ export function translateHarnessPolicy(options: {
   permissionMode?: string;
 }): HarnessPolicyTranslation {
   const policy = options.policy || {};
+  if (policy.workflow === 'manager-workers') assertNativeManagerWorkersSupported(options.harness);
   const effort = normalizeMetaEffort(policy.effort);
   const env: Record<string, string> = {};
   if (effort) env.BUILD_META_EFFORT = effort;
@@ -203,7 +217,7 @@ export function translateHarnessPolicy(options: {
     ...(policy.workflow ? { workflow: policy.workflow } : {}),
     ...(policy.budgetUsd !== undefined ? { budgetUsd: policy.budgetUsd } : {}),
     ...(policy.verification ? { verification: policy.verification } : {}),
-    promptPreamble: buildPolicyPreamble({ ...policy, effort }, options.harness),
+    promptPreamble: [buildPolicyPreamble({ ...policy, effort }, options.harness), policy.workflow === 'manager-workers' ? nativeManagerInstructions(options.harness) : undefined].filter(Boolean).join('\n\n') || undefined,
     env,
   };
 
@@ -211,7 +225,9 @@ export function translateHarnessPolicy(options: {
     const sdkEffort = claudeEffort(effort);
     translated.claude = {
       ...(sdkEffort ? { effort: sdkEffort } : {}),
-      ...(effort
+      // Newest frontier models always think. Request summaries even when no
+      // effort was selected so their between-tool progress remains visible.
+      ...(effort || requiresClaudeAdaptiveThinking(options.model)
         ? supportsClaudeAdaptiveThinking(options.model)
           ? { thinking: { type: 'adaptive', display: 'summarized' } as ThinkingConfig }
           : { maxThinkingTokens: claudeFallbackThinkingTokens(effort, options.model) }
@@ -221,8 +237,9 @@ export function translateHarnessPolicy(options: {
   }
 
   if (options.harness === 'codex') {
+    const reasoningEffort = codexReasoningEffort(effort, options.model);
     translated.codex = {
-      ...(codexReasoningEffort(effort, options.model) ? { modelReasoningEffort: codexReasoningEffort(effort, options.model) } : {}),
+      ...(reasoningEffort ? { modelReasoningEffort: reasoningEffort } : {}),
     };
   }
 

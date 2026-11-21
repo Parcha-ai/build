@@ -134,7 +134,7 @@ function fakeSafeStorage(available: boolean) {
   const factory = read('src/main/services/session-factory.ts');
   assert.match(factory, /const persistedSshConfig: SSHConfig = stripPassphrase\(sshConfig\)/);
   assert.match(factory, /sshConfig: persistedSshConfig,/);
-  const sessionLiteral = factory.match(/const session: Session = \{\s*id: sessionId,\s*name: data\.name \|\| defaultName[\s\S]*?\n {4}\};/)?.[0] || '';
+  const sessionLiteral = factory.match(/const session: Session = \{\s*id: sessionId,\s*name: data\.name \|\|[^\n]*defaultName[\s\S]*?\n {4}\};/)?.[0] || '';
   assert.ok(sessionLiteral.includes('sshConfig: persistedSshConfig'), 'session literal found');
   assert.doesNotMatch(sessionLiteral, /^\s+sshConfig,\s*$/m, 'session object must not embed the runtime config');
   const sessionService = read('src/main/services/session.service.ts');

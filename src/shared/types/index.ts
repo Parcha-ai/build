@@ -3,7 +3,48 @@
 // OpenClaw Gateway configuration
 export interface OpenClawConfig {
   gatewayUrl: string;       // e.g. "http://myserver:18789"
-  gatewayPassword: string;  // Bearer token for auth
+  gatewayPassword?: string; // Bearer token for auth (never persisted for SSH-backed Hermes)
+  provider?: 'openclaw' | 'hermes';
+  remoteSessionId?: string; // Stable Hermes API-server session identity
+  credentialSource?: {
+    type: 'ssh-file';
+    sshConfig: SSHConfig;
+    remotePath: string;
+  };
+}
+
+export type ManagedAgentRole = 'manager' | 'builder' | 'reviewer' | 'researcher' | 'custom';
+export type ManagedAgentStatus = 'idle' | 'starting' | 'working' | 'blocked' | 'reviewing' | 'done' | 'failed';
+
+export type JobRoomEntryType = 'finding' | 'decision' | 'question' | 'answer' | 'blocker' | 'handoff' | 'artifact' | 'status';
+
+export interface JobRoomEntry {
+  id: string;
+  jobId: string;
+  authorAgentId: string;
+  authorLabel: string;
+  type: JobRoomEntryType;
+  body: string;
+  addressedTo?: string[];
+  relatedEntryId?: string;
+  createdAt: string;
+}
+
+export interface ManagedJobRoom {
+  id: string;
+  rootSessionId: string;
+  title: string;
+  objective: string;
+  entries: JobRoomEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** One-time request to create a new branch and checkout on an SSH host. */
+export interface RemoteWorktreeConfig {
+  branch: string;
+  baseRef?: string;
+  rootPath: string;
 }
 
 // SSH configuration for remote execution
@@ -33,6 +74,20 @@ export interface SSHConfig {
   forwardGitHubCredentials?: boolean;
 }
 
+/** Reusable SSH connection managed in Settings. Secrets are never persisted here. */
+export interface RemoteProfile {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  privateKeyPath: string;
+  defaultDirectory: string;
+  worktreeRoot: string;
+  syncSettings: boolean;
+  forwardGitHubCredentials: boolean;
+}
+
 // Saved SSH config (persisted to electron-store, no passphrase)
 export interface SavedSSHConfig {
   host: string;
@@ -42,6 +97,7 @@ export interface SavedSSHConfig {
   remoteWorkdir: string;
   sessionName: string;
   worktreeScript: string;
+  worktreeRoot?: string;
   syncSettings: boolean;
   forwardGitHubCredentials?: boolean;
 }
@@ -103,6 +159,18 @@ export interface BoardPullRequestResult {
 export interface Session {
   id: string;
   name: string;
+  /** Durable project/sidebar label, independent of conversation titles. */
+  projectName?: string;
+  nativeProjectName?: string;
+  nativeProjectPath?: string;
+  nativeProjectPinned?: boolean;
+  projectNameManuallySet?: boolean;
+  projectStarredOverride?: boolean;
+  /** Origin of a conversation discovered on a saved SSH remote. */
+  remoteImportedProjectName?: string;
+  remoteProfileId?: string;
+  remoteNativeSessionId?: string;
+  remoteHarness?: 'claude' | 'codex';
   repoPath: string;
   worktreePath: string;
   branch: string;
@@ -115,6 +183,11 @@ export interface Session {
   /** 'captain' = the project's coordinator chat; hidden from session lists and the Factory board. */
   role?: 'captain';
   openclawConfig?: OpenClawConfig; // Present if this is an OpenClaw Gateway session
+  managedJobId?: string; // Shared Job Room / managed-work identifier for this tab group
+  managedAgentRole?: ManagedAgentRole; // Each sibling session is one independently-running agent tab
+  managedAgentLabel?: string;
+  managedAgentStatus?: ManagedAgentStatus;
+  remoteAgentProvider?: 'hermes' | 'openclaw';
   status: SessionStatus;
   ports: PortAllocation;
   createdAt: Date;
@@ -196,7 +269,7 @@ export type Harness = 'claude' | 'codex' | 'cursor' | 'antigravity' | 'gemini' |
 export type TaskTier = 'plan' | 'build' | 'verify' | 'refine';
 export type TaskDomain = 'copy' | 'frontend' | 'backend' | 'fullstack' | 'debug' | 'ops' | 'docs' | 'data' | 'general';
 export type MetaHarnessSpeed = 'auto' | 'standard' | 'fast';
-export type MetaWorkflowMode = 'auto' | 'single' | 'lead-with-delegates' | 'sequential' | 'dynamic';
+export type MetaWorkflowMode = 'auto' | 'single' | 'lead-with-delegates' | 'sequential' | 'dynamic' | 'manager-workers';
 export type MetaVerificationMode = 'auto' | 'none' | 'optional' | 'required';
 export type PlanningGateAction = 'none' | 'suggest' | 'start';
 export type PlanningGateChangeKind = 'feature' | 'bug' | 'update' | 'migration' | 'general';
@@ -251,7 +324,7 @@ export interface OrchestrationStage extends MetaHarnessPolicy {
 }
 
 export interface OrchestrationPlan {
-  mode: 'single' | 'lead-with-delegates' | 'sequential';
+  mode: 'single' | 'lead-with-delegates' | 'sequential' | 'manager-workers';
   leadHarness: Harness;
   leadModel: string;
   stages: OrchestrationStage[];
@@ -679,6 +752,33 @@ export interface FocusTask {
   subtasks?: FocusSubtask[];
   /** Explicitly allows Pomodoro focus without navigating to a Build session. */
   pomodoroExternal?: boolean;
+  remoteVersion?: number;
+  responsibility?: 'mine' | 'delegated' | 'shared' | 'unknown';
+  dueAt?: string;
+  manuallyPinned?: boolean;
+  externalIdentifier?: string;
+  externalUrl?: string;
+  externalStateType?: string;
+  externalStateName?: string;
+  externalTeamId?: string;
+  externalTeamKey?: string;
+  externalTeamName?: string;
+  externalProjectId?: string;
+  externalProjectName?: string;
+  externalPriority?: number;
+  externalPriorityLabel?: string;
+  externalPrioritySortOrder?: number;
+  externalSortOrder?: number;
+  externalFocusGroup?: 'urgent' | 'cycle' | 'active' | 'triage' | 'backlog' | 'completed';
+  /** Context for a nested assigned issue; never an actionable assigned task itself. */
+  externalParent?: { id: string; identifier: string; title: string; url: string; priority?: number; createdAt?: string; stateType?: string };
+  externalCycleIsActive?: boolean;
+  externalLabels?: Array<{ id: string; name: string; color?: string }>;
+  externalCycleId?: string;
+  externalCycleName?: string;
+  externalCycleNumber?: number;
+  externalCycleStartsAt?: string;
+  externalCycleEndsAt?: string;
 }
 
 /** Roma task-tracker connection state (Settings → Connections). */
@@ -745,6 +845,37 @@ export interface StarredProject {
   starredAt: string;
 }
 
+export interface GoogleCalendarEvent {
+  id: string;
+  calendarId: string;
+  calendarName: string;
+  title: string;
+  start: string;
+  end: string;
+  colorId?: string;
+  calendarColor?: string;
+  isRed: boolean;
+  taskId?: string;
+  taskIdentifier?: string;
+  sessionId?: string;
+  htmlLink?: string;
+}
+
+export interface LegacyCalendarPomodoroState {
+  active: boolean;
+  awaitingPlan?: boolean;
+  eventId?: string;
+  taskId?: string;
+  taskIdentifier?: string;
+  sessionId?: string;
+  title?: string;
+  startedAt?: string;
+  endsAt?: string;
+  requiredChunks?: number;
+  chunks?: string[];
+  currentChunk?: number;
+}
+
 export interface AppSettings {
   theme: 'dark' | 'light' | 'system';
   fontSize: number;
@@ -806,6 +937,15 @@ export interface AppSettings {
   eveningPlanningLockEnabled?: boolean;
   eveningPlanningLockTime?: string;
   eveningPlanningCalendarUrl?: string;
+  // Linear-backed shared task list. OAuth is the production path; a personal
+  // API key is supported for this single-user development slice.
+  linearTasksEnabled?: boolean;
+  linearApiKey?: string;
+  linearTaskCache?: FocusTask[];
+  linearTeam?: string;
+  googleCalendarEnabled?: boolean;
+  googleCalendarClientId?: string;
+  googleCalendarClientSecret?: string;
   showClearContextOnPlanAccept?: boolean;
   autoRouterConfig?: AutoRouterConfig;
   parableConfig?: ParableConfig;

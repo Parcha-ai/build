@@ -1,3 +1,4 @@
+import { codexManagerConfigArgs } from './native-manager-workers';
 import Store from 'electron-store';
 import { spawn, ChildProcess } from 'child_process';
 import * as path from 'path';
@@ -28,6 +29,7 @@ import {
   type CodexAppServerMessage,
 } from './codex-app-server-connection';
 import { filterRemoteCodexEnvironment } from '../utils/remote-codex-env';
+import { codexBinaryCandidates } from '../utils/codex-binary';
 import { mcpService } from './mcp.service';
 import {
   codexFileChangeToolInput,
@@ -79,38 +81,16 @@ export interface CodexToolResult {
 const settingsStore = new Store({ name: 'claudette-settings' }) as any;
 
 export function findCodexBinary(): string {
-  // Platform binary from @openai/codex-<platform> package
-  const platform = process.platform;
-  const arch = process.arch;
-  let targetTriple = '';
-  if (platform === 'darwin' && arch === 'arm64') targetTriple = 'aarch64-apple-darwin';
-  else if (platform === 'darwin' && arch === 'x64') targetTriple = 'x86_64-apple-darwin';
-  else if (platform === 'linux' && arch === 'x64') targetTriple = 'x86_64-unknown-linux-gnu';
-  else if (platform === 'linux' && arch === 'arm64') targetTriple = 'aarch64-unknown-linux-gnu';
-
-  if (targetTriple) {
-    const platformPkg = path.join('@openai', `codex-${platform}-${arch}`);
-    const binaryName = platform === 'win32' ? 'codex.exe' : 'codex';
-    const binaryRels = [
-      path.join('vendor', targetTriple, 'bin', binaryName),
-      path.join('vendor', targetTriple, 'codex', binaryName),
-    ];
-    const candidateBases = [
-      // Packaged app: Resources/node_modules/ (outside app.asar)
-      path.join(process.resourcesPath, 'node_modules', platformPkg),
-      // Dev: project root node_modules
-      path.resolve(process.cwd(), 'node_modules', platformPkg),
-      // Dev fallback: relative to __dirname (webpack output)
-      path.resolve(__dirname, '..', '..', 'node_modules', platformPkg),
-    ];
-    const candidates = candidateBases.flatMap((base) => binaryRels.map((binaryRel) => path.join(base, binaryRel)));
-
-    for (const candidate of candidates) {
-      console.log(`[Codex Service] Checking binary path: ${candidate}`);
-      if (isUsableLocalExecutable(candidate)) {
-        console.log(`[Codex Service] Found binary at: ${candidate}`);
-        return candidate;
-      }
+  const candidates = codexBinaryCandidates(process.platform, process.arch, [
+    path.join(process.resourcesPath, 'node_modules'),
+    path.resolve(process.cwd(), 'node_modules'),
+    path.resolve(__dirname, '..', '..', 'node_modules'),
+  ]);
+  for (const candidate of candidates) {
+    console.log(`[Codex Service] Checking binary path: ${candidate}`);
+    if (isUsableLocalExecutable(candidate)) {
+      console.log(`[Codex Service] Found binary at: ${candidate}`);
+      return candidate;
     }
   }
 
@@ -281,12 +261,16 @@ class CodexServiceImpl {
       threadId?: string;
       version?: number;
     } | undefined;
-    // Threads imported from the Codex desktop app (codex-threads.service) were
-    // never seeded by Build; resume them as-is and seed Build's developer
-    // instructions on that first resume instead of retiring the thread.
+    // Threads imported from elsewhere were never seeded by Build; resume them
+    // as-is (seeding Build's developer instructions on that first resume)
+    // instead of retiring the thread:
+    // - Codex desktop imports (codex-threads.service) via harnessState.
+    // - Remote conversation aggregation (remote-session-discovery) via the session record.
     const importedThreadId = this.sessionStore.get(`harnessState.${sessionId}.codexImportedThreadId`) as string | undefined;
-    const isUnseededImport = importedThreadId === stored && !seeded;
-    if (!isUnseededImport && (seeded?.threadId !== stored || seeded.version !== this.CODEX_DEVELOPER_INSTRUCTIONS_VERSION)) {
+    const imported = this.sessionStore.get(`sessions.${sessionId}`) as { remoteHarness?: string; remoteNativeSessionId?: string } | undefined;
+    const isImportedThread = (importedThreadId === stored && !seeded)
+      || (imported?.remoteHarness === 'codex' && imported.remoteNativeSessionId === stored);
+    if (!isImportedThread && (seeded?.threadId !== stored || seeded.version !== this.CODEX_DEVELOPER_INSTRUCTIONS_VERSION)) {
       this.clearThreadId(sessionId);
       console.log(
         `[Codex Service] Retired pre-v${this.CODEX_DEVELOPER_INSTRUCTIONS_VERSION} native thread `
@@ -834,6 +818,7 @@ class CodexServiceImpl {
     // 0.124.0) exit immediately with "unexpected argument '--stdio'".
     const args = ['app-server'];
     this.appendProviderConfigArgs(args, codexModel);
+    args.push(...codexManagerConfigArgs(executionMode?.policy?.workflow));
     const env: Record<string, string> = { ...process.env as Record<string, string> };
     this.applyProviderEnv(env, apiKey, codexModel);
     Object.assign(env, executionMode?.policy?.env || {});
@@ -1228,6 +1213,7 @@ class CodexServiceImpl {
     ];
     this.appendExecutionModeArgs(args, executionMode);
     this.appendProviderConfigArgs(args, codexModel);
+    args.push(...codexManagerConfigArgs(executionMode?.policy?.workflow));
     if (codexModel) {
       args.push('--model', codexModel);
     }
@@ -1351,6 +1337,7 @@ class CodexServiceImpl {
     const codexArgs = ['exec', '--json', '--skip-git-repo-check'];
     this.appendExecutionModeArgs(codexArgs, executionMode);
     this.appendProviderConfigArgs(codexArgs, codexModel);
+    codexArgs.push(...codexManagerConfigArgs(executionMode?.policy?.workflow));
     if (codexModel) {
       codexArgs.push('--model', codexModel);
     }

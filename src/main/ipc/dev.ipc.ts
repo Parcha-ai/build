@@ -454,6 +454,7 @@ export function registerDevHandlers(ipcMain: IpcMain): void {
     const session: Session = {
       id: remoteSessionId,
       name: data.name,
+      projectName: data.name,
       repoPath: workingDir,
       worktreePath: workingDir,
       branch: 'main',

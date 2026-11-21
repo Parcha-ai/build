@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { Loader2, Play, Square, Trash2, GitBranch, GitFork, Server, Upload, Pencil, Star, Download, RefreshCw, LayoutGrid, X } from 'lucide-react';
+import { Loader2, Play, Square, Trash2, GitBranch, GitFork, Server, Upload, Pencil, Star, Download, RefreshCw, LayoutGrid, Folder, X } from 'lucide-react';
 import { useSessionStore } from '../../stores/session.store';
 import { useUnreadStore } from '../../stores/unread.store';
 import type { Session } from '../../../shared/types';
@@ -31,6 +31,10 @@ interface SessionCardProps {
   onClick: () => void;
   isFork?: boolean;
   displayName?: string;
+  /** Render as a project header row (folder/server icon, project rename + star). */
+  projectHeader?: boolean;
+  projectIsStarred?: boolean;
+  projectStarSessionId?: string;
   onTeleportRequest?: (session: Session) => void;
   onDownload?: (session: Session) => void;
   /** Codex-style single-line row (project list): no branch line, dot only when live. */
@@ -39,7 +43,7 @@ interface SessionCardProps {
   leadingIcon?: React.ReactNode;
 }
 
-export default function SessionCard({ session, isActive, onClick, isFork = false, displayName, onTeleportRequest, onDownload, compact = false, leadingIcon }: SessionCardProps) {
+export default function SessionCard({ session, isActive, onClick, isFork = false, displayName, onTeleportRequest, onDownload, compact = false, leadingIcon, projectHeader = false, projectIsStarred, projectStarSessionId }: SessionCardProps) {
   const sessions = useSessionStore((s) => s.sessions);
   const startSession = useSessionStore((s) => s.startSession);
   const stopSession = useSessionStore((s) => s.stopSession);
@@ -51,13 +55,16 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
   const loadMessages = useSessionStore((s) => s.loadMessages);
   const activity = useSessionStore((s) => s.sessionActivity[session.id]);
   const isUnread = useUnreadStore((s) => Boolean(s.unread[session.id]));
+  const isStarred = projectHeader ? (projectIsStarred ?? session.isStarred) : session.isStarred;
   const resolvedDisplayName = displayName || getSessionDisplayName(session);
   // Check if this session (or its root) is in the command center
   const isInCommandCenter = useMemo(() => {
     let rootId = session.id;
     let s = sessions.find(x => x.id === rootId);
-    while (s?.parentSessionId) {
+    const seen = new Set<string>([rootId]);
+    while (s?.parentSessionId && !seen.has(s.parentSessionId)) {
       rootId = s.parentSessionId;
+      seen.add(rootId);
       s = sessions.find(x => x.id === rootId);
     }
     return commandCenterSessionIds.includes(rootId);
@@ -147,7 +154,11 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
 
   const handleStarToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (session.isStarred) {
+    if (projectHeader) {
+      updateSession(projectStarSessionId || session.id, { projectStarredOverride: !isStarred });
+      return;
+    }
+    if (isStarred) {
       updateSession(session.id, { isStarred: false, starredAt: undefined });
     } else {
       updateSession(session.id, { isStarred: true, starredAt: new Date() });
@@ -162,12 +173,12 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
   const saveRename = async () => {
     const trimmedName = editedName.trim();
     if (trimmedName && trimmedName !== resolvedDisplayName) {
-      const updates: Partial<Session> = {
+      const updates: Partial<Session> = projectHeader ? { projectName: trimmedName, projectNameManuallySet: true } : {
         name: trimmedName,
         manualName: trimmedName,
         manuallyRenamedAt: new Date().toISOString(),
       };
-      if (isFork || session.forkName) {
+      if (!projectHeader && (isFork || session.forkName)) {
         updates.forkName = trimmedName;
       }
       await updateSession(session.id, updates);
@@ -304,7 +315,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
 
   // Hover overlay — star + actions float over the row on hover
   const hoverActions = (
-      <div className={`absolute right-1 hidden group-hover:flex items-center gap-0.5 px-1 rounded-sm bg-claude-surface-hover shadow-[-8px_0_8px_#1E1E1E] ${compact ? 'top-1/2 -translate-y-1/2 py-0' : 'top-1 py-0.5'}`}>
+      <div className={`absolute right-1 hidden group-hover:flex group-focus-within:flex items-center gap-0.5 px-1 rounded-sm bg-claude-surface-hover shadow-[-8px_0_8px_#1E1E1E] ${compact ? 'top-1/2 -translate-y-1/2 py-0' : 'top-1 py-0.5'}`}>
         {compact && (
           <button
             onClick={handleEditClick}
@@ -317,13 +328,13 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
         <button
           onClick={handleStarToggle}
           className={`p-1 transition-all ${
-            session.isStarred
+            isStarred
               ? 'text-amber hover:bg-amber/20'
               : 'text-fg-4 hover:text-fg-2 hover:bg-[#262626]'
           }`}
-          title={session.isStarred ? 'Unstar session' : 'Star session'}
+          title={isStarred ? `Unstar ${projectHeader ? 'project' : 'session'}` : `Star ${projectHeader ? 'project' : 'session'}`}
         >
-          <Star size={12} fill={session.isStarred ? 'currentColor' : 'none'} />
+          <Star size={12} fill={isStarred ? 'currentColor' : 'none'} />
         </button>
         {session.status === 'stopped' && (
           <button
@@ -463,12 +474,21 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
   return (
     <div
       onClick={onClick}
+      role="button"
+      tabIndex={0}
+      aria-current={isActive ? 'page' : undefined}
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          onClick();
+        }
+      }}
+      title={projectHeader ? `${session.sshConfig ? `${session.sshConfig.username}@${session.sshConfig.host}:${session.sshConfig.port || 22}:` : ''}${session.sshConfig?.remoteWorkdir || session.worktreePath || session.repoPath}` : rowTooltip}
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData('text/session-id', session.id);
         e.dataTransfer.effectAllowed = 'copy';
       }}
-      title={rowTooltip}
       className={`relative px-2.5 py-2 rounded-md cursor-pointer transition-colors group ${
         isActive
           ? 'bg-claude-surface-hover'
@@ -481,8 +501,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
       }}
     >
       <div className="flex items-start gap-2.5">
-        {/* Status indicator */}
-        {renderStatusDot()}
+        {projectHeader ? (isSSH ? <Server size={14} className="flex-shrink-0 text-fg-4" /> : <Folder size={14} className="flex-shrink-0 text-fg-4" />) : renderStatusDot()}
 
         {/* Content — takes full width */}
         <div className="flex-1 min-w-0">
@@ -500,19 +519,20 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
           ) : (
             <div className="flex items-center gap-1.5 group/name min-w-0">
               <h4
-                className={`text-[13px] leading-[18px] truncate ${isActive ? 'text-fg font-medium' : 'text-fg-2'} cursor-text`}
+                className={`text-[13px] leading-[18px] ${projectHeader || isActive ? 'font-medium text-fg' : 'text-fg-2'} truncate cursor-text`}
                 onDoubleClick={handleDoubleClick}
               >
                 {resolvedDisplayName}
               </h4>
-              {harness !== 'claude' && (
+              {!projectHeader && harness !== 'claude' && (
                 <span className="flex-shrink-0 font-mono text-[9.5px] leading-none px-[5px] py-[2px] uppercase text-fg-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)]">
                   {harness}
                 </span>
               )}
               <button
                 onClick={handleEditClick}
-                className="opacity-0 group-hover/name:opacity-100 p-0.5 hover:bg-[#262626] transition-opacity flex-shrink-0"
+                className="opacity-0 group-hover/name:opacity-100 focus:opacity-100 p-0.5 hover:bg-[#262626] transition-opacity flex-shrink-0"
+                style={{ borderRadius: 0 }}
                 title="Rename session"
               >
                 <Pencil size={10} className="text-fg-4" />
@@ -541,21 +561,9 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
             <PullRequestStatusIcon sessionId={session.id} branch={session.branch} size={10} />
           </div>
         </div>
-
-        {/* Right column — tiny star glyph (only if starred) + relative time */}
         <div className="flex items-center gap-1 flex-shrink-0 mt-0.5">
-          {session.isStarred && (
-            <button
-              onClick={handleStarToggle}
-              className="text-amber/80 hover:text-amber flex-shrink-0"
-              title="Unstar session"
-            >
-              <Star size={8} fill="currentColor" strokeWidth={0} />
-            </button>
-          )}
-          <span className="font-mono text-[10.5px] leading-[14px] text-fg-4">
-            {formatRelativeDate(new Date(session.updatedAt))}
-          </span>
+          {isStarred && <button onClick={handleStarToggle} className="text-amber/80 hover:text-amber" title={projectHeader ? 'Unstar project' : 'Unstar session'}><Star size={8} fill="currentColor" strokeWidth={0} /></button>}
+          {!projectHeader && <span className="font-mono text-[10.5px] text-fg-4">{formatRelativeDate(new Date(session.updatedAt))}</span>}
         </div>
       </div>
 

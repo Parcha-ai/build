@@ -13,6 +13,9 @@ import type {
   TTSRequest,
   AudioSettings,
   SSHConfig,
+  SavedSSHConfig,
+  RemoteWorktreeConfig,
+  RemoteProfile,
   SSHResumeCandidate,
   DownloadSessionConfig,
   MCPServerInfo,
@@ -22,6 +25,10 @@ import type {
   InstalledPlugin,
   MarketplacePlugin,
   OpenClawConfig,
+  FocusTask,
+  GoogleCalendarEvent,
+  LegacyCalendarPomodoroState,
+  PomodoroState,
   PullRequestStatusResult,
   BoardPullRequestResult,
   BrowserChatInsertPayload,
@@ -43,9 +50,10 @@ import type {
   ParableAuthRunState,
   ParableVendor,
   PomodoroStartRequest,
-  PomodoroState,
   PomodoroUIRequest,
   RomaStatus,
+  ManagedJobRoom,
+  JobRoomEntryType,
 } from '../shared/types';
 import type { RomaTask } from '../shared/utils/roma-mapping';
 import { WORKSPACE_CHANNELS } from '../shared/types/workspace';
@@ -990,43 +998,16 @@ const electronAPI = {
       output: string;
       capabilities: RemoteCliCapabilities;
     }> => ipcRenderer.invoke(IPC_CHANNELS.SSH_INSTALL_CLI, config, harness),
-    createSession: (data: { name: string; sshConfig: SSHConfig; resumeSessionId?: string; parentSessionId?: string }): Promise<Session> =>
+    createSession: (data: { name: string; sshConfig: SSHConfig; resumeSessionId?: string; parentSessionId?: string; worktree?: RemoteWorktreeConfig }): Promise<Session> =>
       ipcRenderer.invoke(IPC_CHANNELS.SSH_CREATE_SESSION, data),
     listResumeCandidates: (config: SSHConfig): Promise<SSHResumeCandidate[]> =>
       ipcRenderer.invoke(IPC_CHANNELS.SSH_LIST_RESUME_CANDIDATES, config),
-    getSavedConfig: (): Promise<{
-      host: string;
-      port: string;
-      username: string;
-      privateKeyPath: string;
-      remoteWorkdir: string;
-      sessionName: string;
-      worktreeScript: string;
-      syncSettings: boolean;
-      forwardGitHubCredentials?: boolean;
-    } | null> => ipcRenderer.invoke(IPC_CHANNELS.SSH_GET_SAVED_CONFIG),
-    getHostConfig: (host: string): Promise<{
-      host: string;
-      port: string;
-      username: string;
-      privateKeyPath: string;
-      remoteWorkdir: string;
-      sessionName: string;
-      worktreeScript: string;
-      syncSettings: boolean;
-      forwardGitHubCredentials?: boolean;
-    } | null> => ipcRenderer.invoke(IPC_CHANNELS.SSH_GET_HOST_CONFIG, host),
-    saveConfig: (config: {
-      host: string;
-      port: string;
-      username: string;
-      privateKeyPath: string;
-      remoteWorkdir: string;
-      sessionName: string;
-      worktreeScript: string;
-      syncSettings: boolean;
-      forwardGitHubCredentials: boolean;
-    }): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.SSH_SAVE_CONFIG, config),
+    getSavedConfig: (): Promise<SavedSSHConfig | null> => ipcRenderer.invoke(IPC_CHANNELS.SSH_GET_SAVED_CONFIG),
+    getHostConfig: (host: string): Promise<SavedSSHConfig | null> => ipcRenderer.invoke(IPC_CHANNELS.SSH_GET_HOST_CONFIG, host),
+    saveConfig: (config: SavedSSHConfig): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.SSH_SAVE_CONFIG, config),
+    listRemotes: (): Promise<RemoteProfile[]> => ipcRenderer.invoke(IPC_CHANNELS.SSH_LIST_REMOTES),
+    saveRemote: (profile: Omit<RemoteProfile, 'id'> & { id?: string }): Promise<RemoteProfile> => ipcRenderer.invoke(IPC_CHANNELS.SSH_SAVE_REMOTE, profile),
+    deleteRemote: (id: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.SSH_DELETE_REMOTE, id),
     onSetupProgress: (callback: (data: { sessionId: string; status: 'running' | 'completed' | 'error'; message?: string; output?: string; error?: string }) => void) => {
       const handler = (_: IpcRendererEvent, data: { sessionId: string; status: 'running' | 'completed' | 'error'; message?: string; output?: string; error?: string }) => callback(data);
       ipcRenderer.on(IPC_CHANNELS.SSH_SETUP_PROGRESS, handler);
@@ -1309,6 +1290,57 @@ const electronAPI = {
   openclaw: {
     createSession: (data: { name: string; openclawConfig: OpenClawConfig }): Promise<Session> =>
       ipcRenderer.invoke(IPC_CHANNELS.OPENCLAW_CREATE_SESSION, data),
+  },
+
+  jobRoom: {
+    get: (rootSessionId: string): Promise<ManagedJobRoom | null> =>
+      ipcRenderer.invoke(IPC_CHANNELS.JOB_ROOM_GET, rootSessionId),
+    create: (rootSessionId: string, title: string, objective?: string): Promise<ManagedJobRoom> =>
+      ipcRenderer.invoke(IPC_CHANNELS.JOB_ROOM_CREATE, rootSessionId, title, objective),
+    update: (rootSessionId: string, updates: { title?: string; objective?: string }): Promise<ManagedJobRoom> =>
+      ipcRenderer.invoke(IPC_CHANNELS.JOB_ROOM_UPDATE, rootSessionId, updates),
+    post: (rootSessionId: string, input: { authorAgentId: string; authorLabel: string; type: JobRoomEntryType; body: string; addressedTo?: string[]; relatedEntryId?: string }): Promise<ManagedJobRoom> =>
+      ipcRenderer.invoke(IPC_CHANNELS.JOB_ROOM_POST, rootSessionId, input),
+    onChanged: (callback: (room: ManagedJobRoom) => void) => {
+      const handler = (_: IpcRendererEvent, room: ManagedJobRoom) => callback(room);
+      ipcRenderer.on(IPC_CHANNELS.JOB_ROOM_CHANGED, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.JOB_ROOM_CHANGED, handler);
+    },
+  },
+
+  tasks: {
+    configure: (apiKey: string, team: string): Promise<{ teamId: string; teamKey: string; teamName: string }> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_CONFIGURE, apiKey, team),
+    disconnect: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_DISCONNECT),
+    list: (): Promise<FocusTask[]> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_LIST),
+    create: (title: string): Promise<FocusTask> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_CREATE, title),
+    update: (task: FocusTask, updates: Partial<FocusTask>): Promise<FocusTask> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_UPDATE, task, updates),
+    reorder: (tasks: FocusTask[]): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_REORDER, tasks),
+    archive: (task: FocusTask): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_ARCHIVE, task),
+    createStep: (taskId: string, title: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_CREATE_STEP, taskId, title),
+    toggleStep: (taskId: string, stepId: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_TOGGLE_STEP, taskId, stepId),
+    deleteStep: (taskId: string, stepId: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.TASKS_DELETE_STEP, taskId, stepId),
+    onChanged: (callback: () => void) => {
+      const handler = () => callback();
+      ipcRenderer.on(IPC_CHANNELS.TASKS_CHANGED, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.TASKS_CHANGED, handler);
+    },
+  },
+
+  calendar: {
+    connect: (clientId: string, clientSecret: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.CALENDAR_CONNECT, clientId, clientSecret),
+    disconnect: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.CALENDAR_DISCONNECT),
+    status: (): Promise<{ connected: boolean; pomodoro: LegacyCalendarPomodoroState }> => ipcRenderer.invoke(IPC_CHANNELS.CALENDAR_STATUS),
+    listEvents: (): Promise<GoogleCalendarEvent[]> => ipcRenderer.invoke(IPC_CHANNELS.CALENDAR_LIST_EVENTS),
+    createEvent: (event: Partial<GoogleCalendarEvent>): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.CALENDAR_CREATE_EVENT, event),
+    updateEvent: (event: GoogleCalendarEvent, updates: Partial<GoogleCalendarEvent>): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.CALENDAR_UPDATE_EVENT, event, updates),
+    stopPomodoro: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.POMODORO_STOP),
+    submitPomodoroPlan: (chunks: string[]): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.POMODORO_SUBMIT_PLAN, chunks),
+    previewPomodoro: (event: GoogleCalendarEvent): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.POMODORO_PREVIEW, event),
+    onPomodoroChanged: (callback: (state: LegacyCalendarPomodoroState) => void) => {
+      const handler = (_: IpcRendererEvent, state: LegacyCalendarPomodoroState) => callback(state);
+      ipcRenderer.on(IPC_CHANNELS.POMODORO_CHANGED, handler);
+      return () => { ipcRenderer.removeListener(IPC_CHANNELS.POMODORO_CHANGED, handler); };
+    },
   },
 
   // Update notifications (GitHub release check)

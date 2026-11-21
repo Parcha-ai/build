@@ -1,4 +1,4 @@
-export type ModelEffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type ModelEffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
 
 /**
  * Whether a model accepts an effort level. low/medium/high work everywhere;
@@ -8,10 +8,14 @@ export type ModelEffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
  * - Codex: xhigh+max on GPT-6.x and GPT-5.6 (sent natively); GPT-5.5 xhigh only.
  * - Antigravity (and the retired Gemini CLI ids) bake effort into the model slug
  *   (`gemini-4-neon-high`), so Build's effort control only offers the base levels.
- * - Auto Build / Parable resolve the real model per turn, so every level is allowed.
+ * - 'ultra' is Codex-only: the GPT-6.x / GPT-5.6 astra, sol and terra tiers.
+ * - Auto Build / Parable resolve the real model per turn, so every other level is allowed.
  */
 export function supportsEffortLevel(model: string | null | undefined, level: ModelEffortLevel): boolean {
   if (level === 'low' || level === 'medium' || level === 'high') return true;
+  if (level === 'ultra') {
+    return /^codex:gpt-(?:6(?:\.\d+)?|5\.6)-(?:astra|sol|terra)\b/i.test(model || '');
+  }
   if (!model || model === 'auto' || model.startsWith('parable')) return true;
   const id = model.toLowerCase();
   if (id.startsWith('codex:')) {

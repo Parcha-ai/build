@@ -1,5 +1,5 @@
 import { Agent } from '@cursor/sdk';
-import type { InteractionUpdate, McpServerConfig, Run, SDKAgent } from '@cursor/sdk';
+import type { AgentDefinition, InteractionUpdate, McpServerConfig, Run, SDKAgent } from '@cursor/sdk';
 import Store from 'electron-store';
 import type { ChatMessage } from '../../shared/types';
 import type { MCPServerConfig } from './mcp.service';
@@ -56,6 +56,22 @@ interface AgentState {
   turnCount: number;
   workDir: string;
   activeRun?: Run;
+  managerWorkers: boolean;
+}
+
+export function cursorManagerAgents(): Record<string, AgentDefinition> {
+  return {
+    'build-worker': {
+      description: 'Complete a bounded implementation assigned by the manager.',
+      prompt: 'Complete the assigned scope and owned files only. Other workers share this workspace; preserve their edits. Respect inherited permissions and user constraints. Do not delegate further. Report changed files, verification evidence, and blockers to the manager.',
+      model: 'inherit',
+    },
+    'build-reviewer': {
+      description: 'Review assigned changes and report concrete defects and verification evidence.',
+      prompt: 'Review only the assigned scope without editing files. Run checks when permitted. Respect inherited permissions. Do not delegate further. Report findings and evidence to the manager.',
+      model: 'inherit',
+    },
+  };
 }
 
 interface PersistedCursorAgentState {
@@ -175,7 +191,19 @@ class CursorService {
     };
 
     try {
+      const managerWorkers = policy?.workflow === 'manager-workers';
       let state = this.activeAgents.get(sessionId);
+      // Agent definitions are create/resume options, not per-send options.
+      // Reattach the same native conversation when the opt-in workflow changes.
+      if (state && state.managerWorkers !== managerWorkers) {
+        if (state.activeRun?.status === 'running') {
+          throw new Error('Wait for the active Cursor run before changing its worker workflow.');
+        }
+        state.agent.close();
+        this.activeAgents.delete(sessionId);
+        state = undefined;
+      }
+      const workerOptions = managerWorkers ? { agents: cursorManagerAgents() } : { agents: {} };
 
       if (!state) {
         const persisted = settingsStore.get(this.stateKey(sessionId)) as PersistedCursorAgentState | undefined;
@@ -183,6 +211,7 @@ class CursorService {
         if (persisted?.agentId && persisted.workDir === workDir) {
           try {
             agent = await Agent.resume(persisted.agentId, {
+              ...workerOptions,
               model: { id: modelId },
               apiKey,
               local: { cwd: workDir },
@@ -197,13 +226,14 @@ class CursorService {
         if (!agent) {
           console.log(`[Cursor Service] Creating agent for session ${sessionId.substring(0, 8)}`);
           agent = await Agent.create({
+            ...workerOptions,
             model: { id: modelId },
             apiKey,
             local: { cwd: workDir },
             mcpServers: cursorMcpServers,
           });
         }
-        state = { agent, turnCount: persisted?.agentId === agent.agentId ? persisted.turnCount : 0, workDir };
+        state = { agent, turnCount: persisted?.agentId === agent.agentId ? persisted.turnCount : 0, workDir, managerWorkers };
         this.activeAgents.set(sessionId, state);
         this.persistState(sessionId, state);
 

@@ -89,12 +89,12 @@ assert.match(
 
 assert.equal(
   packageJson.dependencies?.['@anthropic-ai/claude-agent-sdk'],
-  '^0.3.220',
+  '^0.3.283',
   'Packaged Claude Code SDK must include the Opus 5-era native CLI',
 );
 assert.equal(
   packageJson.dependencies?.['@anthropic-ai/sdk'],
-  '^0.115.0',
+  '^0.128.0',
   'Anthropic TypeScript SDK must include the Opus 5 model definitions',
 );
 

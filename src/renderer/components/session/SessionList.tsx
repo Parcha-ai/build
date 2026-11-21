@@ -105,14 +105,14 @@ export default function SessionList() {
   const openAddProject = useWorkspaceStore((s) => s.openAddProject);
   useEffect(() => { useWorkspaceStore.getState().init(); }, []);
 
-  // When clicking a session in the sidebar, deactivate Command Center
+  // When clicking a session in the sidebar, leave any full-width overview
+  // (Command Center, Factory, Tasks, Agent view) so the chat is visible.
   const setActiveSession = useCallback((sessionId: string) => {
-    if (useUIStore.getState().isCommandCenterActive) {
-      useUIStore.getState().toggleCommandCenter();
-    }
-    if (useUIStore.getState().isFactoryActive) {
-      useUIStore.getState().toggleFactory();
-    }
+    const ui = useUIStore.getState();
+    if (ui.isCommandCenterActive) ui.toggleCommandCenter();
+    if (ui.isFactoryActive) ui.toggleFactory();
+    if (ui.isTasksViewActive) ui.toggleTasksView();
+    if (ui.isAgentViewActive) ui.toggleAgentView();
     rawSetActiveSession(sessionId);
   }, [rawSetActiveSession]);
 
@@ -428,7 +428,10 @@ export default function SessionList() {
       })()}
 
       {/* Rest of sessions — dimmed in Focus Mode */}
-      <div className={focusModeEnabled ? 'opacity-20 pointer-events-none' : ''}>
+      <div
+        className={focusModeEnabled ? 'opacity-20 pointer-events-none' : ''}
+        ref={element => { if (focusModeEnabled) element?.setAttribute('inert', ''); else element?.removeAttribute('inert'); }}
+      >
       {/* Pinned — pinned (starred) chats and pinned projects, Codex-style */}
       {(starredSessions.length > 0 || pinnedProjects.length > 0) && (
         <div className="mb-3">

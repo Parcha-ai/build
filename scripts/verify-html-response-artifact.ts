@@ -18,12 +18,27 @@ const uiStore = fs.readFileSync(path.join(root, 'src/renderer/stores/ui.store.ts
 const fullDocument = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>ok</body></html>';
 const fragment = '<section><h1>Rendered</h1><p>HTML fragment</p></section>';
 const fencedFragment = '```html\n<div class="card">Rendered</div>\n```';
+const prefacedFencedDocument = `M here, Sir. Here is the page inline.
+
+\`\`\`html
+${fullDocument}
+\`\`\``;
 
 assert.equal(isHtmlResponse(fullDocument), true, 'complete HTML documents must still render in default mode');
 assert.equal(isHtmlResponse(fragment), false, 'HTML fragments must not render in Markdown mode');
 assert.equal(isHtmlResponse(fragment, { allowFragment: true }), true, 'HTML mode must render HTML fragments');
 assert.equal(isHtmlResponse(fencedFragment, { allowFragment: true }), true, 'HTML mode must render fenced HTML fragments');
 assert.equal(extractHtml(fencedFragment), '<div class="card">Rendered</div>', 'HTML extraction must unwrap fenced HTML');
+assert.equal(
+  isHtmlResponse(prefacedFencedDocument),
+  true,
+  'HTML documents in explicitly labelled fences must survive a short assistant preamble',
+);
+assert.equal(
+  extractHtml(prefacedFencedDocument),
+  fullDocument,
+  'HTML extraction must discard prose surrounding an explicitly labelled HTML fence',
+);
 
 assert.match(
   messageBubble,

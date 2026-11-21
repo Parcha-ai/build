@@ -112,6 +112,19 @@ export function getSessionProjectKey(session: Session): SessionProjectKey {
   const machineId = ssh ? `ssh:${ssh.username}@${ssh.host}` : 'local';
   const machineLabel = ssh ? ssh.host : 'This Mac';
 
+  // Conversations discovered on a remote (remote-session-discovery) carry the
+  // native app's project root; cwd descendants belong to that project.
+  const nativeRoot = normalizePath(session.nativeProjectPath);
+  const cwd = normalizePath(path);
+  if (nativeRoot.startsWith('/') && nativeRoot !== '/' && (cwd === nativeRoot || cwd.startsWith(`${nativeRoot}/`) || !cwd)) {
+    return {
+      machineId,
+      machineLabel,
+      folderPath: nativeRoot,
+      projectName: session.nativeProjectName?.trim() || basename(nativeRoot),
+    };
+  }
+
   // Build's own worktree forks record their parent repo explicitly.
   const source = !ssh && session.isWorktree && session.parentRepoPath ? session.parentRepoPath : path;
   const resolved = resolveRepoFromPath(source);

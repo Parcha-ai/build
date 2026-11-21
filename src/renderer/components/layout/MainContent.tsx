@@ -22,6 +22,8 @@ import FactoryBoard from '../factory/FactoryBoard';
 import ProjectView from '../projects/ProjectView';
 import { isCaptainSession } from '../../../shared/utils/captain';
 import { useWorkspaceStore } from '../../stores/workspace.store';
+import TasksWorkspace from '../tasks/TasksWorkspace';
+import JobRoomPanel from '../managed-work/JobRoomPanel';
 import EmptyState from './EmptyState';
 import { X, GripVertical, GripHorizontal, Smartphone, Monitor, ArrowLeft, Plus } from 'lucide-react';
 import { getSessionDisplayName } from '../../utils/session-display';
@@ -88,6 +90,7 @@ export default function MainContent() {
   const setCommandCenterFocusedSession = useUIStore((s) => s.setCommandCenterFocusedSession);
   const isAgentViewActive = useUIStore((s) => s.isAgentViewActive);
   const isFactoryActive = useUIStore((s) => s.isFactoryActive);
+  const isTasksViewActive = useUIStore((s) => s.isTasksViewActive);
   const agentViewSelectedSessionId = useUIStore((s) => s.agentViewSelectedSessionId);
   const isEditorOpen = useEditorStore((s) => s.isEditorOpen);
   const closeEditor = useEditorStore((s) => s.closeEditor);
@@ -137,6 +140,11 @@ export default function MainContent() {
   }, [isBrowserPanelOpen]);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId);
+  const [isJobRoomOpen, setIsJobRoomOpen] = useState(false);
+  const managedRootId = activeSession?.parentSessionId || activeSession?.id || '';
+  const managedAgents = managedRootId
+    ? sessions.filter(session => session.id === managedRootId || session.parentSessionId === managedRootId)
+    : [];
   const chatTargetSessionId = isCommandCenterActive
     ? commandCenterFocusedSessionId
     : isAgentViewActive
@@ -458,6 +466,10 @@ export default function MainContent() {
     document.addEventListener('mouseup', handleMouseUp);
   }, [mobileBrowserHeight, setMobileBrowserHeight]);
 
+  if (isTasksViewActive) {
+    return <TasksWorkspace />;
+  }
+
   if (!activeSession) {
     return <EmptyState />;
   }
@@ -545,7 +557,7 @@ export default function MainContent() {
                   <ChatContainer
                     session={activeSession}
                     hoistHeader
-                    headerTabs={<ForkTabs sessionId={activeSession.id} variant="inline" />}
+                    headerTabs={<ForkTabs sessionId={activeSession.id} variant="inline" isJobRoomOpen={isJobRoomOpen} onToggleJobRoom={() => setIsJobRoomOpen(open => !open)} />}
                   />
                 </div>
                 {splitSession && (
@@ -560,6 +572,14 @@ export default function MainContent() {
                       />
                     </div>
                   </>
+                )}
+                {isJobRoomOpen && (
+                  <JobRoomPanel
+                    rootSessionId={managedRootId}
+                    activeSession={activeSession}
+                    agents={managedAgents}
+                    onClose={() => setIsJobRoomOpen(false)}
+                  />
                 )}
                 {isSessionSplitDropActive && (
                   <div className="absolute z-40 top-1 bottom-1 right-1 w-[calc(50%_-_0.25rem)] pointer-events-none shadow-[inset_0_0_0_1.5px_#4C9AFF] bg-accent/10 flex items-center justify-center">

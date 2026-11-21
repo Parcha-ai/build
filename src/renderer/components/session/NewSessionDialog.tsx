@@ -2,15 +2,17 @@ import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X, Search, Loader2, GitBranch, Lock, Globe, Folder, Github, Zap, ChevronDown, AlertTriangle, Edit3, Eye, FileText, Terminal as TerminalIcon, Server } from 'lucide-react';
 import { useAuthStore } from '../../stores/auth.store';
+import { useUIStore } from '../../stores/ui.store';
 import { cloneSupplementalMessages, useSessionStore } from '../../stores/session.store';
 import SSHConfigForm from './SSHConfigForm';
-import type { GitHubRepo, SSHConfig } from '../../../shared/types';
+import type { GitHubRepo, SSHConfig, RemoteWorktreeConfig } from '../../../shared/types';
 
 interface NewSessionDialogProps {
   isOpen: boolean;
   onClose: () => void;
   initialPath?: string; // Optional: for creating a new session in an existing folder
   initialName?: string; // Optional: initial session name
+  initialStep?: 'source' | 'openclaw-config';
 }
 
 type GitHubRepoCandidate = Partial<GitHubRepo> & { id?: number | string };
@@ -100,11 +102,11 @@ function normalizeManualRepoInput(input: string): GitHubRepo | null {
   };
 }
 
-export default function NewSessionDialog({ isOpen, onClose, initialPath, initialName }: NewSessionDialogProps) {
+export default function NewSessionDialog({ isOpen, onClose, initialPath, initialName, initialStep = 'source' }: NewSessionDialogProps) {
   const { repos, loadRepos } = useAuthStore();
   const { createSession, setActiveSession, addSession } = useSessionStore();
 
-  const [step, setStep] = useState<'source' | 'repo' | 'folder' | 'config' | 'teleport' | 'ssh-config' | 'openclaw-config'>('source');
+  const [step, setStep] = useState<'source' | 'repo' | 'folder' | 'config' | 'teleport' | 'ssh-config' | 'ssh-worktree' | 'openclaw-config'>('source');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRepo, setSelectedRepo] = useState<GitHubRepo | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<string>('');
@@ -134,9 +136,13 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
   const [manualRepoUrl, setManualRepoUrl] = useState('');
   const [isRepoListLoading, setIsRepoListLoading] = useState(false);
   const [repoListError, setRepoListError] = useState<string | null>(null);
-  const [openclawGatewayUrl, setOpenclawGatewayUrl] = useState('');
+  const [openclawGatewayUrl, setOpenclawGatewayUrl] = useState('http://100.97.250.23:8787');
   const [openclawGatewayPassword, setOpenclawGatewayPassword] = useState('');
   const [openclawError, setOpenclawError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen && !initialPath) setStep(initialStep);
+  }, [initialPath, initialStep, isOpen]);
 
   // Subscribe to setup progress (both SSH and dev) while creating.
   // Live updates like "Connecting...", "Embedding documents...", etc.
@@ -285,7 +291,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
     );
   }, [availableBranches, branchFilter]);
 
-  const handleSelectSource = (source: 'github' | 'local' | 'teleport' | 'ssh' | 'openclaw') => {
+  const handleSelectSource = (source: 'github' | 'local' | 'teleport' | 'ssh' | 'remote-worktree' | 'openclaw') => {
     if (source === 'github') {
       setRepoListError(null);
       setStep('repo');
@@ -293,6 +299,8 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
       setStep('teleport');
     } else if (source === 'ssh') {
       setStep('ssh-config');
+    } else if (source === 'remote-worktree') {
+      setStep('ssh-worktree');
     } else if (source === 'openclaw') {
       setStep('openclaw-config');
     } else {
@@ -424,7 +432,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
     }
   };
 
-  const handleSSHConnect = async (sshConfig: SSHConfig, name: string, resumeSessionId?: string) => {
+  const handleSSHConnect = async (sshConfig: SSHConfig, name: string, resumeSessionId?: string, worktree?: RemoteWorktreeConfig) => {
     setIsCreating(true);
     setCreateError(null);
 
@@ -433,6 +441,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
         name,
         sshConfig,
         resumeSessionId,
+        worktree,
       });
 
       if (session) {
@@ -459,10 +468,22 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
 
     try {
       const session = await window.electronAPI.openclaw.createSession({
-        name: sessionName || 'OpenClaw',
+        name: sessionName || 'Q',
         openclawConfig: {
           gatewayUrl: openclawGatewayUrl.trim(),
-          gatewayPassword: openclawGatewayPassword,
+          provider: 'hermes',
+          remoteSessionId: 'build-q',
+          credentialSource: {
+            type: 'ssh-file',
+            sshConfig: {
+              host: 'm',
+              port: 22,
+              username: 'ubuntu',
+              privateKeyPath: '/Users/aj/.ssh/id_ed25519_2026',
+              remoteWorkdir: '/home/ubuntu',
+            },
+            remotePath: '/run/user/1000/hermes-build-api-token',
+          },
         },
       });
 
@@ -590,7 +611,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
   };
 
   return (
-    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && handleClose()}>
+    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && !isCreating && handleClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/60" />
         <Dialog.Content
@@ -606,12 +627,15 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
               {step === 'folder' && 'SELECT FOLDER'}
               {step === 'config' && 'CONFIGURE SESSION'}
               {step === 'teleport' && 'TELEPORT SESSION'}
-              {step === 'ssh-config' && 'SSH REMOTE SESSION'}
-              {step === 'openclaw-config' && 'OPENCLAW GATEWAY'}
+              {step === 'ssh-config' && 'REMOTE SESSION'}
+              {step === 'ssh-worktree' && 'REMOTE WORKTREE'}
+              {step === 'openclaw-config' && 'CONNECT Q'}
             </Dialog.Title>
             <Dialog.Close asChild>
               <button
-                className="p-1 hover:bg-claude-surface-hover hover:text-fg transition-colors text-fg-3"
+                disabled={isCreating}
+                className="p-1 hover:bg-ink-1 transition-colors text-fg-3"
+                style={{ borderRadius: 0 }}
               >
                 <X size={16} />
               </button>
@@ -619,7 +643,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
           </div>
 
           {/* Content */}
-          <div className="p-4">
+          <div className="p-4 max-h-[80vh] overflow-y-auto">
             {/* Live setup progress — shown for ANY step while creating (SSH, dev, teleport) */}
             {isCreating && (
               <div className="p-3 mb-4 bg-ink-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]">
@@ -700,16 +724,32 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                       </div>
                       <div className="flex-1">
                         <h4 className="text-[14px] font-semibold text-fg mb-0.5">
-                          Remote SSH Server
+                          Remote Session
                         </h4>
                         <p className="text-[12.5px] text-fg-3">
-                          Connect to a remote machine via SSH
+                          Start a session on a saved remote
                         </p>
                       </div>
                     </div>
                   </button>
 
-                  {/* OpenClaw Gateway option */}
+                  <button
+                    onClick={() => handleSelectSource('remote-worktree')}
+                    className="w-full p-3 text-left bg-ink-1 hover:bg-claude-surface-hover transition-colors shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] group"
+                    style={{ borderRadius: 0 }}
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="p-2 bg-ink-3 transition-colors">
+                        <GitBranch size={20} className="text-fg-2" />
+                      </div>
+                      <div className="flex-1">
+                        <h4 className="text-[14px] font-semibold text-fg mb-0.5">Remote Worktree</h4>
+                        <p className="text-[12.5px] text-fg-3">Start a new branch in a separate checkout on your SSH server</p>
+                      </div>
+                    </div>
+                  </button>
+
+                  {/* Hermes manager option */}
                   <button
                     onClick={() => handleSelectSource('openclaw')}
                     className="w-full p-3 text-left bg-ink-1 hover:bg-claude-surface-hover transition-colors shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] group"
@@ -720,10 +760,10 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                       </div>
                       <div className="flex-1">
                         <h4 className="text-[14px] font-semibold text-fg mb-0.5">
-                          OpenClaw Gateway
+                          Q · Hermes Manager
                         </h4>
                         <p className="text-[12.5px] text-fg-3">
-                          Connect to an OpenClaw AI agent gateway
+                          Connect Build to the persistent Q session on m
                         </p>
                       </div>
                     </div>
@@ -774,17 +814,21 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                   )}
                 </div>
               </>
-            ) : step === 'ssh-config' ? (
+            ) : step === 'ssh-config' || step === 'ssh-worktree' ? (
               <SSHConfigForm
+                key={step}
+                mode={step === 'ssh-worktree' ? 'worktree' : 'session'}
                 onBack={() => setStep('source')}
                 onConnect={handleSSHConnect}
+                onManageRemotes={() => { handleClose(); useUIStore.getState().openSettings('remotes'); }}
+                onBusyChange={setIsCreating}
               />
             ) : step === 'openclaw-config' ? (
               <>
-                {/* OpenClaw Gateway Config */}
+                {/* Hermes manager config */}
                 <div className="space-y-4">
-                  <p className="text-[13px] text-fg-3">
-                    Connect to an OpenClaw AI agent gateway endpoint.
+                  <p className="text-[12.5px] text-fg-3" style={{ letterSpacing: '0.05em' }}>
+                    Connect directly to Q. Build retrieves Q's short-lived credential over your existing SSH access to m.
                   </p>
 
                   <div>
@@ -797,8 +841,9 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                       type="text"
                       value={sessionName}
                       onChange={(e) => setSessionName(e.target.value)}
-                      placeholder="OpenClaw"
+                      placeholder="Q"
                       className="w-full px-3 py-2 text-[13px] bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-fg placeholder:text-fg-5 focus:outline-none focus:ring-1 focus:ring-accent/50"
+                      style={{ borderRadius: 0 }}
                     />
                   </div>
 
@@ -812,16 +857,17 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                       type="text"
                       value={openclawGatewayUrl}
                       onChange={(e) => setOpenclawGatewayUrl(e.target.value)}
-                      placeholder="http://myserver:18789"
+                      placeholder="http://100.97.250.23:8787"
                       className="w-full px-3 py-2 text-[13px] font-mono bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-fg placeholder:text-fg-5 focus:outline-none focus:ring-1 focus:ring-accent/50"
+                      style={{ borderRadius: 0 }}
                       autoFocus
                     />
                     <p className="text-[11.5px] text-fg-4 mt-1">
-                      The base URL of your OpenClaw gateway (e.g. http://localhost:18789)
+                      Q's private Hermes endpoint on the tailnet
                     </p>
                   </div>
 
-                  <div>
+                  <div className="hidden">
                     <label
                       className="block text-[11px] font-medium uppercase tracking-[0.04em] mb-1.5 text-fg-4"
                     >
@@ -1485,8 +1531,8 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
           </div>
 
           {/* Footer - hide for ssh-config as it has its own footer */}
-          {step !== 'ssh-config' && (
-          <div className="flex items-center justify-between px-4 py-3 border-t border-line">
+          {step !== 'ssh-config' && step !== 'ssh-worktree' && (
+          <div className="flex items-center justify-between p-4 border-t border-line">
             {step === 'config' && !initialPath && (
               <button
                 onClick={() => setStep(selectedRepo ? 'repo' : 'source')}

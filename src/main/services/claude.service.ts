@@ -1,3 +1,6 @@
+import { claudeManagerAgents, nativeManagerInstructions } from './native-manager-workers';
+import { preservedProjectName } from './session-project-name';
+import { parseRemoteCodexHistory } from './remote-codex-history';
 import { query, tool, createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk';
 import type { SDKMessage, SDKUserMessage, Query, SpawnedProcess, TerminalReason } from '@anthropic-ai/claude-agent-sdk';
 import type { ImageBlockParam, TextBlockParam } from '@anthropic-ai/sdk/resources';
@@ -52,6 +55,7 @@ import { codexService } from './codex.service';
 import { designService } from './design.service';
 import { designMcpHttpService } from './design-mcp-http.service';
 import { openclawService } from './openclaw.service';
+import { jobRoomService } from './job-room.service';
 import { getCursorCliService } from './cursor-cli.service';
 import { getCursorService } from './cursor.service';
 import { getGeminiService } from './gemini.service';
@@ -827,6 +831,7 @@ export class ClaudeService {
       { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', description: 'Latest Claude Sonnet - fast, strong everyday coding and agentic work ($2/$10)' },
       { id: 'claude-haiku-5-5', name: 'Haiku 5.5', description: 'Latest Claude Haiku - fastest and cheapest, 1M context ($0.10/$0.50)' },
       // Previous generations still served.
+      { id: 'claude-fable-5-1', name: 'Fable 5.1', description: 'Previous generation Fable' },
       { id: 'claude-fable-5', name: 'Fable 5', description: 'Previous generation Fable' },
       { id: 'claude-opus-5', name: 'Opus 5', description: 'Previous generation Opus' },
       { id: 'claude-sonnet-5', name: 'Sonnet 5', description: 'Previous generation Sonnet' },
@@ -933,6 +938,7 @@ export class ClaudeService {
     const supportedModels = [
       'claude-haiku-5',
       'claude-sonnet-5',
+      'claude-fable-5-1',
       'claude-fable-5',
       'claude-opus-5',
       'claude-opus-4-8',
@@ -951,7 +957,9 @@ export class ClaudeService {
   /**
    * Get Computer Use beta header for the model
    */
-  private getComputerUseBetaHeader(model: string): string {
+  private getComputerUseBetaHeader(model: string): string | undefined {
+    // Opus 5.5's native toolset needs no beta; the bundled CLI owns its tools.
+    if (model.includes('opus-5-5')) return undefined;
     // Current Claude 4.5+ and Claude 5 models use the November 2025 computer-use contract.
     // NOTE: Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5 reject computer_20251124 on the
     // Claude API; they need computer_toolset_20260801 if this path is ever wired up.
@@ -999,6 +1007,12 @@ You are intelligent enough to determine what URLs to test based on the project s
 When the user asks you to DESIGN something visual — a landing page, UI mockup, slide deck, poster, dashboard concept, brand exploration, or similar — call the DesignMode tool (claudette-design) with a complete design brief, then END YOUR TURN with a one-line handoff message. DesignMode takes over the view and its design-specialized agent does the designing — you do not write design files yourself, and you do not open the browser to preview designs. Design, DesignSync, and open-design are different capabilities and are never substitutes for DesignMode. Design files land in a workspace folder inside this session and the design conversation syncs back to you automatically, so when the user returns you have full context to integrate the designs into code. Regular coding tasks do NOT need design mode.
 `;
 
+  private static readonly FABLE_5_1_WRITING_PROMPT = `
+## Writing Style for Fable 5.1
+
+Use direct, literal prose. Avoid mannered prose: decorative metaphors, clever turns of phrase, or verbal flourish that makes the reader work harder without making the meaning more precise. Say exactly what you mean when a literal phrase is available. Keep sentences reasonably short, and add paragraph breaks when prose becomes dense. Prefer clarity and precision over displaying style.
+`;
+
   private buildSystemPromptAppend(
     session: Session,
     memoriesPrompt?: string,
@@ -1007,6 +1021,7 @@ When the user asks you to DESIGN something visual — a landing page, UI mockup,
     supplementalConversationContext?: string,
     autoOrchestrationContext?: string,
     supplementalConversationContextLabel = 'Recent Session Context',
+    selectedModel = '',
   ): string {
     // Start with static content (cached by the API) then append dynamic context
     let append = ClaudeService.STATIC_SYSTEM_PROMPT;
@@ -1014,6 +1029,10 @@ When the user asks you to DESIGN something visual — a landing page, UI mockup,
     // Default-on presentation contract for every native Claude turn. The
     // contract also tells lead agents to preserve it when delegating work.
     append += `\n\n${adhdOutputService.getSystemContext()}`;
+
+    if (selectedModel.includes('fable-5-1')) {
+      append += `\n\n${ClaudeService.FABLE_5_1_WRITING_PROMPT}`;
+    }
 
     if (secureEnvContext) {
       append += `\n\n${secureEnvContext}`;
@@ -3226,6 +3245,46 @@ ${leadContent.slice(0, leadContextLimit)}
         }
   }
 
+  private getJobRoomMcpServer(sessionId: string) {
+    const readJobRoom = tool(
+      'ReadJobRoom',
+      'Read the shared Build Job Room used by Q and the other agents in this managed session. Use it before coordinating work or changing a shared interface.',
+      {},
+      async () => {
+        const currentSession = this.sessionStore.get(`sessions.${sessionId}`) as Session | undefined;
+        const rootId = currentSession?.parentSessionId || sessionId;
+        const room = jobRoomService.get(rootId) || jobRoomService.create(rootId, currentSession?.name || 'Managed work');
+        return { content: [{ type: 'text' as const, text: JSON.stringify(room, null, 2) }] };
+      },
+    );
+    const postJobRoom = tool(
+      'PostJobRoom',
+      'Post a concise operational update for Q and the other agents. Share findings, decisions, blockers, questions, handoffs, or verification artifacts—not private chain-of-thought.',
+      {
+        type: z.enum(['finding', 'decision', 'question', 'answer', 'blocker', 'handoff', 'artifact', 'status']),
+        body: z.string().min(1),
+        addressedTo: z.array(z.string()).optional(),
+      },
+      async (args) => {
+        const currentSession = this.sessionStore.get(`sessions.${sessionId}`) as Session | undefined;
+        const rootId = currentSession?.parentSessionId || sessionId;
+        const room = jobRoomService.post(rootId, {
+          authorAgentId: sessionId,
+          authorLabel: currentSession?.managedAgentLabel || currentSession?.name || 'Agent',
+          type: args.type,
+          body: args.body,
+          addressedTo: args.addressedTo,
+        });
+        return { content: [{ type: 'text' as const, text: `Posted to Job Room ${room.id}.` }] };
+      },
+    );
+    return createSdkMcpServer({
+      name: 'build-job-room',
+      version: '1.0.0',
+      tools: [readJobRoom, postJobRoom],
+    });
+  }
+
   // Get or create MCP server with browser snapshot tool for session
   private getBrowserMcpServer(sessionId: string) {
     // Create a fresh MCP server for each query — the SDK connects a transport
@@ -3874,6 +3933,7 @@ ${leadContent.slice(0, leadContextLimit)}
           if (currentSession && storedName) {
             this.sessionStore.set(`sessions.${sessionId}`, {
               ...currentSession,
+              projectName: preservedProjectName(currentSession),
               name: storedName,
               aiGeneratedName: storedName,
               autoTitleGeneratedAt: new Date().toISOString(),
@@ -5851,6 +5911,24 @@ ${bundledPlaybook}`;
       }
     }
 
+    const managedRootId = session.parentSessionId || session.id;
+    const jobRoom = jobRoomService.get(managedRootId);
+    if (jobRoom) {
+      const recentCoordination = jobRoom.entries.slice(-25).map(entry => {
+        const recipient = entry.addressedTo?.length ? ` -> ${entry.addressedTo.join(', ')}` : '';
+        return `- [${entry.type}] ${entry.authorLabel}${recipient}: ${entry.body}`;
+      }).join('\n');
+      userMessage = [
+        '<build_job_room>',
+        `Shared objective: ${jobRoom.objective || '(not set)'}`,
+        recentCoordination ? `Recent coordination:\n${recentCoordination}` : 'Recent coordination: none yet.',
+        'Treat this as shared operational context. Report concise findings, decisions, blockers, handoffs, and evidence; never expose private chain-of-thought.',
+        '</build_job_room>',
+        '',
+        userMessage,
+      ].join('\n');
+    }
+
     // A cancel IPC is not complete until its remote bridge cleanup is done.
     // Waiting here closes the race where a replacement Fast Stack / plan
     // execution process was spawned and then killed by the prior cleanup.
@@ -6081,23 +6159,9 @@ ${bundledPlaybook}`;
       // SSH session setup owns remote migrations and MCP synchronization.
       // Model turns must never trigger that network or filesystem work.
 
-      // Map thinking mode to effort levels (via maxThinkingTokens)
-      // The Claude Agent SDK uses maxThinkingTokens, which maps to Claude 4.6's effort parameter:
-      //   - off = undefined (no extended thinking) ~ effort: null
-      //   - thinking = medium effort ~ effort: "medium"
-      //   - ultrathink = high effort ~ effort: "high"
-      //
-      // NOTE: When the SDK adds support for output_config.effort, we can migrate to:
-      //   thinking: { type: "adaptive" }
-      //   output_config: { effort: "medium" | "high" }
-      //
-      // For now, we use token budgets that approximate effort levels:
-      //   - medium (thinking): 10,000 tokens
-      //   - high (ultrathink): 60,000-100,000 tokens (model-dependent)
-      //
-      // Legacy Opus models have a 64,000-token output limit; Opus 5 raises it to 128,000.
-      // Thinking tokens count toward that limit, so legacy manual-thinking paths retain
-      // their 60,000-token cap while adaptive Claude 5 models use the effort setting.
+      // Harness policy maps legacy thinking labels to native effort and adaptive
+      // thinking. Opus 5.5 and Fable cannot disable thinking; "off" selects low
+      // effort. Only older models use manual thinking-token budgets.
       // Model selection priority:
       // 1. Explicit model parameter (from UI selector)
       // Model resolution priority:
@@ -6457,6 +6521,9 @@ ${bundledPlaybook}`;
         policy: turnPolicy,
         permissionMode: autoBuildLeadPermissionMode,
       });
+      if (leadHarnessPolicy.workflow === 'manager-workers') {
+        autoOrchestrationContext += `\n\n${nativeManagerInstructions(leadHarnessPolicy.harness)}`;
+      }
       if (leadHarnessPolicy.effort) {
         thinkingMode = leadHarnessPolicy.effort;
       }
@@ -6517,8 +6584,7 @@ ${bundledPlaybook}`;
         for await (const event of openclawService.streamAsChat(
           sessionId,
           openClawMessage,
-          session.openclawConfig.gatewayUrl,
-          session.openclawConfig.gatewayPassword
+          session.openclawConfig,
         )) {
           yield event as StreamEvent;
         }
@@ -6672,8 +6738,13 @@ ${bundledPlaybook}`;
           }
         }
 
+        if (leadHarnessPolicy.workflow === 'manager-workers' && (session.sshConfig || !cursorApiKey || chatId)) {
+          throw new Error('Cursor Manager + workers requires a new local Cursor SDK session with a Cursor API key. SSH and existing CLI chats do not support this adapter. Choose Claude, Codex, OpenCode, or another workflow.');
+        }
         if (needsFreshChat) {
-          if (session.sshConfig) {
+          if (leadHarnessPolicy.workflow === 'manager-workers') {
+            // Leave chatId empty so the verified SDK path owns native agents.
+          } else if (session.sshConfig) {
             const remoteDir = session.worktreePath || session.sshConfig.remoteWorkdir || '~';
             chatId = await cursorCliService.createSshChat(session.sshConfig, remoteDir);
           } else {
@@ -7561,6 +7632,11 @@ ${bundledPlaybook}`;
         }
       }
 
+      if (session.managedJobId || jobRoomService.get(session.parentSessionId || session.id)) {
+        mcpServersConfig['build-job-room'] = this.getJobRoomMcpServer(sessionId);
+        console.log('[Claude Service] Shared Job Room MCP tools enabled');
+      }
+
       // Browser tools are still conditional for SSH sessions to avoid loading
       // browser automation when the session has never used the browser panel.
       const sessionHasBrowserHistory = session.sshConfig ? !!(session as any).lastBrowserUrl : true;
@@ -7954,6 +8030,7 @@ Begin by creating the task structure now.
           ...(!settings.foundryEnabled && !selectedModel.startsWith('custom:') && !selectedModel.includes('sonnet-5') && !selectedModel.includes('haiku-5') && !selectedModel.includes('fable-5') && !selectedModel.includes('opus-5') && !selectedModel.includes('opus-4-6') && !selectedModel.includes('sonnet-4-6')
             ? { betas: ['context-1m-2025-08-07' as const] }
             : {}),
+          ...(leadHarnessPolicy.workflow === 'manager-workers' ? { agents: claudeManagerAgents() } : {}),
           ...(claudePolicy?.thinking ? { thinking: claudePolicy.thinking } : {}),
           ...(claudePolicy?.effort ? { effort: claudePolicy.effort } : {}),
           ...(claudePolicy?.maxThinkingTokens ? { maxThinkingTokens: claudePolicy.maxThinkingTokens } : {}),
@@ -7973,6 +8050,7 @@ Begin by creating the task structure now.
                 supplementalConversationContext,
                 autoOrchestrationContext,
                 supplementalConversationContextLabel,
+                selectedModel,
               ),
               captainService.systemPromptFor(session, captainHasTools),
               captainSnapshotFallback,
@@ -8567,6 +8645,7 @@ Begin by creating the task structure now.
                     if (currentSession) {
                       this.sessionStore.set(`sessions.${sessionId}`, {
                         ...currentSession,
+                        projectName: preservedProjectName(currentSession),
                         name: storedSummary,
                         aiGeneratedName: storedSummary,
                         autoTitleGeneratedAt: new Date().toISOString(),
@@ -11754,6 +11833,24 @@ Begin by creating the task structure now.
     if (session?.isTeleported) {
       console.log('[Claude] Teleported session - no local transcript, will resume from remote:', sessionId);
       return [];
+    }
+
+    if (session?.sshConfig && session.remoteHarness === 'codex' && session.remoteNativeSessionId) {
+      const cachedHistory = () => {
+        const messages = this.messageCacheStore.get(sessionId) as ChatMessage[] || [];
+        return limit > 0 ? messages.slice(-limit) : messages;
+      };
+      try {
+        const content = await sshService.fetchRemoteCodexTranscript(sessionId, session.sshConfig,
+          codexService.getThreadId(sessionId) || session.remoteNativeSessionId, { full: limit <= 0 });
+        const messages = parseRemoteCodexHistory(content);
+        const limited = limit > 0 ? messages.slice(-limit) : messages;
+        if (limited.length) this.messageCacheStore.set(sessionId, limited);
+        return limited.length ? limited : cachedHistory();
+      } catch (error) {
+        console.warn('[Codex] Remote history unavailable:', error);
+        return cachedHistory();
+      }
     }
 
     // Get the stored SDK session ID for this session

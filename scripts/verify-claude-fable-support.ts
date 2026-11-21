@@ -13,6 +13,21 @@ const harnessPolicy = fs.readFileSync(path.join(root, 'src/main/services/harness
 
 assert.match(
   claudeService,
+  /\{ id: 'claude-fable-5-1', name: 'Fable 5\.1'/,
+  'Claude model picker must expose Claude Fable 5.1',
+);
+assert.match(
+  claudeService,
+  /FABLE_5_1_WRITING_PROMPT[\s\S]*?Avoid mannered prose:[\s\S]*?Prefer clarity and precision over displaying style/,
+  'Claude Fable 5.1 must receive explicit writing-density guidance',
+);
+assert.match(
+  claudeService,
+  /if \(selectedModel\.includes\('fable-5-1'\)\) \{[\s\S]*?FABLE_5_1_WRITING_PROMPT/,
+  'Fable 5.1 writing guidance must remain model-specific',
+);
+assert.match(
+  claudeService,
   /\{ id: 'claude-fable-5', name: 'Fable 5'/,
   'Claude model picker must expose Claude Fable 5',
 );
@@ -28,14 +43,14 @@ assert.match(
 );
 assert.match(
   claudeService,
-  /'claude-fable-5'[\s\S]{0,120}'claude-opus-4-6'/,
-  'Claude Fable 5 should be allowed wherever the newest Claude Code computer-use-capable models are allowed',
+  /'claude-fable-5-1'[\s\S]{0,120}'claude-fable-5'/,
+  'Claude Fable 5.1 should be allowed wherever the newest Claude Code computer-use-capable models are allowed',
 );
 
 assert.match(
   autoRouterService,
-  /function isFableModel\(model\?: string\): boolean \{[\s\S]*?claude-fable-5/,
-  'Auto Build must recognize Fable for explicit configured routing',
+  /function isFableModel\(model\?: string\): boolean \{[\s\S]*?claude-fable-5\(\?:-\\d\+\)\?/,
+  'Auto Build must recognize every Fable 5.x for explicit configured routing',
 );
 assert.match(
   autoRouterService,
@@ -57,6 +72,16 @@ assert.match(
   /allowFable \|\| !isFableModel\(model\)/,
   'Auto Build learned/model candidate lists must filter unconfigured Fable',
 );
+assert.match(
+  autoRouterService,
+  /function hasReasoningExtractionContext\(message: string, recentMessages\?: ChatMessage\[\]\)/,
+  'Auto Build must inspect carried conversation history for reasoning-extraction risk',
+);
+assert.match(
+  autoRouterService,
+  /function fableSafeLead\([\s\S]*?hasConfiguredCredentialForModel\(model, options\)/,
+  'Auto Build must route risky Fable context to a configured non-Fable model',
+);
 assert.doesNotMatch(
   autoRouterService,
   /candidates\.(?:push|unshift)\('claude-fable-5'/,
@@ -70,8 +95,18 @@ assert.match(
 
 assert.match(
   sessionStore,
+  /'claude-fable-5-1'/,
+  'Renderer fallback model handling must know about Claude Fable 5.1',
+);
+assert.match(
+  sessionStore,
   /'claude-fable-5'/,
   'Renderer fallback model handling must know about Claude Fable 5',
+);
+assert.match(
+  modelPricing,
+  /'claude-fable-5-1': \{ input: 10, output: 50, cacheRead: 0\.25, cacheWrite: 12\.50 \}/,
+  'Analytics pricing must know about Fable 5.1',
 );
 assert.match(
   modelPricing,
@@ -82,6 +117,11 @@ assert.match(
   modelPricing,
   /if \(normalized\.includes\('fable'\)\) return MODEL_PRICING\['claude-fable-5-2'\]/,
   'Analytics pricing fallback must recognize Fable aliases',
+);
+assert.match(
+  analyticsService,
+  /return 'claude-fable-5-1'/,
+  'Historical override inference must recognize user requests for Fable 5.1',
 );
 assert.match(
   analyticsService,

@@ -101,6 +101,11 @@ const EFFORT_LEVEL_CONFIG: Record<ThinkingMode, { label: string; color: string; 
     color: 'is-accent',
     description: 'Maximum capability',
   },
+  ultra: {
+    label: 'ULTRA',
+    color: 'text-pink-400',
+    description: 'Maximum reasoning with automatic task delegation',
+  },
 };
 
 // Icon per approval mode. The composer shows just the icon (tinted by mode
@@ -672,8 +677,9 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   const autoRouteScope = autoRouteDecision
     ? autoRouteDecision.categoryLabel || autoRouteDecision.categoryId || autoRouteDecision.tier
     : undefined;
+  const isManagerWorkersActive = isAutoRouteActive && autoRouteDecision?.orchestration?.mode === 'manager-workers';
   const modelButtonTitle = isSending && actualActiveModelLabel
-    ? `Using ${actualActiveModelLabel}${isAutoRouteActive && autoRouteDecision && autoRouteScope ? `. Auto Build scope: ${autoRouteDecision.domain && autoRouteDecision.domain !== 'general' ? `${autoRouteScope}:${autoRouteDecision.domain}` : autoRouteScope}` : ''}`
+    ? `Using ${actualActiveModelLabel}${isManagerWorkersActive ? ". Manager + workers" : ""}${isAutoRouteActive && autoRouteDecision && autoRouteScope ? `. Auto Build scope: ${autoRouteDecision.domain && autoRouteDecision.domain !== 'general' ? `${autoRouteScope}:${autoRouteDecision.domain}` : autoRouteScope}` : ''}`
     : `${currentModelInfo.description || selectedModelLabel} (click to change)`;
 
   // Load available models on mount
@@ -1173,7 +1179,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       if (itemType === 'codex') {
         // Switch to Codex model — messages route through Codex SDK in the same chat
         const { availableModels, setSelectedModel } = useSessionStore.getState();
-        const defaultCodexModel = availableModels.find((model) => model.id.startsWith('codex:'))?.id || 'codex:gpt-5.6-sol';
+        const defaultCodexModel = availableModels.find((model) => model.id.startsWith('codex:'))?.id || 'codex:gpt-6-sol';
         setSelectedModel(sessionId, defaultCodexModel);
         if (isInlineMode) {
           const beforeCommand = message.slice(0, commandStartIndex);
@@ -2319,7 +2325,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
             {showEffortDropdown && (
               <div className="build-composer-menu absolute bottom-full left-0 mb-2 z-50 min-w-60">
                 <div className="build-composer-menu-label">Effort</div>
-                {(['low', 'medium', 'high', 'xhigh', 'max'] as EffortLevel[]).map((level) => {
+                {(['low', 'medium', 'high', 'xhigh', 'max', ...(supportsEffortLevel(currentModel, 'ultra') ? ['ultra'] : [])] as EffortLevel[]).map((level) => {
                   const config = EFFORT_LEVEL_CONFIG[level];
                   const isDisabled = !supportsEffortLevel(currentModel, level);
 
@@ -2464,6 +2470,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
               ) : (
                 <span className="min-w-0 truncate">{isSending && actualActiveModelLabel ? actualActiveModelLabel : selectedModelLabel}</span>
               )}
+                {isManagerWorkersActive && <span className="shrink-0 text-[9px] text-accent-text">Manager + workers</span>}
                 <ChevronDown size={11} strokeWidth={2.4} className="flex-none text-fg-4" />
               </button>
             {showModelDropdown && (() => {

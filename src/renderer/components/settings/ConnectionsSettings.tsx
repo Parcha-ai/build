@@ -289,7 +289,7 @@ function RomaSection() {
       {confirmDisconnect && (
         <ConfirmDialog
           title="Disconnect Roma?"
-          body={<>Build signs out of Roma and goes back to its local to-do list. Your tasks stay in Roma.</>}
+          body={<>Build signs out of Roma and goes back to your Linear issues. Your tasks stay in Roma.</>}
           confirmLabel="Disconnect"
           danger
           onCancel={() => setConfirmDisconnect(false)}

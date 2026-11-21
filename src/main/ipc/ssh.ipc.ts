@@ -1,3 +1,4 @@
+import { sessionService } from './session.ipc';
 import { IpcMain, BrowserWindow } from 'electron';
 import { v4 as uuid } from 'uuid';
 import Store from 'electron-store';
@@ -18,6 +19,9 @@ import {
   sendSetupProgress,
   type SshSessionInput,
 } from '../services/session-factory';
+import { normalizeRemoteWorkdir } from '../../shared/utils/remote-workdir';
+import type { RemoteProfile } from '../../shared/types';
+import { migrateRemoteProfiles, sanitizeRemoteProfile } from '../services/remote-profiles';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const sessionStore: any = new CachedStore({ name: getSessionStoreName() });
@@ -210,6 +214,34 @@ export function registerSSHHandlers(ipcMain: IpcMain): void {
 
   const normalizeHostKey = (host: string) => host.trim().toLowerCase();
 
+  // Existence, including an empty list, marks migration complete. Deleting a
+  // profile must not resurrect it from the legacy last-used configuration.
+  const readRemotes = (): RemoteProfile[] => {
+    const saved = settingsStore.get('remoteProfiles') as RemoteProfile[] | undefined;
+    if (Array.isArray(saved)) return saved;
+    const migrated = migrateRemoteProfiles(
+      settingsStore.get('sshConfigsByHost') as Record<string, SavedSSHConfig> | undefined,
+      settingsStore.get('lastSSHConfig') as SavedSSHConfig | undefined,
+    );
+    settingsStore.set('remoteProfiles', migrated);
+    return migrated;
+  };
+  ipcMain.handle(IPC_CHANNELS.SSH_LIST_REMOTES, async () => readRemotes());
+  ipcMain.handle(IPC_CHANNELS.SSH_SAVE_REMOTE, async (_event, value: Partial<RemoteProfile>) => {
+    if (!value || typeof value !== 'object') throw new Error('Invalid remote settings.');
+    const remotes = readRemotes();
+    if (value.id && !remotes.some(remote => remote.id === value.id)) throw new Error('This remote was removed. Reload Settings before editing it.');
+    const remote = sanitizeRemoteProfile(value, value.id || uuid());
+    settingsStore.set('remoteProfiles', [...remotes.filter(item => item.id !== remote.id), remote]);
+    void sessionService.refreshRemoteSessions(true);
+    return remote;
+  });
+  ipcMain.handle(IPC_CHANNELS.SSH_DELETE_REMOTE, async (_event, id: string) => {
+    if (typeof id !== 'string' || !id) throw new Error('Invalid remote identifier.');
+    settingsStore.set('remoteProfiles', readRemotes().filter(remote => remote.id !== id));
+    void sessionService.refreshRemoteSessions(true);
+  });
+
   /**
    * Get the last-used SSH configuration for a specific host.
    * Falls back to lastSSHConfig so pre-existing saves migrate transparently.
@@ -370,6 +402,7 @@ export function registerSSHHandlers(ipcMain: IpcMain): void {
         const newSession: Session = {
           id: newSessionId,
           name: `${data.destinationConfig.host}:${folderPath}`,
+          projectName: sourceSession.projectName || `${data.destinationConfig.host}:${folderPath}`,
           repoPath: finalWorkdir,
           worktreePath: finalWorkdir,
           branch: sourceSession.branch || 'main',
@@ -697,6 +730,7 @@ export function registerSSHHandlers(ipcMain: IpcMain): void {
         const newSession: Session = {
           id: newSessionId,
           name: config.sessionName,
+          projectName: config.sessionName,
           repoPath: config.localRepoPath,
           worktreePath: worktreePath,
           branch: targetBranch,

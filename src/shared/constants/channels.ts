@@ -240,6 +240,9 @@ export const IPC_CHANNELS = {
   SSH_GET_SAVED_CONFIG: 'ssh:get-saved-config',
   SSH_GET_HOST_CONFIG: 'ssh:get-host-config',
   SSH_SAVE_CONFIG: 'ssh:save-config',
+  SSH_LIST_REMOTES: 'ssh:list-remotes',
+  SSH_SAVE_REMOTE: 'ssh:save-remote',
+  SSH_DELETE_REMOTE: 'ssh:delete-remote',
   SSH_SETUP_PROGRESS: 'ssh:setup-progress',
   SSH_CHECK_CONNECTION: 'ssh:check-connection',
   SSH_TELEPORT_SESSION: 'ssh:teleport-session',
@@ -328,6 +331,38 @@ export const IPC_CHANNELS = {
 
   // OpenClaw channels
   OPENCLAW_CREATE_SESSION: 'openclaw:create-session',
+
+  // Managed multi-agent sessions / shared Job Room
+  JOB_ROOM_GET: 'job-room:get',
+  JOB_ROOM_CREATE: 'job-room:create',
+  JOB_ROOM_UPDATE: 'job-room:update',
+  JOB_ROOM_POST: 'job-room:post',
+  JOB_ROOM_CHANGED: 'job-room:changed',
+
+  // Shared remote task backend (Linear is canonical)
+  TASKS_CONFIGURE: 'tasks:configure',
+  TASKS_DISCONNECT: 'tasks:disconnect',
+  TASKS_LIST: 'tasks:list',
+  TASKS_CREATE: 'tasks:create',
+  TASKS_UPDATE: 'tasks:update',
+  TASKS_REORDER: 'tasks:reorder',
+  TASKS_ARCHIVE: 'tasks:archive',
+  TASKS_CREATE_STEP: 'tasks:create-step',
+  TASKS_TOGGLE_STEP: 'tasks:toggle-step',
+  TASKS_DELETE_STEP: 'tasks:delete-step',
+  TASKS_CHANGED: 'tasks:changed',
+
+  CALENDAR_CONNECT: 'calendar:connect',
+  CALENDAR_DISCONNECT: 'calendar:disconnect',
+  CALENDAR_STATUS: 'calendar:status',
+  CALENDAR_LIST_EVENTS: 'calendar:list-events',
+  CALENDAR_CREATE_EVENT: 'calendar:create-event',
+  CALENDAR_UPDATE_EVENT: 'calendar:update-event',
+  CALENDAR_CHANGED: 'calendar:changed',
+  POMODORO_STATE: 'pomodoro:state',
+  POMODORO_SUBMIT_PLAN: 'pomodoro:submit-plan',
+  POMODORO_PREVIEW: 'pomodoro:preview',
+  POMODORO_CHANGED: 'pomodoro:changed',
 
   // Codex channels (second opinion / direct invocation)
   CODEX_RUN: 'codex:run',

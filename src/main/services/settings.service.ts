@@ -52,6 +52,12 @@ export NODE_ENV=development
   eveningPlanningLockEnabled: true,
   eveningPlanningLockTime: '22:30',
   eveningPlanningCalendarUrl: 'https://calendar.google.com/calendar/u/0/r',
+  linearTasksEnabled: false,
+  linearApiKey: '',
+  linearTeam: '',
+  googleCalendarEnabled: false,
+  googleCalendarClientId: '',
+  googleCalendarClientSecret: '',
 };
 
 export class SettingsService {

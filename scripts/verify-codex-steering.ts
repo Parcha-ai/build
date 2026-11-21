@@ -32,6 +32,7 @@ async function verifyProtocolAcknowledgement(): Promise<void> {
   });
 
   const connection = new CodexAppServerConnection(clientInput, serverOutput);
+  assert.strictEqual(connection.isOpen(), true);
   await connection.initialize();
   serverOutput.write('remote startup diagnostic\n');
   await new Promise<void>((resolve) => setImmediate(resolve));
@@ -46,6 +47,7 @@ async function verifyProtocolAcknowledgement(): Promise<void> {
   assert.ok(requests.some((request) => request.method === 'initialized'));
   connection.endInput();
   connection.dispose();
+  assert.strictEqual(connection.isOpen(), false);
   reader.close();
 }
 
@@ -100,6 +102,7 @@ function verifyWiringAndCopy(): void {
   const claudeIpc = fs.readFileSync(path.join(root, 'src/main/ipc/claude.ipc.ts'), 'utf8');
   const messageList = fs.readFileSync(path.join(root, 'src/renderer/components/chat/MessageList.tsx'), 'utf8');
   const queuePanel = fs.readFileSync(path.join(root, 'src/renderer/components/chat/MessageQueuePanel.tsx'), 'utf8');
+  const sessionStore = fs.readFileSync(path.join(root, 'src/renderer/stores/session.store.ts'), 'utf8');
 
   assert.ok(codexService.includes("connection.request('turn/steer'"));
   assert.ok(codexService.includes('preparedNativeThread?.persistThread\n      ? this.spawnCodexAppServer'));
@@ -107,9 +110,16 @@ function verifyWiringAndCopy(): void {
   assert.ok(claudeService.includes('return codexService.steer(sessionId, message, attachments);'));
   assert.ok(codexService.includes("const args = ['app-server'];"));
   assert.ok(!codexService.includes("const args = ['app-server', '--stdio'];"));
+  assert.ok(codexService.includes('private idleAppServers: Map<string, ActiveCodexAppServer>'));
+  assert.ok(codexService.includes("Reusing warm ${sshConfig ? 'SSH ' : ''}app-server"));
+  assert.ok(codexService.includes("Keeping ${sshConfig ? 'SSH ' : ''}app-server warm"));
+  assert.ok(codexService.includes('Set terminal state before yielding'));
+  assert.ok(codexService.includes('[Codex Latency] turn accepted'));
+  assert.ok(codexService.includes('[Codex Latency] first model event'));
   assert.ok(messageList.includes('Will steer current response'));
   assert.ok(queuePanel.includes("queueWillSteer ? 'Steering' : 'Queue'"));
   assert.ok(!queuePanel.includes('queue.length === 0 || (isProcessingQueue && isStreaming)'));
+  assert.ok(sessionStore.includes('if (!wasAlreadyStreaming) {\n      state.setStreaming(sessionId, true);'));
   assert.ok(codexService.includes("if (event.type === 'error') {\n          pendingAppServerError"));
   assert.ok(codexService.includes('terminalFailure: true'));
   assert.ok(codexService.includes('getCodexAppServerMessageTurnId(message)'));

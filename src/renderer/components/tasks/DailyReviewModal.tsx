@@ -9,12 +9,14 @@ import {
   ClipboardList,
   Clock,
   GripVertical,
+  RefreshCw,
   Plus,
   Target,
   X,
 } from 'lucide-react';
 import { useTaskStore } from '../../stores/task.store';
 import type { FocusTask } from '../../../shared/types';
+import { getLinearFocusGroupLabel } from '../../../shared/utils/linear-focus';
 
 interface DailyReviewModalProps {
   onDismiss: () => void;
@@ -40,7 +42,6 @@ const steps: Array<{ id: ReviewStep; label: string }> = [
   { id: 'commit', label: 'Commit' },
 ];
 
-const staleTaskDays = 7;
 const calendarHours = Array.from({ length: 14 }, (_, index) => index + 7);
 
 const formatLocalDate = (date: Date) => {
@@ -54,12 +55,6 @@ const tomorrowDate = () => {
   const date = new Date();
   date.setDate(date.getDate() + 1);
   return formatLocalDate(date);
-};
-
-const getAgeDays = (task: FocusTask) => {
-  const created = new Date(task.createdAt).getTime();
-  if (!Number.isFinite(created)) return 0;
-  return Math.floor((Date.now() - created) / 86400000);
 };
 
 const cleanBrainDumpLine = (line: string) => {
@@ -82,12 +77,26 @@ export default function DailyReviewModal({
     tasks,
     isLoaded,
     loadTasks,
+    remoteConfigured: linearConfigured,
+    remoteError: linearError,
+    romaSyncError,
+    provider,
+    isSyncing,
     addTask,
     updateTask,
     deleteTask,
     setTasks,
   } = useTaskStore();
+  // Roma-backed to-dos are always writable; Linear needs a verified key.
+  const isRoma = provider === 'roma';
+  const remoteConfigured = isRoma || linearConfigured;
+  const remoteError = isRoma ? romaSyncError : linearError;
 
+  const [actionError, setActionError] = useState<string | null>(null);
+  const runAction = useCallback((action: () => Promise<unknown>) => {
+    setActionError(null);
+    void action().catch(error => setActionError(error instanceof Error ? error.message : String(error)));
+  }, []);
   const [stepIndex, setStepIndex] = useState(0);
   const [brainDump, setBrainDump] = useState('');
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -129,14 +138,22 @@ export default function DailyReviewModal({
   const formattedRemaining = `${String(Math.floor(remainingSeconds / 60)).padStart(2, '0')}:${String(remainingSeconds % 60).padStart(2, '0')}`;
 
   useEffect(() => {
-    if (!isLoaded) {
-      loadTasks();
-    }
-  }, [isLoaded, loadTasks]);
+    runAction(loadTasks);
+  }, [loadTasks, runAction]);
 
   const sortedTasks = useMemo(() => [...tasks].sort((a, b) => a.order - b.order), [tasks]);
   const openTasks = useMemo(() => sortedTasks.filter((task) => task.status !== 'done'), [sortedTasks]);
   const completedTasks = useMemo(() => sortedTasks.filter((task) => task.status === 'done'), [sortedTasks]);
+  const followsLinearFocus = openTasks.some(task => Boolean(task.externalFocusGroup));
+  useEffect(() => {
+    if (!isLoaded || isSyncing || remoteError || !remoteConfigured) return;
+    const current = new Map(openTasks.map(task => [task.id, task]));
+    setCalendarEvents(events => {
+      const next = events.filter(event => current.has(event.taskId)).map(event => ({ ...event, title: current.get(event.taskId)!.title }));
+      return JSON.stringify(next) === JSON.stringify(events) ? events : next;
+    });
+    setCalendarTaskToPlaceId(id => id && current.has(id) ? id : null);
+  }, [openTasks, isLoaded, isSyncing, remoteError, remoteConfigured]);
   const currentStep = steps[stepIndex].id;
   const topTask = openTasks[0];
 
@@ -150,14 +167,13 @@ export default function DailyReviewModal({
       .map(cleanBrainDumpLine)
       .find(Boolean);
   }, [brainDump, newTaskTitle]);
-  const canContinue =
-    currentStep === 'plan' ? hasOpenTasks || hasDraftTasks :
-    hasOpenTasks;
+  const canContinue = remoteConfigured && !isSyncing && !remoteError && (
+    currentStep === 'plan' ? hasOpenTasks || hasDraftTasks : hasOpenTasks);
 
   const clearCompletedTasks = useCallback(async () => {
     const remaining = sortedTasks.filter((task) => task.status !== 'done');
     await setTasks(remaining);
-  }, [setTasks, sortedTasks]);
+  }, [setTasks, sortedTasks, followsLinearFocus]);
 
   const handleMarkDone = useCallback(async (taskId: string) => {
     await updateTask(taskId, { status: 'done', completedAt: new Date().toISOString() });
@@ -183,25 +199,24 @@ export default function DailyReviewModal({
   const handleAddTaskKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      void handleAddTask();
+      runAction(() => handleAddTask());
     } else if (e.key === 'Escape') {
       setNewTaskTitle('');
     }
-  }, [handleAddTask]);
+  }, [handleAddTask, runAction]);
 
   const commitTaskTitleDraft = useCallback(async (task: FocusTask) => {
     const draft = taskTitleDrafts[task.id];
     if (draft === undefined) return;
 
     const trimmed = draft.trim();
+    if (trimmed && trimmed !== task.title) await updateTask(task.id, { title: trimmed });
     setTaskTitleDrafts((prev) => {
       const next = { ...prev };
       delete next[task.id];
       return next;
     });
 
-    if (!trimmed || trimmed === task.title) return;
-    await updateTask(task.id, { title: trimmed });
   }, [taskTitleDrafts, updateTask]);
 
   const cancelTaskTitleDraft = useCallback((taskId: string) => {
@@ -238,6 +253,7 @@ export default function DailyReviewModal({
   }, [addTask, brainDump]);
 
   const moveTask = useCallback(async (taskId: string, direction: -1 | 1) => {
+    if (followsLinearFocus) return;
     const currentOpen = sortedTasks.filter((task) => task.status !== 'done');
     const done = sortedTasks.filter((task) => task.status === 'done');
     const index = currentOpen.findIndex((task) => task.id === taskId);
@@ -248,11 +264,10 @@ export default function DailyReviewModal({
     const [moved] = reorderedOpen.splice(index, 1);
     reorderedOpen.splice(targetIndex, 0, moved);
     await setTasks([...reorderedOpen, ...done]);
-  }, [setTasks, sortedTasks]);
+  }, [setTasks, sortedTasks, followsLinearFocus]);
 
   const reorderOpenTasks = useCallback(async (fromTaskId: string, toTaskId: string) => {
-    if (fromTaskId === toTaskId) return;
-
+    if (followsLinearFocus || fromTaskId === toTaskId) return;
     const currentOpen = sortedTasks.filter((task) => task.status !== 'done');
     const done = sortedTasks.filter((task) => task.status === 'done');
     const fromIndex = currentOpen.findIndex((task) => task.id === fromTaskId);
@@ -263,23 +278,24 @@ export default function DailyReviewModal({
     const [moved] = reorderedOpen.splice(fromIndex, 1);
     reorderedOpen.splice(toIndex, 0, moved);
     await setTasks([...reorderedOpen, ...done]);
-  }, [setTasks, sortedTasks]);
+  }, [setTasks, sortedTasks, followsLinearFocus]);
 
   const handleDragStart = useCallback((e: React.DragEvent, taskId: string) => {
     setDraggedTaskId(taskId);
     setDragOverTaskId(null);
     // The same gesture can reorder a task (move) or place a copy on the
     // calendar timeline. Advertising both operations keeps native drops valid.
-    e.dataTransfer.effectAllowed = 'copyMove';
+    e.dataTransfer.effectAllowed = followsLinearFocus ? 'copy' : 'copyMove';
     e.dataTransfer.setData('text/plain', taskId);
     e.dataTransfer.setData('application/x-build-task-id', taskId);
-  }, []);
+  }, [followsLinearFocus]);
 
   const handleDragOver = useCallback((e: React.DragEvent, taskId: string) => {
+    if (followsLinearFocus) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     setDragOverTaskId(taskId);
-  }, []);
+  }, [followsLinearFocus]);
 
   const handleDragEnd = useCallback(() => {
     setDraggedTaskId(null);
@@ -374,8 +390,8 @@ export default function DailyReviewModal({
     setDraggedTaskId(null);
     setDragOverTaskId(null);
     if (!sourceTaskId) return;
-    void reorderOpenTasks(sourceTaskId, targetTaskId);
-  }, [draggedTaskId, reorderOpenTasks]);
+    runAction(() => reorderOpenTasks(sourceTaskId, targetTaskId));
+  }, [draggedTaskId, reorderOpenTasks, runAction]);
 
   const saveIntentAndDismiss = useCallback((requireTask = true, fallbackTopTaskTitle?: string) => {
     if (requireTask && !topTask) return;
@@ -411,8 +427,10 @@ export default function DailyReviewModal({
 
   const handleFinish = useCallback(async () => {
     if (!topTask || !canContinue) return;
-    if (calendarEvents.length > 0) {
-      await onOpenCalendarEvents?.(calendarEvents);
+    const current = new Map(useTaskStore.getState().tasks.filter(task => task.status !== 'done').map(task => [task.id, task]));
+    const validEvents = calendarEvents.filter(event => current.has(event.taskId)).map(event => ({ ...event, title: current.get(event.taskId)!.title }));
+    if (validEvents.length > 0) {
+      await onOpenCalendarEvents?.(validEvents);
     }
     saveIntentAndDismiss();
   }, [calendarEvents, canContinue, onOpenCalendarEvents, saveIntentAndDismiss, topTask]);
@@ -438,14 +456,14 @@ export default function DailyReviewModal({
       event.preventDefault();
       event.stopPropagation();
       if (currentStep === 'plan' && canContinue) {
-        void goNext();
+        runAction(() => goNext());
       } else if (currentStep === 'commit' && canContinue) {
-        void handleFinish();
+        runAction(() => handleFinish());
       }
     };
     window.addEventListener('keydown', handlePlanningShortcut, true);
     return () => window.removeEventListener('keydown', handlePlanningShortcut, true);
-  }, [canContinue, currentStep, goNext, handleFinish, lockMode, sessionStartedAt]);
+  }, [canContinue, currentStep, goNext, handleFinish, lockMode, sessionStartedAt, runAction]);
 
   const renderTaskTitleInput = useCallback((task: FocusTask, className = '') => (
     <input
@@ -454,12 +472,12 @@ export default function DailyReviewModal({
         const value = e.target.value;
         setTaskTitleDrafts((prev) => ({ ...prev, [task.id]: value }));
       }}
-      onBlur={() => void commitTaskTitleDraft(task)}
+      onBlur={() => runAction(() => commitTaskTitleDraft(task))}
       onKeyDown={(e) => handleTaskTitleKeyDown(e, task)}
       onMouseDown={(e) => e.stopPropagation()}
       className={`w-full min-w-0 bg-transparent border-b border-transparent px-0 py-0.5 text-left focus:outline-none focus:border-accent/60 ${className}`}
     />
-  ), [commitTaskTitleDraft, handleTaskTitleKeyDown, taskTitleDrafts]);
+  ), [commitTaskTitleDraft, handleTaskTitleKeyDown, taskTitleDrafts, runAction]);
 
   const addTaskControl = (
     <div className="flex items-center gap-2 bg-ink-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] px-3 py-1.5 focus-within:ring-1 focus-within:ring-accent/50">
@@ -472,7 +490,7 @@ export default function DailyReviewModal({
         className="flex-1 min-w-0 bg-transparent text-[13px] text-fg placeholder:text-fg-5 focus:outline-none"
       />
       <button
-        onClick={() => void handleAddTask()}
+        onClick={() => runAction(() => handleAddTask())}
         disabled={!newTaskTitle.trim()}
         className="h-7 px-3 text-[12.5px] text-fg-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] hover:bg-claude-surface-hover disabled:opacity-40"
       >
@@ -499,14 +517,14 @@ export default function DailyReviewModal({
               {renderTaskTitleInput(task, 'text-[13px] text-fg-2')}
             </div>
             <button
-              onClick={() => handleMarkDone(task.id)}
+              onClick={() => runAction(() => handleMarkDone(task.id))}
               className="p-1 text-diff-add shadow-[inset_0_0_0_1px_rgba(63,185,80,0.35)] hover:bg-diff-add/10"
               title="Mark done"
             >
               <Check size={13} />
             </button>
             <button
-              onClick={() => handleDeleteTask(task.id)}
+              onClick={() => runAction(() => handleDeleteTask(task.id))}
               className="p-1 text-diff-del shadow-[inset_0_0_0_1px_rgba(248,81,73,0.45)] hover:bg-diff-del/10"
               title="Drop task"
             >
@@ -595,6 +613,13 @@ export default function DailyReviewModal({
         </div>
 
         <div className="flex-1 overflow-y-auto p-6">
+          <div className="mb-4 flex items-center gap-3 border border-claude-border px-3 py-2 text-xs" role="status">
+            <span className="flex-1 text-claude-text-secondary">
+              {isRoma ? ((remoteError || actionError) ? 'Could not sync this change with Roma.' : 'To-dos from Roma') : isSyncing ? 'Refreshing Linear issues…' : (remoteError || actionError) ? 'Could not sync this change. The last fetched issues may be out of date.' : remoteConfigured ? 'Assigned issues from Linear · order follows My Issues' : 'Connect Linear in Settings to plan your assigned issues.'}
+            </span>
+            <button onClick={() => runAction(loadTasks)} disabled={isSyncing} className="flex items-center gap-1 text-accent-text disabled:opacity-40"><RefreshCw size={12} className={isSyncing ? 'animate-spin' : ''} />{remoteError ? 'Retry' : 'Refresh'}</button>
+          </div>
+          {(remoteError || actionError) && <p role="alert" className="mb-3 text-xs text-red-300">{remoteError || actionError}</p>}
           {currentStep === 'plan' && (
             <div className="grid grid-cols-1 lg:grid-cols-[minmax(260px,0.75fr)_minmax(360px,1.25fr)] gap-4">
               <div className="space-y-4">
@@ -616,7 +641,7 @@ export default function DailyReviewModal({
                       {openTasks.length} open
                     </span>
                     <button
-                      onClick={addBrainDumpTasks}
+                      onClick={() => runAction(addBrainDumpTasks)}
                       disabled={!brainDump.trim()}
                       className="h-8 px-3 text-fg-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] hover:bg-claude-surface-hover text-[13px] disabled:opacity-40"
                     >
@@ -634,7 +659,7 @@ export default function DailyReviewModal({
                   </div>
                   {completedTasks.length > 0 && (
                     <button
-                      onClick={clearCompletedTasks}
+                      onClick={() => runAction(clearCompletedTasks)}
                       className="h-7 px-2 text-[12px] text-diff-del shadow-[inset_0_0_0_1px_rgba(248,81,73,0.45)] hover:bg-diff-del/10"
                     >
                       Clear completed
@@ -654,7 +679,7 @@ export default function DailyReviewModal({
                           {renderTaskTitleInput(task, 'text-[13px] text-fg-5 line-through')}
                         </div>
                         <button
-                          onClick={() => deleteTask(task.id)}
+                          onClick={() => runAction(() => deleteTask(task.id))}
                           className="text-fg-4 hover:text-diff-del"
                           title="Clear completed task"
                         >
@@ -672,7 +697,7 @@ export default function DailyReviewModal({
                   <AlertTriangle size={15} className="text-amber" />
                   <h3 className="text-[13px] font-semibold tracking-tight text-fg">Restack</h3>
                   <span className="text-[12px] text-fg-4">
-                    drag, edit, done, or drop only if needed
+                    {followsLinearFocus ? 'Order follows Linear My Issues' : 'drag, edit, done, or drop only if needed'}
                   </span>
                 </div>
                 <div
@@ -784,8 +809,7 @@ export default function DailyReviewModal({
                     </p>
                   ) : (
                     openTasks.map((task, index) => {
-                      const ageDays = getAgeDays(task);
-                      const isStale = ageDays >= staleTaskDays;
+                      const groupHeading = task.externalFocusGroup && task.externalFocusGroup !== openTasks[index - 1]?.externalFocusGroup ? task.externalFocusGroup : null;
                       return (
                         <div
                           key={task.id}
@@ -800,6 +824,7 @@ export default function DailyReviewModal({
                             draggedTaskId === task.id ? 'opacity-45' : ''
                           }`}
                         >
+                          {groupHeading && <div className="w-full text-xs font-semibold capitalize text-accent-text">{getLinearFocusGroupLabel(task)}</div>}
                           <div
                             draggable
                             onDragStart={(e) => handleDragStart(e, task.id)}
@@ -814,7 +839,7 @@ export default function DailyReviewModal({
                               setDragOverTaskId(null);
                             }}
                             className="mt-1 cursor-grab text-fg-5 group-hover:text-fg-2 flex-shrink-0"
-                            title="Drag to reorder"
+                            title={followsLinearFocus ? "Drag to calendar · order follows Linear My Issues" : "Drag to reorder or schedule"}
                           >
                             <GripVertical size={14} />
                           </div>
@@ -825,11 +850,10 @@ export default function DailyReviewModal({
                           </div>
                           <div className="flex-1 min-w-[220px]">
                             {renderTaskTitleInput(task, 'text-[13px] text-fg-2')}
-                            <div className={`text-[11.5px] mt-1 ${isStale ? 'text-amber' : 'text-fg-4'}`}>
-                              {ageDays === 0 ? 'created today' : `${ageDays} day${ageDays === 1 ? '' : 's'} old`}
-                              {isStale ? ' - stale' : ''}
-                              {index === 0 ? ' - start here' : ''}
+                            <div className="text-[11.5px] mt-1 text-fg-4">
+                              {[task.externalIdentifier, task.externalStateName, task.externalPriorityLabel, task.externalCycleName].filter(Boolean).join(' · ')}
                             </div>
+                            {task.externalParent && <div className="text-[11.5px] mt-1 text-fg-4">{task.externalParent.identifier} · {task.externalParent.title}</div>}
                           </div>
                           <div className="flex flex-wrap items-center justify-end gap-1 flex-shrink-0">
                             <button
@@ -850,29 +874,29 @@ export default function DailyReviewModal({
                                 : calendarEvents.some((event) => event.taskId === task.id) ? 'Move' : 'Schedule'}
                             </button>
                             <button
-                              onClick={() => moveTask(task.id, -1)}
-                              disabled={index === 0}
+                              onClick={() => runAction(() => moveTask(task.id, -1))}
+                              disabled={followsLinearFocus || index === 0}
                               className="p-1 text-fg-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] hover:bg-claude-surface-hover hover:text-fg disabled:opacity-25"
                               title="Move up"
                             >
                               <ArrowUp size={13} />
                             </button>
                             <button
-                              onClick={() => moveTask(task.id, 1)}
-                              disabled={index === openTasks.length - 1}
+                              onClick={() => runAction(() => moveTask(task.id, 1))}
+                              disabled={followsLinearFocus || index === openTasks.length - 1}
                               className="p-1 text-fg-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] hover:bg-claude-surface-hover hover:text-fg disabled:opacity-25"
                               title="Move down"
                             >
                               <ArrowDown size={13} />
                             </button>
                             <button
-                              onClick={() => handleMarkDone(task.id)}
+                              onClick={() => runAction(() => handleMarkDone(task.id))}
                               className="h-7 px-2 text-[12px] text-diff-add shadow-[inset_0_0_0_1px_rgba(63,185,80,0.35)] hover:bg-diff-add/10"
                             >
                               Done
                             </button>
                             <button
-                              onClick={() => handleDeleteTask(task.id)}
+                              onClick={() => runAction(() => handleDeleteTask(task.id))}
                               className="h-7 px-2 text-[12px] text-diff-del shadow-[inset_0_0_0_1px_rgba(248,81,73,0.45)] hover:bg-diff-del/10"
                             >
                               Drop
@@ -947,7 +971,7 @@ export default function DailyReviewModal({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={goNext}
+                onClick={() => runAction(goNext)}
                 disabled={!canContinue}
                 className="h-8 px-4 text-[13px] text-fg-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] hover:bg-claude-surface-hover disabled:opacity-40"
               >
@@ -955,7 +979,7 @@ export default function DailyReviewModal({
               </button>
               {!lockMode && (
                 <button
-                  onClick={() => void handleAcceptCurrentStack()}
+                  onClick={() => runAction(() => handleAcceptCurrentStack())}
                   disabled={!canContinue}
                   className="h-8 px-5 bg-fg text-ink-0 text-[13px] font-semibold hover:bg-white disabled:opacity-40"
                 >
@@ -966,7 +990,7 @@ export default function DailyReviewModal({
           ) : (
             <button
               type="button"
-              onClick={handleFinish}
+              onClick={() => runAction(handleFinish)}
               disabled={!canContinue}
               className="h-8 px-5 bg-fg text-ink-0 text-[13px] font-semibold hover:bg-white disabled:opacity-40"
             >

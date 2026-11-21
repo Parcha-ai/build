@@ -360,6 +360,7 @@ async function createChatInProject(opts: CreateChatInProjectOptions): Promise<Se
       ...(runMode === 'worktree' ? { worktreeBranchPrefix: 'build/' } : {}),
       machineId: machine.id,
       projectId: project.id,
+      projectName: project.name,
       model,
       ...(isCaptain ? { role: 'captain' as const } : {}),
     });
@@ -383,6 +384,7 @@ async function createChatInProject(opts: CreateChatInProjectOptions): Promise<Se
       sshConfig,
       machineId: machine.id,
       projectId: project.id,
+      projectName: project.name,
       model,
       ...(isCaptain ? { role: 'captain' as const } : {}),
       preserveName: true,

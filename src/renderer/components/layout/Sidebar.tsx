@@ -5,12 +5,12 @@ import SessionList from '../session/SessionList';
 import AgentSidebarContent from '../agent-view/AgentSidebarContent';
 import TaskList from '../tasks/TaskList';
 import NewSessionDialog from '../session/NewSessionDialog';
-import { LogOut, GripVertical, LayoutGrid, Users, BarChart3, SlidersHorizontal, SquarePen, Search, KanbanSquare } from 'lucide-react';
+import { LogOut, GripVertical, LayoutGrid, Users, BarChart3, SlidersHorizontal, SquarePen, Search, KanbanSquare, ListTodo } from 'lucide-react';
 import { useEditorStore } from '../../stores/editor.store';
 
 export default function Sidebar() {
   const { logout, user } = useAuthStore();
-  const { sidebarWidth, setSidebarWidth, isCommandCenterActive, toggleCommandCenter, isAgentViewActive, toggleAgentView, isAnalyticsPanelOpen, toggleAnalyticsPanel, isNewSessionDialogOpen, setNewSessionDialogOpen } = useUIStore();
+  const { sidebarWidth, setSidebarWidth, isCommandCenterActive, toggleCommandCenter, isAgentViewActive, toggleAgentView, isTasksViewActive, toggleTasksView, isAnalyticsPanelOpen, toggleAnalyticsPanel, isNewSessionDialogOpen, newSessionDialogInitialStep, setNewSessionDialogOpen } = useUIStore();
   const openSettings = useUIStore((s) => s.openSettings);
   const isFactoryActive = useUIStore((s) => s.isFactoryActive);
   const toggleFactory = useUIStore((s) => s.toggleFactory);
@@ -70,10 +70,10 @@ export default function Sidebar() {
     }`;
 
   return (
-    <div className="flex">
+    <div className="flex flex-none">
       <div
-        className="flex flex-col bg-ink-0 font-sans"
-        style={{ width: sidebarWidth }}
+        className="flex flex-none flex-col overflow-hidden bg-ink-0 font-sans"
+        style={{ width: sidebarWidth, minWidth: sidebarWidth, maxWidth: sidebarWidth }}
       >
       {/* New session + primary nav */}
       <div className="px-2.5 pt-3 flex flex-col">
@@ -103,6 +103,14 @@ export default function Sidebar() {
         )}
 
         <div className={`flex flex-col gap-px ${!isAgentViewActive ? 'mt-3' : ''}`}>
+          <button
+            onClick={toggleTasksView}
+            className={navRowClass(isTasksViewActive)}
+            title="Tasks workspace"
+          >
+            <ListTodo size={15} strokeWidth={1.8} className={isTasksViewActive ? 'text-accent' : ''} />
+            <span className="flex-1">Tasks</span>
+          </button>
           <button
             onClick={toggleCommandCenter}
             className={navRowClass(isCommandCenterActive)}
@@ -146,7 +154,7 @@ export default function Sidebar() {
 
       {/* Task List (Today block) */}
       <div className="px-2.5 mt-4">
-        <TaskList />
+        <TaskList mode="snapshot" />
       </div>
 
       {/* Section header — only in agent view (session list carries its own group labels) */}
@@ -203,6 +211,7 @@ export default function Sidebar() {
       {/* New Session Dialog */}
       <NewSessionDialog
         isOpen={isNewSessionDialogOpen}
+        initialStep={newSessionDialogInitialStep}
         onClose={() => setNewSessionDialogOpen(false)}
       />
       </div>

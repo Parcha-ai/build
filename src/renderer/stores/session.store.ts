@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { normalizeEffortForModel } from '../../shared/utils/model-effort';
 import type { Session, ChatMessage, ToolCall, ContentBlock, PermissionRequest, PermissionResponse, QuestionRequest, QuestionResponse, SetupProgressEvent, CompactionStatus, PlanApprovalRequest, PlanApprovalResponse, GStackMode, Harness, TaskTier } from '../../shared/types';
 import { AGENT_COLORS } from '../../shared/types';
 import { normalizeToolCall } from '../../shared/utils/tool-call-transformer';
@@ -8,7 +9,7 @@ import { extractContentBlockText, stringifyToolResultForDisplay } from '../../sh
 import { PARABLE_MODE_ID } from '../../shared/config/parable';
 import { CASCADE_MODE_ID } from '../../shared/config/cascade';
 import { isLegacyGeminiCliModel, migrateLegacyGeminiModel } from '../../shared/utils/antigravity';
-import { getSessionDisplayName } from '../utils/session-display';
+import { getSessionDisplayName, getRemoteSessionProjectKey } from '../utils/session-display';
 
 // Check if running in Electron environment
 const hasElectronAPI = typeof window !== 'undefined' && !!window.electronAPI;
@@ -122,11 +123,29 @@ function hasSameSessionListIdentity(current: Session[], next: Session[]): boolea
       a.updatedAt !== b.updatedAt ||
       a.branch !== b.branch ||
       a.name !== b.name ||
+      a.projectName !== b.projectName ||
+      a.nativeProjectName !== b.nativeProjectName ||
+      a.nativeProjectPath !== b.nativeProjectPath ||
+      a.nativeProjectPinned !== b.nativeProjectPinned ||
+      a.projectNameManuallySet !== b.projectNameManuallySet ||
+      a.projectStarredOverride !== b.projectStarredOverride ||
+      a.remoteImportedProjectName !== b.remoteImportedProjectName ||
       a.manualName !== b.manualName ||
       a.manuallyRenamedAt !== b.manuallyRenamedAt ||
       a.forkName !== b.forkName ||
       a.aiGeneratedName !== b.aiGeneratedName ||
-      a.lastBrowserUrl !== b.lastBrowserUrl
+      a.lastBrowserUrl !== b.lastBrowserUrl ||
+      a.parentSessionId !== b.parentSessionId ||
+      a.tabHidden !== b.tabHidden ||
+      a.isStarred !== b.isStarred ||
+      a.starredAt !== b.starredAt ||
+      a.model !== b.model ||
+      a.remoteHarness !== b.remoteHarness ||
+      a.remoteNativeSessionId !== b.remoteNativeSessionId ||
+      a.remoteProfileId !== b.remoteProfileId ||
+      a.repoPath !== b.repoPath ||
+      a.worktreePath !== b.worktreePath ||
+      getRemoteSessionProjectKey(a) !== getRemoteSessionProjectKey(b)
     ) {
       return false;
     }
@@ -246,7 +265,7 @@ function buildMetaGoalContinuationPrompt(goal: MetaGoalState): string {
 
 // Effort levels: maps to Claude API's effort parameter
 // low = fast/efficient, medium = balanced, high = full capability (default), max = maximum (Opus only)
-export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
 
 // Effort availability per model lives in shared/utils/model-capabilities so main,
 // renderer and verify scripts agree. Re-exported here for renderer callers.
@@ -262,7 +281,7 @@ export const migrateThinkingMode = (mode: string | undefined): EffortLevel => {
     case 'thinking': return 'medium';
     case 'ultrathink': return 'high';
     // New values pass through:
-    case 'low': case 'medium': case 'high': case 'xhigh': case 'max': return mode as EffortLevel;
+    case 'low': case 'medium': case 'high': case 'xhigh': case 'max': case 'ultra': return mode as EffortLevel;
     default: return 'high'; // Default to high (full capability)
   }
 };
@@ -638,6 +657,7 @@ const PREFERRED_CLAUDE_FALLBACK_MODELS = [
   'claude-haiku-4-5-20251001',
   'claude-opus-5-5',
   'claude-fable-5-2',
+  'claude-fable-5-1',
   'claude-opus-5',
   'claude-fable-5',
   'claude-opus-4-8',
@@ -652,6 +672,7 @@ const PREFERRED_CODEX_FALLBACK_MODELS = [
   'codex:gpt-6-luna',
   'codex:gpt-6.1-sol',
   'codex:gpt-6-sol',
+  'codex:gpt-6-astra',
   'codex:gpt-5.6-sol',
   'codex:gpt-5.6-terra',
   'codex:gpt-5.6-luna',
@@ -2226,9 +2247,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   subscribeToSessionChanges: () => {
     if (!hasElectronAPI) return noop;
 
+    let discoveryRevision = 0;
     // Subscribe to individual session status changes
     const unsubscribeStatus = window.electronAPI.sessions.onStatusChanged((session) => {
       if (!session?.id) return;
+      discoveryRevision += 1;
       set((state) => ({
         sessions: state.sessions.map((s) => (s.id === session.id ? session : s)),
         htmlRenderMode: session.htmlRenderMode === 'md' || session.htmlRenderMode === 'html'
@@ -2242,6 +2265,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
     // Subscribe to full session list updates (from background discovery)
     const unsubscribeList = window.electronAPI.sessions.onListUpdated((sessions) => {
+      discoveryRevision += 1;
       const current = get();
       if (hasSameSessionListIdentity(current.sessions, sessions)) {
         if (current.isLoadingSessions) {
@@ -2253,7 +2277,27 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       set({ sessions, isLoadingSessions: false, htmlRenderMode: collectSessionHtmlRenderModes(sessions) });
     });
 
+    let refreshing = false;
+    let disposed = false;
+    const refreshDiscovery = async () => {
+      if (refreshing || disposed) return;
+      refreshing = true;
+      const revision = discoveryRevision;
+      const previous = get().sessions;
+      try {
+        const sessions = await window.electronAPI.sessions.list();
+        if (!disposed && revision === discoveryRevision && get().sessions === previous && !hasSameSessionListIdentity(previous, sessions)) {
+          set({ sessions, htmlRenderMode: collectSessionHtmlRenderModes(sessions) });
+        }
+      } catch (error) { console.warn('[SessionStore] Session refresh failed:', error); }
+      finally { refreshing = false; }
+    };
+    window.addEventListener('focus', refreshDiscovery);
+    const discoveryTimer = setInterval(refreshDiscovery, 60_000);
     return () => {
+      disposed = true;
+      clearInterval(discoveryTimer);
+      window.removeEventListener('focus', refreshDiscovery);
       unsubscribeStatus();
       unsubscribeList();
     };
@@ -2750,11 +2794,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
 
     const normalizedPermissionMode = normalizePermissionModeForModel(model, state.permissionMode[sessionId]);
+    const normalizedThinkingMode = normalizeEffortForModel(model, state.thinkingMode[sessionId] || 'high') as ThinkingMode;
 
     set((state) => ({
       selectedModel: {
         ...state.selectedModel,
         [sessionId]: model,
+      },
+      thinkingMode: {
+        ...state.thinkingMode,
+        [sessionId]: normalizedThinkingMode,
       },
       permissionMode: {
         ...state.permissionMode,
@@ -6085,21 +6134,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     if (!currentSession) return [];
 
     const currentWorkdir = currentSession.worktreePath || currentSession.repoPath || '';
-    const currentHost = (currentSession as any).sshConfig?.host;
-
-    // Match sessions with the exact same worktreePath (same working directory).
-    // For SSH: also requires same host.
+    const remoteKey = getRemoteSessionProjectKey(currentSession);
     const matches = sessions.filter(s => {
       if (s.id === sessionId) return false;
-      const sWorkdir = s.worktreePath || s.repoPath || '';
-      if (!sWorkdir || !currentWorkdir) return false;
-
-      if (currentHost) {
-        const sHost = (s as any).sshConfig?.host;
-        return sHost === currentHost && sWorkdir === currentWorkdir;
-      } else {
-        return sWorkdir === currentWorkdir;
-      }
+      if (currentSession.sshConfig) return Boolean(remoteKey && getRemoteSessionProjectKey(s) === remoteKey);
+      return !s.sshConfig && Boolean(currentWorkdir) && (s.worktreePath || s.repoPath || '') === currentWorkdir;
     });
 
     // Sort by most recently updated

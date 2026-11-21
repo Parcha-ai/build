@@ -1,3 +1,4 @@
+import { REMOTE_SESSION_SCAN, parseRemoteSessionScan, RemoteSessionScanResult } from './remote-session-scan';
 import { Client, ClientChannel, ConnectConfig, utils as ssh2Utils } from 'ssh2';
 import { Readable, Writable, PassThrough } from 'stream';
 import { EventEmitter } from 'events';
@@ -6,7 +7,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { BrowserWindow } from 'electron';
-import type { ParableSubscriptionStatus, ParableVendor, SSHConfig } from '../../shared/types';
+import type { ParableSubscriptionStatus, ParableVendor, SSHConfig, RemoteWorktreeConfig } from '../../shared/types';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 import { REMOTE_DETACHED_BRIDGE_SCRIPT } from './remote-bridge-script';
 import { filterRemoteClaudeEnvironment } from '../utils/remote-claude-env';
@@ -16,6 +17,7 @@ import {
   ensurePinnedMcpRemoteAuthDirectory,
 } from '../utils/mcp-remote-auth';
 import { normalizeRemoteWorkdir } from '../../shared/utils/remote-workdir';
+import { buildRemoteWorktreeCommand, parseRemoteWorktreeResult, type RemoteWorktreeResult } from './remote-worktree';
 import { machineSecrets } from './machine-secrets.service';
 
 // ─── Connection config (auth) ───────────────────────────────────────────────
@@ -674,6 +676,62 @@ export class SSHService {
     const connectionInfo = this.connections.get(sessionId);
     if (!connectionInfo) throw new Error('SSH connection could not be established.');
     return this.execCommand(connectionInfo.client, command);
+  }
+
+  /** A mutation is issued once; transport errors never trigger a blind retry. */
+  async createRemoteWorktree(
+    sessionId: string,
+    config: SSHConfig,
+    worktree: RemoteWorktreeConfig,
+    onProgress?: (output: string) => void,
+  ): Promise<RemoteWorktreeResult> {
+    const command = buildRemoteWorktreeCommand(config.remoteWorkdir, worktree, sessionId);
+    const client = await this.getConnection(sessionId, config);
+    const output = await new Promise<string>((resolve, reject) => {
+      let settled = false;
+      let channel: ClientChannel | undefined;
+      let stdout = '';
+      let stderr = '';
+      const cleanup = () => {
+        client.off('close', onConnectionError);
+        client.off('error', onConnectionError);
+      };
+      const finish = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        cleanup();
+        if (error) reject(error); else resolve(stdout);
+      };
+      const timer = setTimeout(() => {
+        finish(new Error('Remote worktree creation timed out. Its outcome is uncertain; inspect the repository before retrying.'));
+        channel?.close();
+      }, 120_000);
+      const onConnectionError = () => finish(new Error('SSH disconnected during worktree creation. Inspect the repository before retrying.'));
+      client.once('close', onConnectionError);
+      client.once('error', onConnectionError);
+      client.exec(command, (error, stream) => {
+        if (error) { finish(error); return; }
+        channel = stream;
+        if (settled) { stream.close(); return; }
+        stream.setEncoding('utf8');
+        stream.stderr.setEncoding('utf8');
+        const accept = (text: string, isError: boolean) => {
+          if (isError) stderr += text; else stdout += text;
+          if (stdout.length + stderr.length > 1024 * 1024) {
+            finish(new Error('Remote worktree output exceeded its limit. Inspect the repository before retrying.'));
+            stream.close();
+            return;
+          }
+          onProgress?.(text);
+        };
+        stream.on('data', (data: string) => accept(data, false));
+        stream.stderr.on('data', (data: string) => accept(data, true));
+        stream.once('error', (error: Error) => finish(new Error(`${error.message} Worktree creation may have completed; inspect the repository before retrying.`)));
+        stream.once('close', (code: number | null) => finish(code === 0 ? undefined : new Error(stderr.trim() || `Git worktree creation failed (exit ${code ?? 'unknown'}). Inspect the repository before retrying.`)));
+      });
+    });
+    return parseRemoteWorktreeResult(output);
   }
 
   /**
@@ -3620,7 +3678,7 @@ done
     this.activeSessionIds.delete(sessionId);
   }
 
-  private startHealthCheck(_sessionId: string): void {}
+  private startHealthCheck(_sessionId: string): void { /* Health checks run per connection; nothing to start here. */ }
 
   /**
    * Stop the health check heartbeat for a session
@@ -4079,7 +4137,8 @@ done
     remoteWorkdir: string,
     options?: { full?: boolean }
   ): Promise<string | null> {
-    const cacheKey = `${config.host}:${sdkSessionId}:${options?.full ? 'full' : 'recent'}`;
+    if (!/^[a-zA-Z0-9_-]{8,128}$/.test(sdkSessionId)) throw new Error('Invalid Claude session ID.');
+    const cacheKey = JSON.stringify([config.host.toLowerCase(), config.username, config.port || 22, sdkSessionId, options?.full ? 'full' : 'recent']);
 
     // Check cache first (performance optimization)
     const cached = this.sshTranscriptCache.get(cacheKey);
@@ -4095,20 +4154,20 @@ done
       // Claude Code stores transcripts in ~/.claude/projects/<escaped-path>/<session-id>.jsonl
       // The escaped path replaces / with - and uses the absolute workdir path
       const escapedPath = remoteWorkdir.replace(/\//g, '-').replace(/^-/, '-');
-      const transcriptPath = `~/.claude/projects/${escapedPath}/${sdkSessionId}.jsonl`;
+      const transcriptPath = `"$HOME"/${this.quoteForShell(`.claude/projects/${escapedPath}/${sdkSessionId}.jsonl`)}`;
 
       console.log('[SSH Service] Fetching remote transcript:', transcriptPath);
 
       const readCommand = options?.full
-        ? `cat "${transcriptPath}" 2>/dev/null || echo "___TRANSCRIPT_NOT_FOUND___"`
-        : `tail -n 500 "${transcriptPath}" 2>/dev/null || echo "___TRANSCRIPT_NOT_FOUND___"`;
+        ? `cat ${transcriptPath} 2>/dev/null || echo "___TRANSCRIPT_NOT_FOUND___"`
+        : `tail -n 500 ${transcriptPath} 2>/dev/null || echo "___TRANSCRIPT_NOT_FOUND___"`;
       // Reads are idempotent — use execWithRetry so we skip the liveness probe
       // but still survive a stale connection by auto-reconnecting once.
       const result = await this.execWithRetry(sessionId, config, readCommand);
 
       if (result.includes('___TRANSCRIPT_NOT_FOUND___')) {
         // Try alternative path format (just the directory name)
-        const altPath = `~/.claude/projects/*/${sdkSessionId}.jsonl`;
+        const altPath = `"$HOME"/.claude/projects/*/${this.quoteForShell(`${sdkSessionId}.jsonl`)}`;
         console.log('[SSH Service] Trying alternative transcript path:', altPath);
 
         const altReadCommand = options?.full
@@ -4149,6 +4208,54 @@ done
    * List available transcript files on the remote machine for a given workdir
    * Returns array of {filename, mtime} sorted by most recent
    */
+  async scanRemoteSessions(sessionId: string, config: SSHConfig): Promise<RemoteSessionScanResult> {
+    return parseRemoteSessionScan(await this.execDiscoveryCommand(sessionId, config, `python3 -c ${this.quoteForShell(REMOTE_SESSION_SCAN)}`, 90000));
+  }
+
+  private async execDiscoveryCommand(sessionId: string, config: SSHConfig, command: string, timeoutMs = 30000): Promise<string> {
+    const client = await this.getConnection(sessionId, config);
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let output = ''; let errors = ''; let channel: any;
+      const finish = (error?: Error) => { if (settled) return; settled = true; clearTimeout(timer); channel?.close(); error ? reject(error) : resolve(output); };
+      const timer = setTimeout(() => finish(new Error('Remote discovery timed out.')), timeoutMs);
+      client.exec(command, (error, stream) => {
+        channel = stream;
+        if (settled) { stream?.close(); return; }
+        if (error) { finish(error); return; }
+        stream.setEncoding('utf8'); stream.stderr.setEncoding('utf8');
+        stream.on('data', (data: string) => {
+          output += data;
+          if (/^(?:Login incorrect\s*)?login:\s*$/i.test(output.trim())) { finish(new Error('This SSH endpoint opens an interactive login prompt instead of executing commands. Check the saved remote username and SSH server configuration.')); return; }
+          if (output.length > 8 * 1024 * 1024) finish(new Error('Remote discovery output exceeded its limit.'));
+        });
+        stream.stderr.on('data', (data: string) => { errors = (errors + data).slice(-2000); });
+        stream.on('error', finish);
+        stream.on('close', (code: number) => finish(code === 0 ? undefined : new Error(`Remote discovery failed (${code}): ${errors}`)));
+      });
+    });
+  }
+
+  async fetchRemoteCodexTranscript(sessionId: string, config: SSHConfig, nativeId: string, options?: { full?: boolean }): Promise<string> {
+    if (!/^[a-zA-Z0-9_-]{8,128}$/.test(nativeId)) throw new Error('Invalid Codex thread ID.');
+    const script = `import os,glob,json,sys
+root=os.path.join(os.environ.get('CODEX_HOME',os.path.expanduser('~/.codex')),'sessions')
+for p in glob.iglob(os.path.join(root,'**','*.jsonl'),recursive=True):
+ try:
+  with open(p,'rb') as f:
+   first=f.readline(262144)
+   r=json.loads(first)
+   if r.get('type')!='session_meta' or r.get('payload',{}).get('id')!=sys.argv[1]:continue
+   f.seek(0,2); size=f.tell()
+   if sys.argv[2]=='full' and size>8000000:sys.stderr.write('Full Codex transcript exceeds the 8 MB limit.');sys.exit(2)
+   f.seek(0 if sys.argv[2]=='full' else max(0,size-4000000))
+   if f.tell():f.readline()
+   sys.stdout.buffer.write(f.read(8000000));break
+ except (OSError,ValueError):pass
+`;
+    return this.execDiscoveryCommand(sessionId, config, `python3 -c ${this.quoteForShell(script)} ${this.quoteForShell(nativeId)} ${options?.full ? 'full' : 'tail'}`);
+  }
+
   async listRemoteTranscripts(
     sessionId: string,
     config: SSHConfig,
@@ -4157,7 +4264,7 @@ done
     try {
       // Construct the expected path to the transcripts directory
       const escapedPath = remoteWorkdir.replace(/\//g, '-').replace(/^-/, '-');
-      const transcriptsDir = `~/.claude/projects/${escapedPath}`;
+      const transcriptsDir = `"$HOME"/${this.quoteForShell(`.claude/projects/${escapedPath}`)}`;
 
       console.log('[SSH Service] Listing remote transcripts in:', transcriptsDir);
 
