@@ -64,3 +64,10 @@ ok(prompt.includes('mcp__build-captain__start_session') && prompt.includes('mcp_
 ok(prompt.includes('Login fix: chat "Fix login" owns it'), 'prompt carries memory');
 ok(/Never merge/.test(prompt), 'prompt keeps the merge boundary');
 console.log(`captain patrol: ${checks} checks pass`);
+
+// Kickoff: a new Captain's first turn renders as a system row, not a "You" bubble.
+import { formatCaptainKickoff as kick, parseCrewUpdate as parse2 } from '../src/shared/utils/captain';
+const k = parse2(kick('AgentRun "OSS"'));
+assert.ok(k && k.kickoff === true && k.chats === 0, 'kickoff parses as a kickoff crew row');
+assert.ok(!parse2(formatCrewUpdate('P', [{ sessionId: 'a', title: 't', agent: 'claude', kind: 'finished', at: now }], now))?.kickoff, 'normal updates are not kickoffs');
+console.log('captain kickoff: 2 checks pass');

@@ -41,6 +41,7 @@ import { createLocalSession, createLocalWorktreeCheckout, createSshSession, getP
 import { transcriptService } from '../services/transcript.service';
 import { captainService } from '../services/captain.service';
 import { agentBus } from '../services/agent-bus.service';
+import { buildHq } from '../services/build-hq.service';
 import { sessionDiscoveryEvents, SessionService } from '../services/session.service';
 
 // Last line of defence: no SSH passphrase is ever written to the sessions file,
@@ -691,6 +692,8 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain): void {
     createCaptainChat: (projectId, model) => createChatInProject({ projectId, model, role: 'captain' }),
     createChat: (opts) => createChatInProject({ ...opts, role: undefined }),
   });
+  // Build HQ: boss-level MCP tools for ChatGPT's Dot (Q), served on 127.0.0.1.
+  buildHq.start().catch((error) => console.warn('[BuildHQ] start failed:', error));
   ipcMain.handle(WORKSPACE_CHANNELS.CAPTAIN_MESSAGES_LIST, (_e, projectId: string) =>
     (typeof projectId === 'string' && projectId ? agentBus.list(projectId) : []),
   );

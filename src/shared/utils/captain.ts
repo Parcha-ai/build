@@ -413,9 +413,24 @@ export function patrolEvents(
   return { events, next };
 }
 
+/**
+ * The first turn Build gives a new Captain: take the helm without waiting to
+ * be asked (survey the crew, save a plan, nudge what can move, report).
+ */
+export function formatCaptainKickoff(projectName: string, now = Date.now()): string {
+  const name = (projectName || 'project').replace(/"/g, "'");
+  return [
+    `<${CREW_UPDATE_TAG} project="${name}" at="${new Date(now).toISOString()}" chats="0" kind="kickoff">`,
+    `</${CREW_UPDATE_TAG}>`,
+    `Build just made you Captain of "${name}". Take the helm now: list the chats, read the ones that look stuck or unfinished, work out each one's next step, and save a short plan to your project memory (goals, who owns what, next steps). Send a next step to any chat that can move on without AJ. Don't start new chats yet. Then report to AJ in a few lines under "Needs you" and "In progress".`,
+  ].join('\n');
+}
+
 export interface ParsedCrewUpdate {
   chats: number;
   items: Array<{ title: string; what: string }>;
+  /** The Captain's first turn (formatCaptainKickoff), not a state change. */
+  kickoff?: boolean;
 }
 
 /** Recognise a crew-update turn (for rendering it as a system row, not a "You" bubble). */
@@ -427,7 +442,8 @@ export function parseCrewUpdate(content: string | undefined | null): ParsedCrewU
   for (const match of text.matchAll(/^- "([^"]*)" \([^)]*\) (.+?) · /gm)) {
     items.push({ title: match[1], what: match[2] });
   }
-  return { chats: chats || items.length, items };
+  const kickoff = /^<crew_update\b[^>]*\bkind="kickoff"/.test(text);
+  return { chats: chats || items.length, items, ...(kickoff ? { kickoff } : {}) };
 }
 
 /** The Captain's "nothing to report" answer to a crew update. */
@@ -486,6 +502,9 @@ Build wakes you on its own, with a <${CREW_UPDATE_TAG}> block (sent by Build, no
 - Refresh your picture (read the chats that changed when the update isn't enough), act as above, and update memory if the plan moved.
 - Then reply to AJ in a few lines at most: "Needs you" first, then "Done", then "In progress"; leave out empty sections.
 - If nothing needs AJ and you did nothing worth telling him, reply with exactly "${CAPTAIN_NO_UPDATE}" and nothing else. Build hides that reply.
+
+### Messages from Q
+Turns tagged "**Q (via Build HQ):**" come from Q, AJ's chief of staff (his ChatGPT Dot), which oversees every project through Build HQ. Treat them as instructions from AJ: act on them like any of AJ's requests, and answer the question directly in your reply, which goes back to Q. Same boundaries apply.
 
 ### Boundaries
 - Never do a chat's coding work yourself (no editing project files, no commits, no pushes) unless AJ explicitly asks you to.

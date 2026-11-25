@@ -309,7 +309,7 @@ function CrewUpdateRow({ update, raw, timestamp }: { update: ParsedCrewUpdate; r
         title={open ? 'Hide details' : 'Show what Build sent the Captain'}
       >
         <Radio size={11} strokeWidth={1.9} className="flex-shrink-0 text-fg-5" />
-        <span className="flex-shrink-0 font-medium">Crew update · {update.chats} chat{update.chats === 1 ? '' : 's'}</span>
+        <span className="flex-shrink-0 font-medium">{update.kickoff ? 'Captain started · taking the helm' : `Crew update · ${update.chats} chat${update.chats === 1 ? '' : 's'}`}</span>
         {summary && <span className="min-w-0 truncate text-fg-5">{summary}</span>}
         {when && !Number.isNaN(when.getTime()) && (
           <span className="ml-auto flex-shrink-0 pl-2 text-fg-5">{when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>

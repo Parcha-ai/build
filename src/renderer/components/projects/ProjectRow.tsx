@@ -51,6 +51,8 @@ export default function ProjectRow({
   // Project view is up when the active chat is this project's Captain.
   const projectViewActive = useSessionStore((s) => !!project.captainSessionId && s.activeSessionId === project.captainSessionId);
   const [captainModelAnchor, setCaptainModelAnchor] = useState<HTMLElement | null>(null);
+  const captainWorking = useSessionStore((s) => !!project.captainSessionId && !!s.isStreaming[project.captainSessionId]);
+  const captainUnread = useUnreadStore((s) => !!project.captainSessionId && !!s.unread[project.captainSessionId]);
   const [opening, setOpening] = useState(false);
 
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
@@ -323,6 +325,22 @@ export default function ProjectRow({
 
       {!collapsed && (
         <div className="flex flex-col gap-px mt-px mb-1.5">
+          {project.captainSessionId && (
+            <button
+              type="button"
+              onClick={() => { void openView(); }}
+              className={`group h-7 pl-8 pr-2.5 flex items-center gap-2 rounded-md text-left text-[13px] transition-colors ${
+                projectViewActive ? 'bg-claude-surface-hover text-fg' : 'text-fg-2 hover:text-fg hover:bg-claude-surface-hover'
+              }`}
+              title={`Captain of ${project.name}: coordinates this project's chats`}
+              data-captain-row={project.id}
+            >
+              <Crown size={13} strokeWidth={2.2} className="shrink-0 text-amber" />
+              <span className="truncate flex-1">Captain</span>
+              {captainWorking && <Loader2 size={12} className="shrink-0 animate-spin text-fg-4" />}
+              {!captainWorking && captainUnread && <span className="shrink-0 w-1.5 h-1.5 rounded-full bg-accent" />}
+            </button>
+          )}
           {visible.map(renderSession)}
           {sessions.length > PROJECT_SESSION_LIMIT && (
             <button

@@ -32,6 +32,7 @@ import {
   captainModelFor,
   captainTrackedSessions,
   clampTailLimit,
+  formatCaptainKickoff,
   formatCaptainMessage,
   formatCaptainSnapshot,
   isCaptainSession,
@@ -44,7 +45,8 @@ import {
 } from '../../shared/utils/captain';
 import { mapSessionsToProjects } from '../../shared/utils/session-project-map';
 import { workspaceRegistry } from './workspace-registry.service';
-import { agentBus } from './agent-bus.service';
+import { agentBus, localAgentBusTransport } from './agent-bus.service';
+import { randomUUID } from 'node:crypto';
 
 /** What the captain needs from ClaudeService (injected to avoid an import cycle). */
 export interface CaptainRuntimeDeps {
@@ -132,6 +134,16 @@ class CaptainService {
     const map = mapSessionsToProjects(sessions, workspaceRegistry.snapshot());
     const projectId = map.projectOf.get(sessionId);
     return projectId ? workspaceRegistry.getProject(projectId) : undefined;
+  }
+
+  /** Recent canonical messages of a chat (for Build HQ). */
+  async recentMessages(sessionId: string, limit: number): Promise<ChatMessage[]> {
+    return this.runtime ? this.runtime.getCanonicalMessages(sessionId, limit) : [];
+  }
+
+  /** True while a chat has a turn running. */
+  isBusy(sessionId: string): boolean {
+    return this.runtime?.hasActiveQuery(sessionId) ?? false;
   }
 
   /** Text of a chat's latest assistant message (for crew updates). */
@@ -247,6 +259,7 @@ class CaptainService {
       workspaceRegistry.updateProject(project.id, { captainSessionId: created.id });
       const session = this.pinCaptainName(created, project);
       console.log(`[Captain] Created captain ${session.id.substring(0, 8)} for project "${project.name}" (${project.machineId})`);
+      this.kickoff(session.id, project.name);
       return session;
     })();
     this.ensuring.set(project.id, run);
@@ -255,6 +268,16 @@ class CaptainService {
     } finally {
       this.ensuring.delete(project.id);
     }
+  }
+
+  /** A new Captain's first turn, so it starts working instead of waiting to be asked. */
+  private kickoff(captainId: string, projectName: string): void {
+    setTimeout(() => {
+      localAgentBusTransport
+        .deliver({ id: `kickoff-${randomUUID()}`, fromSessionId: captainId, toSessionId: captainId, text: formatCaptainKickoff(projectName) })
+        .then((handoff) => console.log(`[Captain] Kickoff for ${captainId.substring(0, 8)} via ${handoff.route}`))
+        .catch((error) => console.warn('[Captain] Kickoff failed:', error));
+    }, 2000);
   }
 
   /**
