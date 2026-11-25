@@ -3,7 +3,7 @@ import { stripHarnessPreamble } from '../../../shared/utils/harness-preamble';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { GitBranch, Image, Target, FileCode, Maximize2, Crown, Radio } from 'lucide-react';
-import { isCaptainNoUpdate, parseCrewUpdate, type ParsedCrewUpdate } from '../../../shared/utils/captain';
+import { isCaptainNoUpdate, parseCrewUpdate, parseRelayedMessage, type ParsedCrewUpdate } from '../../../shared/utils/captain';
 import ToolCallCard from './ToolCallCard';
 import ToolRunGroup from './ToolRunGroup';
 import HtmlArtifactLink from './HtmlArtifactLink';
@@ -21,7 +21,6 @@ import ChatMarkdownLink from './ChatMarkdownLink';
 // Matches: /path/to/file.ext or /path/to/file.ext:123
 const FILE_PATH_REGEX = /(\/(?:Users|home|var|etc|opt|tmp|usr|app|src|lib|pkg|workspace)[^\s:,;)}\]"'`<>]*\.[a-zA-Z0-9]+(?::\d+)?)/g;
 const RECENT_TOOL_CARD_LIMIT = 80;
-const DENSE_TOOL_CALL_THRESHOLD = 24;
 const HISTORICAL_PREVIEW_HEAD_CHARS = 700;
 const HISTORICAL_PREVIEW_TAIL_CHARS = 500;
 const READER_PANEL_CHAR_THRESHOLD = 1500;
@@ -324,6 +323,36 @@ function CrewUpdateRow({ update, raw, timestamp }: { update: ParsedCrewUpdate; r
   );
 }
 
+/** A Captain's nudge (or Q's order) relayed into this chat: one quiet line until opened. */
+function RelayedMessageRow({ sender, body, timestamp }: { sender: string; body: string; timestamp?: Date | string }) {
+  const [open, setOpen] = useState(false);
+  const when = timestamp ? new Date(timestamp) : null;
+  const preview = body.replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
+  return (
+    <div className="min-w-0 py-0.5" data-relayed-message>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-[11.5px] text-fg-4 hover:bg-white/[0.04] hover:text-fg-3"
+        title={open ? 'Hide message' : 'Show message'}
+      >
+        <Crown size={11} strokeWidth={1.9} className="flex-shrink-0 text-fg-5" />
+        <span className="flex-shrink-0 font-medium">{sender}</span>
+        {!open && preview && <span className="min-w-0 truncate text-fg-5">{preview}</span>}
+        {when && !Number.isNaN(when.getTime()) && (
+          <span className="ml-auto flex-shrink-0 pl-2 text-fg-5">{when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+        )}
+      </button>
+      {open && (
+        <div className="prose prose-invert mt-1 max-w-none break-words rounded-md bg-ink-1 px-3 py-2 text-[13px] leading-[1.55] text-fg-2">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function MessageBubble({
   sessionId,
   message,
@@ -378,12 +407,8 @@ function MessageBubble({
   const toolCardRenderLimit = isOldMessage && !isLatestMessage && !isStreaming
     ? 0
     : RECENT_TOOL_CARD_LIMIT;
-  // A completed agent run can contain dozens of large tool results. Expanding
-  // all of them while STREAM_END moves the run into message history creates a
-  // large synchronous React/Monaco mount and can beachball the renderer.
-  // Keep dense runs and non-latest results as cheap headers until requested.
-  const collapseToolCardsByDefault = isOldMessage
-    || (!isStreaming && (!isLatestMessage || toolCalls.length >= DENSE_TOOL_CALL_THRESHOLD));
+  // Tool cards always start as headers (expanded on request); this also keeps
+  // STREAM_END from mounting dozens of Monaco diffs at once.
   const historicalCollapsed = !isUser && !isSystem && isOldMessage && !isLatestMessage && !isStreaming && !showHistoricalDetail;
   const historicalPreview = useMemo(() => getHistoricalPreview(message), [message]);
   const historicalToolCount = useMemo(() => countHistoricalToolBlocks(message, toolCalls.length), [message, toolCalls.length]);
@@ -407,6 +432,8 @@ function MessageBubble({
   // Captain's "No update." answer to it is noise; both render as quiet rows.
   const crewUpdate = isUser ? parseCrewUpdate(message.content) : null;
   if (crewUpdate) return <CrewUpdateRow update={crewUpdate} raw={message.content || ''} timestamp={message.timestamp} />;
+  const relayed = isUser ? parseRelayedMessage(message.content) : null;
+  if (relayed) return <RelayedMessageRow sender={relayed.sender} body={relayed.body} timestamp={message.timestamp} />;
   if (!isUser && !isSystem && !isStreaming && isCaptainNoUpdate(assistantTextContent)) {
     return (
       <div className="flex items-center gap-1.5 py-0.5 pl-1 text-[11.5px] text-fg-5" data-captain-no-update>
@@ -566,7 +593,7 @@ function MessageBubble({
                           toolCall={toolCall}
                           isLatestToolCall={isLatestMessage && blockIndex === message.contentBlocks!.length - 1}
                           isStreaming={isStreaming}
-                          defaultCollapsed={collapseToolCardsByDefault}
+                          defaultCollapsed
                         />
                       </div>
                     );
@@ -645,7 +672,7 @@ function MessageBubble({
                       toolCall={unrenderedVisible[0]}
                       isLatestToolCall={isLatestMessage}
                       isStreaming={isStreaming}
-                      defaultCollapsed={collapseToolCardsByDefault}
+                      defaultCollapsed
                     />
                   );
                 } else if (unrenderedVisible.length > 1) {
@@ -697,7 +724,7 @@ function MessageBubble({
                     toolCall={toolCall}
                     isLatestToolCall={isLatestMessage && index === toolCalls.length - 1}
                     isStreaming={isStreaming}
-                    defaultCollapsed={collapseToolCardsByDefault}
+                    defaultCollapsed
                   />
                 ))}
                 <CollapsedToolSummary count={Math.max(0, toolCalls.length - toolCardRenderLimit)} />

@@ -342,7 +342,7 @@ export default function MessageList({
                 key={`${item.key}:${isLatestRun ? 'latest' : 'history'}`}
                 toolCall={item.toolCalls[0]}
                 isLatestToolCall={isLatestRun}
-                defaultCollapsed={!isLatestRun}
+                defaultCollapsed
               />
             );
           }
@@ -466,6 +466,7 @@ export default function MessageList({
                       toolCall={liveToolCall}
                       isLatest={false}
                       isStreaming={true}
+                      defaultCollapsed
                       onBackground={onBackgroundTask}
                     />
                   </div>

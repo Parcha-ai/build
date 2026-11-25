@@ -93,10 +93,9 @@ interface ToolRunGroupProps {
 
 export default function ToolRunGroup({ toolCalls, isLive: isLiveProp = false, onBackground, trimmedCount = 0 }: ToolRunGroupProps) {
   const isLive = isLiveProp || toolCalls.some(isToolCallLive);
-  // Auto state follows liveness (expanded while live, collapsed when complete)
-  // until the user explicitly toggles it.
-  const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
-  const isExpanded = userExpanded ?? isLive;
+  // Collapsed by default, live or not. While live the header carries a one-row
+  // cutout of the newest call so progress is visible without the full list.
+  const [isExpanded, setUserExpanded] = useState(false);
   const failed = toolCalls.filter((toolCall) => toolCall.status === 'error').length;
   const summary = summarizeToolRun(toolCalls, isLive);
   const totalCount = toolCalls.length + trimmedCount;
@@ -105,6 +104,7 @@ export default function ToolRunGroup({ toolCalls, isLive: isLiveProp = false, on
     ? { verb: 'Used', detail: plural(totalCount, 'tool', 'tools') }
     : summary;
   const canExpand = toolCalls.length > 0;
+  const latest = toolCalls[toolCalls.length - 1];
 
   return (
     <div className="overflow-hidden rounded-xl bg-ink-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]" data-testid="tool-run-group">
@@ -130,15 +130,27 @@ export default function ToolRunGroup({ toolCalls, isLive: isLiveProp = false, on
         )}
         {isLive && <Loader2 size={12} strokeWidth={2.4} className="flex-shrink-0 animate-spin text-accent" />}
       </button>
+      {!isExpanded && isLive && latest && (
+        <div className="pb-1" data-tool-run-cutout>
+          <ToolCallCard
+            key={latest.id}
+            toolCall={latest}
+            variant="row"
+            defaultCollapsed
+            isStreaming
+            onBackground={onBackground}
+          />
+        </div>
+      )}
       {isExpanded && canExpand && (
         <div className="flex flex-col pb-1.5">
           {toolCalls.map((toolCall) => {
             const name = normalizeToolCall(toolCall).name;
             if (DIFF_TOOLS.has(name)) {
-              // Edit/Write keep their diff card inside the group
+              // Edit/Write keep their diff card inside the group, folded to its header
               return (
                 <div key={toolCall.id} className="px-2 py-1">
-                  <ToolCallCard toolCall={toolCall} isStreaming={isLive} onBackground={onBackground} />
+                  <ToolCallCard toolCall={toolCall} defaultCollapsed isStreaming={isLive} onBackground={onBackground} />
                 </div>
               );
             }

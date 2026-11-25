@@ -72,6 +72,19 @@ export function parseCaptainMessage(content: string | undefined | null): { proje
   return { projectName: match[1], body: content.slice(match[0].length) };
 }
 
+/**
+ * A message one agent relayed into another chat: a Captain's nudge to a crew
+ * chat ("**Captain (X):** …") or Q's order to a Captain ("**Q (via Build HQ):** …").
+ */
+export function parseRelayedMessage(content: string | undefined | null): { sender: string; body: string } | null {
+  if (!content) return null;
+  const captain = parseCaptainMessage(content);
+  if (captain) return { sender: `Captain · ${captain.projectName}`, body: captain.body };
+  const hq = /^\*\*([^*\n]{1,40}) \(via Build HQ\):\*\*\s*/.exec(content);
+  if (hq) return { sender: `${hq[1]} · via Build HQ`, body: content.slice(hq[0].length) };
+  return null;
+}
+
 /** Validate a send_to_session body. Returns an error string, or null when fine. */
 export function validateCaptainMessage(text: unknown): string | null {
   if (typeof text !== 'string' || !text.trim()) return 'message must be a non-empty string';
