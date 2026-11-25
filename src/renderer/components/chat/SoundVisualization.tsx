@@ -78,9 +78,9 @@ export const SoundVisualization: React.FC<SoundVisualizationProps> = ({
         />
         <defs>
           <linearGradient id="waveGradient" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#4C9AFF" />
-            <stop offset="50%" stopColor="#8DBBFF" />
-            <stop offset="100%" stopColor="#4C9AFF" />
+            <stop offset="0%" style={{ stopColor: 'rgb(var(--accent-rgb))' }} />
+            <stop offset="50%" style={{ stopColor: 'rgb(var(--accent-text-rgb))' }} />
+            <stop offset="100%" style={{ stopColor: 'rgb(var(--accent-rgb))' }} />
           </linearGradient>
         </defs>
       </svg>
@@ -98,7 +98,7 @@ export const InlineSoundVisualization: React.FC<{
   if (!isActive) return null;
 
   return (
-    <div className="inline-flex items-center gap-2 px-2.5 py-1 bg-accent/[0.13] shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)]">
+    <div className="inline-flex items-center gap-2 px-2.5 py-1 bg-accent/[0.13] shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)]">
       <SoundVisualization isActive={isActive} variant="bars" size="sm" />
       <span className="text-[12px] text-accent-text font-medium">{label}</span>
     </div>

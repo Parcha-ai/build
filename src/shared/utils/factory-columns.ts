@@ -17,7 +17,7 @@
  *   3. working    — streaming / activity 'active', no PR.
  *   4. idle       — nothing running, no PR (or PR info unavailable).
  */
-import type { BoardPullRequest, BoardPullRequestResult } from '../types';
+import type { BoardPullRequest, BoardPullRequestResult, Session } from '../types';
 
 export type FactoryColumnId =
   | 'needs-you'
@@ -56,6 +56,21 @@ export interface FactoryColumnInput {
   hasPendingPermission: boolean;
   hasPendingQuestion: boolean;
   pr: BoardPullRequest | null | undefined;
+}
+
+/**
+ * A branch's merged/closed PR belongs to an earlier round of work when it was
+ * merged/closed before this chat even started (e.g. a long-lived branch whose
+ * first PR merged weeks ago). Such a PR says nothing about this chat.
+ */
+export function isStalePullRequestForSession(
+  pr: Pick<BoardPullRequest, 'state' | 'mergedAt' | 'closedAt'> | null | undefined,
+  sessionCreatedAt: Date | string | number | undefined,
+): boolean {
+  if (!pr || (pr.state !== 'MERGED' && pr.state !== 'CLOSED')) return false;
+  const ended = Date.parse(pr.mergedAt || pr.closedAt || '');
+  const created = sessionCreatedAt === undefined ? NaN : new Date(sessionCreatedAt).getTime();
+  return Number.isFinite(ended) && Number.isFinite(created) && ended < created;
 }
 
 export function isPullRequestBlocked(pr: BoardPullRequest): boolean {
@@ -123,6 +138,7 @@ export function prUnavailableLabel(result: BoardPullRequestResult | undefined): 
     return result.branch ? 'Default branch' : 'No branch';
   }
   if (result.reason === 'no-repo') return 'No repo';
+  if (result.reason === 'shared-checkout') return 'Shared folder';
   return 'No PR info';
 }
 
@@ -140,4 +156,34 @@ export function relativeTime(value: Date | string | number | undefined, now = Da
   const d = Math.floor(h / 24);
   if (d < 30) return `${d}d`;
   return `${Math.floor(d / 30)}mo`;
+}
+
+/** The native conversation a chat is bound to, or null when Build owns it alone. */
+export function conversationKey(session: Pick<Session, 'id' | 'remoteHarness' | 'remoteNativeSessionId' | 'sshConfig'>): string | null {
+  if (!session.remoteNativeSessionId) return null;
+  const host = session.sshConfig ? `${session.sshConfig.username}@${session.sshConfig.host}:${session.sshConfig.port || 22}` : 'local';
+  return `${host}|${session.remoteHarness || ''}|${session.remoteNativeSessionId}`;
+}
+
+/**
+ * One entry per underlying conversation. Remote discovery mirrors (`remote-*`)
+ * and Build-owned chats can both point at the same native thread; show the
+ * Build-owned one, else the most recently updated.
+ */
+export function dedupeSessionsByConversation<T extends Pick<Session, 'id' | 'remoteHarness' | 'remoteNativeSessionId' | 'sshConfig' | 'updatedAt'>>(sessions: T[]): T[] {
+  const winner = new Map<string, T>();
+  const rank = (s: T) => [s.id.startsWith('remote-') ? 0 : 1, new Date(s.updatedAt).getTime() || 0];
+  for (const session of sessions) {
+    const key = conversationKey(session);
+    if (!key) continue;
+    const current = winner.get(key);
+    if (!current) { winner.set(key, session); continue; }
+    const [a1, a2] = rank(session);
+    const [b1, b2] = rank(current);
+    if (a1 > b1 || (a1 === b1 && a2 > b2)) winner.set(key, session);
+  }
+  return sessions.filter((session) => {
+    const key = conversationKey(session);
+    return !key || winner.get(key) === session;
+  });
 }

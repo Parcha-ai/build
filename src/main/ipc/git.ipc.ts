@@ -4,8 +4,12 @@ import { IPC_CHANNELS } from '../../shared/constants/channels';
 import { GitService } from '../services/git.service';
 import { sshService } from '../services/ssh.service';
 import { getSessionStoreName } from '../store-names';
+import { dedupeSessionsByConversation, isStalePullRequestForSession } from '../../shared/utils/factory-columns';
+import { isCaptainSession } from '../../shared/utils/captain';
 import type { BoardPullRequestResult, PullRequestStatus, PullRequestStatusResult, Session } from '../../shared/types';
-import { normalizeGitHubRepository, parsePullRequestStatus } from '../../shared/utils/pull-request-status';
+import { latestReferencedPullRequest, normalizeGitHubRepository, parsePullRequestStatus } from '../../shared/utils/pull-request-status';
+import { transcriptService } from '../services/transcript.service';
+import * as fsp from 'fs/promises';
 
 const gitService = new GitService();
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -99,6 +103,115 @@ async function resolveRemoteRepository(session: Session): Promise<string | null>
 }
 
 export async function lookupBoardPullRequest(sessionId: string): Promise<BoardPullRequestResult> {
+  const createdAt = getStoredSession(sessionId)?.createdAt;
+  // 1. The PR this chat itself linked. Stored branches go stale: imported Codex
+  //    threads keep the branch they started on, several chats share one remote
+  //    checkout, and agents switch branches mid-chat (e.g. a chat recorded on
+  //    aj/console-provider-icons that shipped #3414 from aj/agent-sync-move).
+  const referenced = await lookupReferencedPullRequest(sessionId).catch(() => null);
+  if (referenced?.pr && !isStalePullRequestForSession(referenced.pr, createdAt)) return referenced;
+  // A folder several chats run in is on one branch at a time; that branch (and its PR)
+  // isn't evidence about any one of them.
+  if (sharesCheckoutWithOtherChats(sessionId)) return unavailableBoardResult('shared-checkout');
+  // 2. Fall back to the branch's PR. The cache is per branch; staleness is per chat.
+  const result = await lookupBranchPullRequest(sessionId);
+  if (result.pr && isStalePullRequestForSession(result.pr, createdAt)) {
+    return { ...result, pr: null };
+  }
+  return result;
+}
+
+function checkoutKey(session: Session): string | null {
+  const folder = (session.worktreePath || session.repoPath || '').replace(/\/+$/, '');
+  if (!folder) return null;
+  const machine = session.sshConfig ? `${session.sshConfig.username || ''}@${session.sshConfig.host}:${session.sshConfig.port || 22}` : 'local';
+  return `${machine}|${folder}`;
+}
+
+let checkoutCounts: { at: number; counts: Map<string, number> } | null = null;
+
+/** True when another conversation (not a fork of this one, not a Captain) runs in the same folder. */
+function sharesCheckoutWithOtherChats(sessionId: string): boolean {
+  const session = getStoredSession(sessionId);
+  const key = session ? checkoutKey(session) : null;
+  if (!session || !key) return false;
+  if (!checkoutCounts || Date.now() - checkoutCounts.at > 30_000) {
+    const all = [
+      ...Object.values((sessionStore.get('sessions') || {}) as Record<string, Session>),
+      ...Object.values((sessionStore.get('discoveredSessions') || {}) as Record<string, Session>),
+    ].filter((s) => s && s.id && !isCaptainSession(s) && !s.parentSessionId);
+    const counts = new Map<string, number>();
+    for (const s of dedupeSessionsByConversation(all)) {
+      const k = checkoutKey(s);
+      if (k) counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    checkoutCounts = { at: Date.now(), counts };
+  }
+  return (checkoutCounts.counts.get(key) || 0) > 1;
+}
+
+// Only the transcript tail is scanned: the latest link wins, and big Codex
+// transcripts (several MB) stay cheap. Keyed by size+mtime so polls reuse it.
+const TRANSCRIPT_TAIL_BYTES = 2 * 1024 * 1024;
+const referencedPrNumberCache = new Map<string, { stamp: string; repository: string; number: number | null }>();
+
+async function referencedPullRequestNumber(sessionId: string, repository: string): Promise<number | null> {
+  const file = transcriptService.getTranscriptPath(sessionId);
+  const stat = await fsp.stat(file).catch(() => null);
+  if (!stat) return null;
+  const stamp = `${stat.size}:${stat.mtimeMs}`;
+  const cached = referencedPrNumberCache.get(sessionId);
+  if (cached && cached.stamp === stamp && cached.repository === repository) return cached.number;
+  const handle = await fsp.open(file, 'r');
+  let text = '';
+  try {
+    const length = Math.min(stat.size, TRANSCRIPT_TAIL_BYTES);
+    const buffer = Buffer.alloc(length);
+    await handle.read(buffer, 0, length, stat.size - length);
+    text = buffer.toString('utf8');
+  } finally {
+    await handle.close();
+  }
+  const number = latestReferencedPullRequest(text, repository);
+  referencedPrNumberCache.set(sessionId, { stamp, repository, number });
+  return number;
+}
+
+async function lookupReferencedPullRequest(sessionId: string): Promise<BoardPullRequestResult | null> {
+  const session = getStoredSession(sessionId);
+  if (!session || session.openclawConfig) return null;
+  const worktreePath = session.sshConfig ? undefined : (session.worktreePath || session.repoPath);
+  const repository = session.sshConfig
+    ? await resolveRemoteRepository(session)
+    : (worktreePath ? await gitService.getLocalRepository(worktreePath) : null);
+  if (!repository) return null;
+  const number = await referencedPullRequestNumber(sessionId, repository);
+  if (!number) return null;
+
+  const cacheKey = `${repository}#pr-${number}`;
+  const cached = boardPrCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+  const pending = boardPrPending.get(cacheKey);
+  if (pending) return pending;
+  const lookup = withBoardLookupSlot(async (): Promise<BoardPullRequestResult> => {
+    try {
+      const pr = await gitService.getPullRequestByNumber(number, { repository });
+      const value: BoardPullRequestResult = { available: true, ...(pr?.headRefName ? { branch: pr.headRefName } : {}), pr, fetchedAt: Date.now() };
+      boardPrCache.set(cacheKey, { value, expiresAt: Date.now() + BOARD_PR_TTL_MS });
+      return value;
+    } catch {
+      const value = unavailableBoardResult('gh-unavailable');
+      boardPrCache.set(cacheKey, { value, expiresAt: Date.now() + BOARD_PR_FAILURE_TTL_MS });
+      return value;
+    } finally {
+      boardPrPending.delete(cacheKey);
+    }
+  });
+  boardPrPending.set(cacheKey, lookup);
+  return lookup;
+}
+
+async function lookupBranchPullRequest(sessionId: string): Promise<BoardPullRequestResult> {
   const session = getStoredSession(sessionId);
   if (!session) return unavailableBoardResult('no-repo');
   if (session.openclawConfig) return unavailableBoardResult('no-repo');

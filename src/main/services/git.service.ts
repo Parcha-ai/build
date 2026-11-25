@@ -6,7 +6,7 @@ import Store from 'electron-store';
 import { CachedStore } from '../cached-store';
 import { getSessionStoreName } from '../store-names';
 import type { BoardPullRequest, Commit, Branch, FileChange, PullRequestStatus, Session } from '../../shared/types';
-import { parseBoardPullRequest, parsePullRequestStatus } from '../../shared/utils/pull-request-status';
+import { normalizeGitHubRepository, parseBoardPullRequest, parsePullRequestStatus } from '../../shared/utils/pull-request-status';
 
 const PULL_REQUEST_JSON_FIELDS = [
   'number',
@@ -20,7 +20,7 @@ const PULL_REQUEST_JSON_FIELDS = [
   'updatedAt',
 ].join(',');
 
-const BOARD_PULL_REQUEST_JSON_FIELDS = `${PULL_REQUEST_JSON_FIELDS},state,mergedAt,closedAt`;
+const BOARD_PULL_REQUEST_JSON_FIELDS = `${PULL_REQUEST_JSON_FIELDS},state,mergedAt,closedAt,headRefName`;
 
 interface BranchWatcher {
   watcher: fs.FSWatcher;
@@ -253,6 +253,38 @@ export class GitService {
       );
     });
     return parseBoardPullRequest(output);
+  }
+
+  /** One PR by number (any state), shaped like the board's branch lookup. */
+  async getPullRequestByNumber(
+    number: number,
+    options: { worktreePath?: string; repository?: string } = {},
+  ): Promise<BoardPullRequest | null> {
+    const { worktreePath, repository } = options;
+    if (!Number.isInteger(number) || number <= 0 || (!worktreePath && !repository)) return null;
+    const output = await new Promise<string>((resolve, reject) => {
+      execFile(
+        'gh',
+        ['pr', 'view', String(number), '--json', BOARD_PULL_REQUEST_JSON_FIELDS, ...(repository ? ['--repo', repository] : [])],
+        { cwd: worktreePath, encoding: 'utf8', timeout: 15_000, maxBuffer: 2 * 1024 * 1024 },
+        (error, stdout) => {
+          if (error) reject(error);
+          else resolve(stdout);
+        },
+      );
+    });
+    // `gh pr view` prints one object; the shared parser takes `gh pr list`'s array.
+    return parseBoardPullRequest(`[${output.trim() || 'null'}]`);
+  }
+
+  /** owner/name of a local checkout's origin, or null. */
+  async getLocalRepository(worktreePath: string): Promise<string | null> {
+    if (!worktreePath || !fs.existsSync(worktreePath)) return null;
+    return new Promise((resolve) => {
+      execFile('git', ['remote', 'get-url', 'origin'], { cwd: worktreePath, encoding: 'utf8', timeout: 5_000 }, (error, stdout) => {
+        resolve(error ? null : normalizeGitHubRepository(stdout.trim()));
+      });
+    });
   }
 
   /** Current branch of a local worktree, or null when it is not a git checkout. */

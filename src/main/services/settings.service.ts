@@ -31,12 +31,6 @@ export NODE_ENV=development
   qmdEnabled: false,
   // Ultra Plan mode - disabled by default, user must opt-in
   ultraPlanMode: false,
-  // Lunch reminder - disabled by default
-  lunchReminderEnabled: false,
-  lunchReminderTime: '12:00', // Default time, only used if enabled
-  // Bedtime reminder - disabled by default
-  bedtimeReminderEnabled: false,
-  bedtimeReminderTime: '23:00', // Default time, only used if enabled
   // GStack - disabled by default, user enables in settings
   gstackEnabled: false,
   // Foundry - disabled by default
@@ -44,14 +38,6 @@ export NODE_ENV=development
   // Focus tasks - empty by default
   focusTasks: [],
   focusModeEnabled: false,
-  // Daily review - enabled by default at 09:00
-  dailyReviewEnabled: true,
-  dailyReviewTime: '09:00',
-  // Bedtime task review - enabled by default
-  bedtimeTaskReviewEnabled: true,
-  eveningPlanningLockEnabled: true,
-  eveningPlanningLockTime: '22:30',
-  eveningPlanningCalendarUrl: 'https://calendar.google.com/calendar/u/0/r',
   linearTasksEnabled: false,
   linearApiKey: '',
   linearTeam: '',

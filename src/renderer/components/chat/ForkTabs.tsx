@@ -363,7 +363,7 @@ export default function ForkTabs({ sessionId, variant = 'strip', isJobRoomOpen =
                   ? 'text-fg bg-[#262626]'
                   : 'text-fg-4 hover:text-fg-2'
                 }
-                ${isDragOver ? 'shadow-[inset_0_0_0_1px_rgba(76,154,255,0.45)]' : ''}
+                ${isDragOver ? 'shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.45)]' : ''}
               `}
             >
               {isRenaming ? (

@@ -21,6 +21,7 @@
  * Build chat sticks. Build-originated threads (originator 'grep-build') are
  * skipped: Build already has sessions for them.
  */
+import { noteSessionActivity } from './session-activity.service';
 import { spawn, type ChildProcess } from 'child_process';
 import { EventEmitter } from 'events';
 import { promises as fsp } from 'fs';
@@ -35,6 +36,8 @@ import { CodexAppServerConnection } from './codex-app-server-connection';
 import {
   codexThreadTitle,
   codexTurnsToTranscript,
+  fileUnderCodexProject,
+  mergeNativeCodexTranscript,
   isUserFacingThread,
   placeThread,
   secToDate,
@@ -211,6 +214,16 @@ function newSessionForThread(
   return session;
 }
 
+/** Id of an existing session already bound to this Codex thread, if any. */
+function findSessionOwningCodexThread(store: ReturnType<typeof sessionStore>, threadId: string): string | undefined {
+  const sessions = (store.get('sessions') || {}) as Record<string, Session>;
+  const harness = (store.get('harnessState') || {}) as Record<string, { codexThreadId?: string } | undefined>;
+  for (const [id, session] of Object.entries(sessions)) {
+    if (session?.remoteNativeSessionId === threadId || harness[id]?.codexThreadId === threadId) return id;
+  }
+  return undefined;
+}
+
 let importInFlight: Promise<void> | null = null;
 let lastImportAt = 0;
 
@@ -239,6 +252,17 @@ export async function importCodexThreads(): Promise<{ created: number; updated: 
 
   for (const mp of index.values()) {
     const { machine } = mp;
+    // Chats already linked to a Codex thread go under the project Codex assigned
+    // it to. Needs only local state, so it repairs filing even while the machine
+    // is unreachable.
+    for (const [threadId, entry] of Object.entries((store.get('codexThreadImports') || {}) as Record<string, CodexThreadImport>)) {
+      if (entry?.machineId !== machine.id) continue;
+      const owner = store.get(`sessions.${entry.sessionId}`) as Session | undefined;
+      if (!owner || owner.projectId) continue;
+      const cwd = owner.sshConfig?.remoteWorkdir || owner.worktreePath || owner.repoPath;
+      const project = placeThread({ id: threadId, cwd } as CodexThread, mp, placement);
+      if (project && fileUnderCodexProject(store, entry.sessionId, project)) updated += 1;
+    }
     let threads: CodexThread[];
     let endpoint: SSHConfig | undefined;
     try {
@@ -262,7 +286,11 @@ export async function importCodexThreads(): Promise<{ created: number; updated: 
       const project = placeThread(thread, mp, placement);
       if (!project) continue;
       const seen = ledger[thread.id];
+      // Codex's own thread time is real activity for the auto-archive clock (only moves forward).
+      const threadActivity = thread.updatedAt ? secToDate(thread.updatedAt) : undefined;
       if (seen) {
+        if (threadActivity) noteSessionActivity(seen.sessionId, threadActivity);
+        if (fileUnderCodexProject(store, seen.sessionId, project)) updated += 1;
         // Already imported: keep recency in step with Codex, never resurrect a deleted chat.
         if ((thread.updatedAt ?? 0) > seen.threadUpdatedAt) {
           store.set(`codexThreadImports.${thread.id}.threadUpdatedAt`, thread.updatedAt);
@@ -277,8 +305,23 @@ export async function importCodexThreads(): Promise<{ created: number; updated: 
         }
         continue;
       }
+      // Remote discovery (or a chat Build started itself) may already own this
+      // thread. A second record makes the same conversation appear twice in the
+      // sidebar and on the Factory board, so adopt the owner instead.
+      const owner = findSessionOwningCodexThread(store, thread.id);
+      if (owner) {
+        if (threadActivity) noteSessionActivity(owner, threadActivity);
+        if (fileUnderCodexProject(store, owner, project)) updated += 1;
+        store.set(`codexThreadImports.${thread.id}`, {
+          sessionId: owner,
+          machineId: machine.id,
+          threadUpdatedAt: thread.updatedAt ?? 0,
+        } satisfies CodexThreadImport);
+        continue;
+      }
       const session = newSessionForThread(thread, machine, project, endpoint);
       store.set(`sessions.${session.id}`, session);
+      if (threadActivity) noteSessionActivity(session.id, threadActivity);
       // Not a Claude conversation: never let getMessages() adopt an unrelated
       // remote Claude transcript at the same folder.
       store.set(`sdkSessionMappings.${session.id}`, 'new');
@@ -307,28 +350,31 @@ export async function importCodexThreads(): Promise<{ created: number; updated: 
 const transcriptSyncs = new Map<string, Promise<void>>();
 
 /**
- * Make sure an imported Codex chat has its history in Build's transcript.
- * Fetches thread/read from the owning machine on first open, and again when
- * Codex advanced the thread since — unless Build itself has written to the
- * transcript since the last sync (Build is then driving the thread).
+ * Keep a Codex-backed chat's history in step with its Codex thread. Covers
+ * chats imported from the Codex app and remote-discovery mirrors of Codex
+ * threads (both are in the import ledger). Fetches thread/read on first open,
+ * whenever Codex has advanced the thread since the last sync, and on an
+ * explicit refresh (force). New turns are merged into Build's transcript, so
+ * work done in the Codex app shows up even after Build has written to the chat.
  */
-export function ensureImportedCodexTranscript(sessionId: string): Promise<void> {
+export function ensureImportedCodexTranscript(sessionId: string, opts: { force?: boolean } = {}): Promise<void> {
   const store = sessionStore();
-  const threadId = store.get(`harnessState.${sessionId}.codexImportedThreadId`) as string | undefined;
+  const threadId = (store.get(`harnessState.${sessionId}.codexImportedThreadId`)
+    || store.get(`harnessState.${sessionId}.codexThreadId`)) as string | undefined;
   if (!threadId) return Promise.resolve();
+  const entry = store.get(`codexThreadImports.${threadId}`) as CodexThreadImport | undefined;
+  if (!entry || entry.sessionId !== sessionId) return Promise.resolve();
   const running = transcriptSyncs.get(sessionId);
   if (running) return running;
   const task = (async () => {
-    const entry = store.get(`codexThreadImports.${threadId}`) as CodexThreadImport | undefined;
-    if (!entry || entry.sessionId !== sessionId) return;
     const hasTranscript = transcriptService.hasTranscript(sessionId);
-    if (hasTranscript) {
-      const stale = entry.threadUpdatedAt > (entry.syncedThreadUpdatedAt ?? 0);
-      if (!stale) return;
-      const mtime = await fsp
-        .stat(transcriptService.getTranscriptPath(sessionId))
-        .then((s) => s.mtimeMs, () => 0);
-      if (!entry.syncedAtMs || mtime > entry.syncedAtMs + 2_000) return; // Build has written since
+    if (hasTranscript && !opts.force) {
+      // Remote discovery also stamps the mirror with the thread's mtime.
+      const session = store.get(`sessions.${sessionId}`) as Session | undefined;
+      const sessionSec = session?.remoteNativeSessionId === threadId && session.updatedAt
+        ? Math.floor(new Date(session.updatedAt).getTime() / 1000) : 0;
+      const latest = Math.max(entry.threadUpdatedAt || 0, Number.isFinite(sessionSec) ? sessionSec : 0);
+      if (latest <= (entry.syncedThreadUpdatedAt ?? 0)) return;
     }
     const machine = workspaceRegistry.getMachine(entry.machineId);
     if (!machine) return;
@@ -337,12 +383,14 @@ export function ensureImportedCodexTranscript(sessionId: string): Promise<void> 
       return result.thread as CodexThread | undefined;
     });
     if (!thread) return;
-    const entries = codexTurnsToTranscript(thread);
-    if (!entries.length) return;
-    transcriptService.replaceMessages(sessionId, entries);
+    const native = codexTurnsToTranscript(thread);
+    const merged = hasTranscript
+      ? mergeNativeCodexTranscript(transcriptService.loadMessages(sessionId), native)
+      : (native.length ? native : null);
+    if (merged) transcriptService.replaceMessages(sessionId, merged);
     store.set(`codexThreadImports.${threadId}.syncedThreadUpdatedAt`, thread.updatedAt ?? entry.threadUpdatedAt);
     store.set(`codexThreadImports.${threadId}.syncedAtMs`, Date.now());
-    console.log(`[CodexThreads] Synced ${entries.length} transcript entries for ${sessionId.substring(0, 8)} from ${machine.displayName}`);
+    console.log(`[CodexThreads] ${merged ? `Synced ${merged.length} transcript entries` : 'Transcript already current'} for ${sessionId.substring(0, 8)} from ${machine.displayName}${opts.force ? ' (refresh)' : ''}`);
   })()
     .catch((error) => {
       console.warn(

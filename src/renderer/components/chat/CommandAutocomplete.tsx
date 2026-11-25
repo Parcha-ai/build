@@ -23,6 +23,12 @@ interface CommandAutocompleteProps {
   position: { top: number; left: number };
 }
 
+// The project's own commands and skills come before the user's global ones, so a
+// bare "/" shows them instead of the first ten of a long personal list.
+function projectFirst<T extends { scope?: string }>(items: T[]): T[] {
+  return [...items.filter((item) => item.scope === 'project'), ...items.filter((item) => item.scope !== 'project')];
+}
+
 const CommandAutocomplete = forwardRef<CommandAutocompleteHandle, CommandAutocompleteProps>(({
   query,
   type,
@@ -47,9 +53,9 @@ const CommandAutocomplete = forwardRef<CommandAutocompleteHandle, CommandAutocom
 
       // Rank the combined list so an exact `/pr` beats `/pr-comments`, even
       // when the prefix command was discovered first.
-      return rankAutocompleteItems([...matchedCommands, ...matchedSkills], lowerQuery).slice(0, 10);
+      return rankAutocompleteItems(projectFirst([...matchedCommands, ...matchedSkills]), lowerQuery).slice(0, 10);
     } else if (type === 'skill') {
-      return rankAutocompleteItems(skills, lowerQuery)
+      return rankAutocompleteItems(projectFirst(skills), lowerQuery)
         .map(skill => ({ ...skill, itemType: 'skill' as const }))
         .slice(0, 10);
     } else {

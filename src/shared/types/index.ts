@@ -138,6 +138,8 @@ export interface BoardPullRequest extends PullRequestStatus {
   isDraft: boolean;
   mergedAt?: string;
   closedAt?: string;
+  /** Source branch of the PR (gh headRefName). */
+  headRefName?: string;
 }
 
 /**
@@ -145,8 +147,10 @@ export interface BoardPullRequest extends PullRequestStatus {
  * - no-branch: session has no usable branch (or sits on main/master)
  * - no-repo: worktree missing / not a git repo / remote not resolvable
  * - gh-unavailable: gh CLI missing, unauthenticated, or the call failed
+ * - shared-checkout: other chats run in the same folder, so its current branch
+ *   (and that branch's PR) can't be pinned on this chat
  */
-export type BoardPullRequestUnavailableReason = 'no-branch' | 'no-repo' | 'gh-unavailable';
+export type BoardPullRequestUnavailableReason = 'no-branch' | 'no-repo' | 'gh-unavailable' | 'shared-checkout';
 
 export interface BoardPullRequestResult {
   available: boolean;
@@ -235,6 +239,10 @@ export interface Session {
   cascadeMode?: boolean; // Evidence-gated Cascade workflow overlay (independent of model)
   tabHidden?: boolean; // True if user closed this tab (persists across restarts)
   htmlRenderMode?: 'md' | 'html'; // Per-session HTML rendering mode
+  // Auto-archive (derived by main on list; stored outside the session record — see session-activity.service).
+  lastActivityAt?: string; // Latest REAL user/agent activity (transcript writes, native thread mtime). Unlike updatedAt.
+  archivedAt?: string; // Set by the 30-day idle sweep or a manual archive
+  unarchivedAt?: string; // Manual unarchive; restarts the 30-day clock
 }
 
 // GStack mode is now a dynamic string (skill ID from disk), not a fixed union
@@ -878,6 +886,8 @@ export interface LegacyCalendarPomodoroState {
 
 export interface AppSettings {
   theme: 'dark' | 'light' | 'system';
+  /** Accent colour id (see renderer/utils/accent.ts); default 'blue'. */
+  accentColor?: string;
   fontSize: number;
   fontFamily: string;
   anthropicApiKey?: string;
@@ -894,12 +904,6 @@ export interface AppSettings {
   qmdEnabled: boolean; // Global toggle for QMD semantic search
   // Ultra Plan mode - automatic task decomposition after plan approval
   ultraPlanMode: boolean; // Global toggle for Ultra Plan mode
-  // Lunch reminder settings
-  lunchReminderEnabled: boolean; // Enable/disable lunch reminders
-  lunchReminderTime?: string; // Time in HH:MM format (only used if enabled)
-  // Bedtime reminder settings
-  bedtimeReminderEnabled: boolean; // Enable/disable bedtime reminders
-  bedtimeReminderTime?: string; // Time in HH:MM format (only used if enabled)
   // GStack integration
   gstackEnabled: boolean; // Enable gstack skills and routing
   // Foundry settings (Azure-hosted Claude)
@@ -931,12 +935,6 @@ export interface AppSettings {
   romaTaskOverlay?: import('../utils/roma-mapping').RomaTaskOverlay;
   // Last Roma fetch, so the list renders offline / on cold start before the network answers.
   romaTaskCache?: import('../utils/roma-mapping').RomaTask[];
-  dailyReviewEnabled?: boolean;
-  dailyReviewTime?: string;
-  bedtimeTaskReviewEnabled?: boolean;
-  eveningPlanningLockEnabled?: boolean;
-  eveningPlanningLockTime?: string;
-  eveningPlanningCalendarUrl?: string;
   // Linear-backed shared task list. OAuth is the production path; a personal
   // API key is supported for this single-user development slice.
   linearTasksEnabled?: boolean;

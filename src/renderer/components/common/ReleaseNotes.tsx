@@ -41,7 +41,7 @@ const ReleaseCard = ({ release, isExpanded, onToggle }: {
       onClick={onToggle}
     >
       <div className="flex items-center gap-3">
-        <span className="font-mono text-[11px] font-medium text-accent-text px-1.5 py-0.5 bg-accent/10 shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)]">
+        <span className="font-mono text-[11px] font-medium text-accent-text px-1.5 py-0.5 bg-accent/10 shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)]">
           v{formatVersion(release.tag_name)}
         </span>
         <span className="text-[13px] font-semibold tracking-tight text-fg">{release.name || formatVersion(release.tag_name)}</span>

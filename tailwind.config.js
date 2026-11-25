@@ -17,8 +17,8 @@ module.exports = {
         'claude-border': '#262626',
         'claude-text': '#EDEDED',
         'claude-text-secondary': '#A0A0A0',
-        'claude-accent': '#4C9AFF',
-        'claude-accent-hover': '#8DBBFF',
+        'claude-accent': 'rgb(var(--accent-rgb) / <alpha-value>)',
+        'claude-accent-hover': 'rgb(var(--accent-text-rgb) / <alpha-value>)',
         'claude-success': '#3FB950',
         'claude-error': '#F85149',
         'claude-warning': '#F0B429',
@@ -41,9 +41,11 @@ module.exports = {
           DEFAULT: 'rgba(255,255,255,0.07)',
           strong: 'rgba(255,255,255,0.14)',
         },
+        // Accent is user-selectable (Settings → General → Accent colour);
+        // channels live in CSS vars set by renderer/utils/accent.ts.
         accent: {
-          DEFAULT: '#4C9AFF',
-          text: '#8DBBFF',
+          DEFAULT: 'rgb(var(--accent-rgb) / <alpha-value>)',
+          text: 'rgb(var(--accent-text-rgb) / <alpha-value>)',
         },
         diff: {
           add: '#3FB950',

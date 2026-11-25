@@ -1,0 +1,176 @@
+/**
+ * Captain crew watch: wakes a project's Captain when chats in its crew change
+ * state, instead of the Captain only acting when AJ messages it.
+ *
+ * Events (fed from claude.ipc / claude.service):
+ *   - a turn ended (finished or errored), any harness, local or SSH;
+ *   - a chat is waiting on a permission or on AJ's answer to a question.
+ * Events are batched per Captain: flushed 45s after the last event, or 3
+ * minutes after the first, as ONE wake-up turn carrying a <crew_update> block.
+ * Wake-ups are capped per Captain per hour (crew reports can bounce: the
+ * Captain nudges a chat, the chat finishes, the Captain is woken again).
+ *
+ * Patrol: every 15 minutes Build also sweeps each watched project's chats and
+ * PRs and turns state changes into the same events (PR checks failing, changes
+ * requested, conflicts, green and ready, merged; a chat gone quiet for 3h with
+ * work unfinished). Only transitions fire, never the steady state, so a quiet
+ * project costs nothing. The first sweep only records a baseline.
+ *
+ * Delivery reuses the agent bus's renderer path (CAPTAIN_DELIVER), so the turn
+ * queues behind a running Captain turn like any message; without a window it
+ * falls back to the main-process queue.
+ */
+import { randomUUID } from 'crypto';
+import type { Session } from '../../shared/types';
+import {
+  CAPTAIN_PATROL_INTERVAL_MS,
+  CREW_UPDATE_DEBOUNCE_MS,
+  CREW_UPDATE_MAX_PER_HOUR,
+  CREW_UPDATE_MAX_WAIT_MS,
+  formatCrewUpdate,
+  isCaptainSession,
+  mergeCrewEvents,
+  patrolEvents,
+  type CrewEvent,
+  type PatrolSignature,
+  type CrewEventKind,
+} from '../../shared/utils/captain';
+import { harnessFromModel } from '../../shared/utils/message-recovery';
+import { isSessionArchived } from '../../shared/utils/session-archive';
+import { captainService } from './captain.service';
+import { localAgentBusTransport } from './agent-bus.service';
+import { workspaceRegistry } from './workspace-registry.service';
+
+const HOUR_MS = 60 * 60_000;
+
+interface Batch {
+  projectId: string;
+  events: CrewEvent[];
+  firstAt: number;
+  timer: NodeJS.Timeout | null;
+}
+
+class CaptainWatchService {
+  private batches = new Map<string, Batch>();
+  private wakes = new Map<string, number[]>();
+  private cappedLogged = new Set<string>();
+
+  private patrolTimer: NodeJS.Timeout | null = null;
+  private patrolRunning = false;
+  private baselines = new Map<string, Map<string, PatrolSignature>>();
+
+  /** Start the periodic patrol (idempotent). */
+  startPatrol(): void {
+    if (this.patrolTimer) return;
+    // First sweep soon after launch sets baselines; later sweeps report changes.
+    setTimeout(() => { void this.patrol(); }, 60_000);
+    this.patrolTimer = setInterval(() => { void this.patrol(); }, CAPTAIN_PATROL_INTERVAL_MS);
+  }
+
+  /** One sweep over every project that has a watching Captain. */
+  async patrol(): Promise<void> {
+    if (this.patrolRunning) return;
+    this.patrolRunning = true;
+    try {
+      for (const project of workspaceRegistry.snapshot().projects) {
+        if (project.hidden || !project.captainSessionId || project.captainWatchesCrew === false) continue;
+        const captain = captainService.getSession(project.captainSessionId);
+        if (!captain || !isCaptainSession(captain) || isSessionArchived(captain)) continue;
+        try {
+          const rows = await captainService.summarize(project);
+          const previous = this.baselines.get(project.id);
+          const { events, next } = patrolEvents(previous || new Map(), rows);
+          this.baselines.set(project.id, next);
+          if (!previous || !events.length) continue;
+          console.log(`[CaptainWatch] Patrol ${project.name}: ${events.map((e) => `${e.sessionId.substring(0, 8)}=${e.kind}`).join(', ')}`);
+          for (const event of events) this.note(event.sessionId, event.kind, event.detail);
+        } catch (error) {
+          console.warn(`[CaptainWatch] Patrol failed for ${project.name}:`, error instanceof Error ? error.message : error);
+        }
+      }
+    } finally {
+      this.patrolRunning = false;
+    }
+  }
+
+  noteTurnEnded(sessionId: string, opts: { errored: boolean }): void {
+    this.note(sessionId, opts.errored ? 'errored' : 'finished');
+  }
+
+  notePending(sessionId: string, kind: 'permission' | 'question', detail?: string): void {
+    this.note(sessionId, kind, detail);
+  }
+
+  private note(sessionId: string, kind: CrewEventKind, detail?: string): void {
+    try {
+      const session = captainService.getSession(sessionId);
+      if (!session || isCaptainSession(session) || isSessionArchived(session)) return;
+      const project = captainService.projectOfSession(sessionId);
+      if (!project?.captainSessionId || project.captainWatchesCrew === false) return;
+      const captain = captainService.getSession(project.captainSessionId);
+      if (!captain || !isCaptainSession(captain) || isSessionArchived(captain)) return;
+      const captainId = captain.id;
+
+      const now = Date.now();
+      let batch = this.batches.get(captainId);
+      if (!batch) {
+        batch = { projectId: project.id, events: [], firstAt: now, timer: null };
+        this.batches.set(captainId, batch);
+      }
+      batch.events.push({ sessionId, title: session.name || 'Untitled chat', agent: agentLabel(session), kind, detail, at: now });
+      this.schedule(captainId, batch, now);
+    } catch (error) {
+      console.warn('[CaptainWatch] failed to record crew event:', error);
+    }
+  }
+
+  private schedule(captainId: string, batch: Batch, now: number): void {
+    if (batch.timer) clearTimeout(batch.timer);
+    const delay = Math.max(0, Math.min(CREW_UPDATE_DEBOUNCE_MS, batch.firstAt + CREW_UPDATE_MAX_WAIT_MS - now));
+    batch.timer = setTimeout(() => { void this.flush(captainId); }, delay);
+  }
+
+  private async flush(captainId: string): Promise<void> {
+    const batch = this.batches.get(captainId);
+    if (!batch) return;
+    batch.timer = null;
+    const now = Date.now();
+    const recent = (this.wakes.get(captainId) || []).filter((t) => now - t < HOUR_MS);
+    this.wakes.set(captainId, recent);
+    if (recent.length >= CREW_UPDATE_MAX_PER_HOUR) {
+      // Hold the batch until the oldest wake-up leaves the window.
+      if (!this.cappedLogged.has(captainId)) {
+        console.warn(`[CaptainWatch] Captain ${captainId.substring(0, 8)} hit ${CREW_UPDATE_MAX_PER_HOUR} crew updates/hour; holding ${batch.events.length} event(s)`);
+        this.cappedLogged.add(captainId);
+      }
+      batch.timer = setTimeout(() => { void this.flush(captainId); }, recent[0] + HOUR_MS - now + 1000);
+      return;
+    }
+    this.cappedLogged.delete(captainId);
+    this.batches.delete(captainId);
+
+    const project = workspaceRegistry.getProject(batch.projectId);
+    if (!project || project.captainWatchesCrew === false || project.captainSessionId !== captainId) return;
+    const events = mergeCrewEvents(batch.events);
+    await Promise.all(events.map(async (event) => {
+      event.lastReply = await captainService.lastAssistantText(event.sessionId).catch(() => undefined);
+    }));
+    const text = formatCrewUpdate(project.name, events, now);
+    recent.push(now);
+    const id = `crew-${randomUUID()}`;
+    try {
+      const handoff = await localAgentBusTransport.deliver({ id, fromSessionId: captainId, toSessionId: captainId, text });
+      console.log(`[CaptainWatch] Woke Captain ${captainId.substring(0, 8)} (${project.name}) with ${events.length} crew event(s) via ${handoff.route}: ${events.map((e) => `${e.title.slice(0, 30)}=${e.kind}`).join(', ')}`);
+    } catch (error) {
+      console.warn('[CaptainWatch] crew update delivery failed:', error);
+    }
+  }
+}
+
+function agentLabel(session: Session): string {
+  const model = session.model || '';
+  const harness = harnessFromModel(model) || 'claude';
+  return model && model !== harness ? `${harness}/${model.replace(/^(codex|antigravity|cursor):/, '')}` : harness;
+}
+
+export const captainWatch = new CaptainWatchService();

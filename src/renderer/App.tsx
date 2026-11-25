@@ -6,6 +6,7 @@ import { useEditorStore } from './stores/editor.store';
 import { initializeTTSListeners, useAudioStore } from './stores/audio.store';
 import Sidebar from './components/layout/Sidebar';
 import MainContent from './components/layout/MainContent';
+import QPanel from './components/dot/QPanel';
 import StatusBar from './components/layout/StatusBar';
 import LoginScreen from './components/auth/LoginScreen';
 import SettingsDialog from './components/settings/SettingsDialog';
@@ -16,11 +17,6 @@ import QuickSearch from './components/editor/QuickSearch';
 import FileContentSearch from './components/editor/FileContentSearch';
 import SessionSwitcher from './components/session/SessionSwitcher';
 import QMDPrompt from './components/qmd/QMDPrompt';
-import LunchLockModal from './components/layout/LunchLockModal';
-import BedtimeLockModal from './components/layout/BedtimeLockModal';
-import DailyReviewModal, { type PlanningCalendarEvent } from './components/tasks/DailyReviewModal';
-import PlanningLockErrorBoundary from './components/tasks/PlanningLockErrorBoundary';
-import BedtimeTaskReviewModal from './components/tasks/BedtimeTaskReviewModal';
 import { Terminal, Globe, PanelRight, Settings, PanelLeft, PanelLeftClose, Monitor, AlertTriangle, Package, FileText, FileCode, ClipboardList, GitBranch, Plus, Activity, Code2, LayoutGrid, MoreHorizontal, Check } from 'lucide-react';
 import DockerHealthDashboard from './components/docker/DockerHealthDashboard';
 import OpenDesignIcon from './components/design/OpenDesignIcon';
@@ -35,96 +31,6 @@ import type { BrowserChatInsertPayload } from '../shared/types';
 // Check if we're running in Electron (has electronAPI) or browser preview mode
 const isElectron = typeof window !== 'undefined' && !!window.electronAPI;
 const PRIMARY_MODIFIER_KEY: 'metaKey' | 'ctrlKey' = /mac/i.test(navigator.platform) ? 'metaKey' : 'ctrlKey';
-const DAILY_REVIEW_DONE_KEY = 'daily-review-date';
-const DAILY_REVIEW_CLAIM_KEY = 'daily-review-active-window';
-const DAILY_REVIEW_WINDOW_ID_KEY = 'daily-review-window-id';
-const DAILY_REVIEW_CLAIM_TTL_MS = 6 * 60 * 60 * 1000;
-const EVENING_PLANNING_DONE_KEY = 'evening-planning-date';
-
-function formatGoogleCalendarDate(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  const hour = String(date.getHours()).padStart(2, '0');
-  const minute = String(date.getMinutes()).padStart(2, '0');
-  return `${year}${month}${day}T${hour}${minute}00`;
-}
-
-function createPlanningCalendarUrl(calendarUrl: string, event: PlanningCalendarEvent): string {
-  let configured: URL;
-  try {
-    configured = new URL(calendarUrl);
-  } catch {
-    configured = new URL('https://calendar.google.com/calendar/u/0/r');
-  }
-  if (!configured.hostname.endsWith('calendar.google.com')) return configured.toString();
-
-  const start = new Date(`${event.date}T${event.time}:00`);
-  const end = new Date(start.getTime() + event.durationMinutes * 60_000);
-  const params = new URLSearchParams({
-    action: 'TEMPLATE',
-    text: event.title,
-    dates: `${formatGoogleCalendarDate(start)}/${formatGoogleCalendarDate(end)}`,
-    details: 'Planned in Build',
-  });
-  return `https://calendar.google.com/calendar/render?${params.toString()}`;
-}
-
-function getDailyReviewWindowId() {
-  try {
-    const existing = window.sessionStorage.getItem(DAILY_REVIEW_WINDOW_ID_KEY);
-    if (existing) return existing;
-    const id = `window-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    window.sessionStorage.setItem(DAILY_REVIEW_WINDOW_ID_KEY, id);
-    return id;
-  } catch {
-    return `window-${Date.now()}`;
-  }
-}
-
-function claimDailyReviewWindow(today: string, windowId: string) {
-  try {
-    const raw = localStorage.getItem(DAILY_REVIEW_CLAIM_KEY);
-    if (raw) {
-      const claim = JSON.parse(raw) as { date?: string; windowId?: string; claimedAt?: number };
-      const isCurrentDay = claim.date === today;
-      const isFresh = typeof claim.claimedAt === 'number' && Date.now() - claim.claimedAt < DAILY_REVIEW_CLAIM_TTL_MS;
-      if (isCurrentDay && isFresh && claim.windowId && claim.windowId !== windowId) {
-        return false;
-      }
-    }
-
-    localStorage.setItem(DAILY_REVIEW_CLAIM_KEY, JSON.stringify({
-      date: today,
-      windowId,
-      claimedAt: Date.now(),
-    }));
-    return true;
-  } catch {
-    return true;
-  }
-}
-
-function releaseDailyReviewWindow(windowId: string) {
-  try {
-    const raw = localStorage.getItem(DAILY_REVIEW_CLAIM_KEY);
-    if (!raw) return;
-    const claim = JSON.parse(raw) as { windowId?: string };
-    if (claim.windowId === windowId) {
-      localStorage.removeItem(DAILY_REVIEW_CLAIM_KEY);
-    }
-  } catch {
-    localStorage.removeItem(DAILY_REVIEW_CLAIM_KEY);
-  }
-}
-
-function parseTimeParts(value: string | undefined, fallbackHour: number, fallbackMinute: number) {
-  const [rawHour, rawMinute] = (value || '').split(':').map(Number);
-  const hour = Number.isFinite(rawHour) ? rawHour : fallbackHour;
-  const minute = Number.isFinite(rawMinute) ? rawMinute : fallbackMinute;
-  return { hour, minute };
-}
-
 // Preview Mode Component - shown when running outside Electron
 function PreviewMode() {
   return (
@@ -223,36 +129,8 @@ function PreviewMode() {
   );
 }
 
-// Helper: compute countdown state for a target time
-function useCountdown(enabled: boolean, targetTime: string, loggedKey: string, windowMinutes: number) {
-  const now = new Date();
-  const today = now.toDateString();
-  const logged = localStorage.getItem(loggedKey) === today;
-
-  if (!enabled || logged) return null;
-
-  const [targetHour, targetMinute] = targetTime.split(':').map(Number);
-  const targetDate = new Date();
-  targetDate.setHours(targetHour, targetMinute, 0, 0);
-  const msUntil = targetDate.getTime() - now.getTime();
-  const minutesUntil = Math.floor(msUntil / 60000);
-
-  if (minutesUntil > windowMinutes || minutesUntil < 0) return null;
-
-  const secondsUntil = Math.floor(msUntil / 1000);
-  const minsLeft = Math.floor(secondsUntil / 60);
-  const secsLeft = secondsUntil % 60;
-  return { secondsUntil, display: `${minsLeft}:${secsLeft.toString().padStart(2, '0')}` };
-}
-
 // Isolated clock component — ticks every second without re-rendering the rest of the app
-const StatusBarClock = memo(function StatusBarClock({
-  lunchReminderEnabled, lunchTime,
-  bedtimeReminderEnabled, bedtimeTime,
-}: {
-  lunchReminderEnabled: boolean; lunchTime: string;
-  bedtimeReminderEnabled: boolean; bedtimeTime: string;
-}) {
+const StatusBarClock = memo(function StatusBarClock() {
   const [currentTime, setCurrentTime] = useState(new Date());
 
   useEffect(() => {
@@ -260,46 +138,8 @@ const StatusBarClock = memo(function StatusBarClock({
     return () => clearInterval(interval);
   }, []);
 
-  const hours = currentTime.getHours();
-  const minutes = currentTime.getMinutes();
-  const seconds = currentTime.getSeconds();
-  const normalTime = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-
-  // Check lunch countdown
-  const lunch = useCountdown(lunchReminderEnabled, lunchTime, 'lunch-logged-date', 30);
-
-  // Check bedtime countdown (1 hour window)
-  const bedtime = useCountdown(bedtimeReminderEnabled, bedtimeTime, 'bedtime-logged-date', 60);
-
-  // Bedtime takes priority if both are active
-  if (bedtime) {
-    let color = 'text-fg-3';
-    if (bedtime.secondsUntil <= 60) color = 'text-diff-del font-medium';
-    else if (bedtime.secondsUntil <= 300) color = 'text-diff-del font-medium';
-    else if (bedtime.secondsUntil <= 1800) color = 'text-amber font-medium';
-    else color = 'text-accent-text font-medium';
-
-    return (
-      <div className={`flex items-center gap-2 text-[12.5px] ${color} transition-colors`}>
-        <span className="text-[11px] uppercase tracking-[0.04em]">Bed in</span>
-        <span className="font-mono text-[12px] tabular-nums">{bedtime.display}</span>
-      </div>
-    );
-  }
-
-  if (lunch) {
-    let color = 'text-fg-3';
-    if (lunch.secondsUntil <= 60) color = 'text-diff-del font-medium';
-    else if (lunch.secondsUntil <= 300) color = 'text-diff-del font-medium';
-    else if (lunch.secondsUntil <= 1800) color = 'text-amber font-medium';
-
-    return (
-      <div className={`flex items-center gap-2 text-[12.5px] ${color} transition-colors`}>
-        <span className="text-[11px] uppercase tracking-[0.04em]">Lunch in</span>
-        <span className="font-mono text-[12px] tabular-nums">{lunch.display}</span>
-      </div>
-    );
-  }
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  const normalTime = `${pad(currentTime.getHours())}:${pad(currentTime.getMinutes())}:${pad(currentTime.getSeconds())}`;
 
   return (
     <div className="flex items-center gap-2 text-fg-2 transition-colors">
@@ -379,6 +219,7 @@ function ElectronApp() {
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const sessions = useSessionStore((s) => s.sessions);
   const isSidebarOpen = useUIStore((s) => s.isSidebarOpen);
+  const isQPanelOpen = useUIStore((s) => s.isQPanelOpen);
   const isTerminalPanelOpen = useUIStore((s) => s.isTerminalPanelOpen);
   const isBrowserPanelOpen = useUIStore((s) => s.isBrowserPanelOpen);
   const isExtensionsPanelOpen = useUIStore((s) => s.isExtensionsPanelOpen);
@@ -449,277 +290,9 @@ function ElectronApp() {
 
   const [isInitialized, setIsInitialized] = useState(false);
 
-  // Clock and lunch/bedtime enforcement system
-  const [showLunchModal, setShowLunchModal] = useState(false);
-  const [lunchReminderEnabled, setLunchReminderEnabled] = useState(false);
-  const [lunchTime, setLunchTime] = useState('12:00');
-  const [showBedtimeModal, setShowBedtimeModal] = useState(false);
-  const [bedtimeReminderEnabled, setBedtimeReminderEnabled] = useState(false);
-  const [bedtimeTime, setBedtimeTime] = useState('23:00');
-  const [showDailyReviewModal, setShowDailyReviewModal] = useState(false);
-  const [showBedtimeTaskReviewModal, setShowBedtimeTaskReviewModal] = useState(false);
-  const [showEveningPlanningLock, setShowEveningPlanningLock] = useState(false);
-  const dailyReviewWindowId = useMemo(() => getDailyReviewWindowId(), []);
 
-  const activeSession = sessions.find((s) => s.id === activeSessionId);
-
-  // Load lunch + bedtime settings
   // Codex-style unread dots: mark chats whose turn finished while unseen.
   useEffect(() => startUnreadTracking(), []);
-
-  useEffect(() => {
-    window.electronAPI.settings.get().then((settings) => {
-      setLunchReminderEnabled(settings.lunchReminderEnabled || false);
-      setLunchTime(settings.lunchReminderTime || '12:00');
-      setBedtimeReminderEnabled(settings.bedtimeReminderEnabled || false);
-      setBedtimeTime(settings.bedtimeReminderTime || '23:00');
-    });
-  }, []);
-
-  // Lunch enforcement check — runs every 60s (clock is handled by StatusBarClock component)
-  useEffect(() => {
-    const checkLunchStatus = async () => {
-      const today = new Date().toDateString();
-      const lunchLogged = localStorage.getItem('lunch-logged-date');
-
-      const settings = await window.electronAPI.settings.get();
-      if (!settings.lunchReminderEnabled) return;
-
-      const configuredTime = settings.lunchReminderTime || '12:00';
-      const [lunchHour, lunchMinute] = configuredTime.split(':').map(Number);
-
-      const now = new Date();
-      if (now.getHours() === lunchHour && now.getMinutes() === lunchMinute && lunchLogged !== today) {
-        setShowLunchModal(true);
-      }
-    };
-
-    const interval = setInterval(checkLunchStatus, 60000);
-    checkLunchStatus();
-
-    return () => clearInterval(interval);
-  }, []);
-
-  const handleLunchConfirmed = async (meal: string) => {
-    const today = new Date().toDateString();
-    localStorage.setItem('lunch-logged-date', today);
-
-    // Store in proper memory system
-    if (activeSession?.worktreePath) {
-      try {
-        console.log('[Lunch System] Attempting to store in memory:', {
-          worktreePath: activeSession.worktreePath,
-          meal,
-          date: today
-        });
-
-        const result = await window.electronAPI.memory.remember({
-          category: 'preference',
-          content: `Lunch on ${today}: ${meal}`,
-          source: 'user',
-        }, activeSession.worktreePath);
-
-        console.log('[Lunch System] Successfully logged to memory:', result);
-      } catch (error) {
-        console.error('[Lunch System] Failed to log to memory:', error);
-      }
-    } else {
-      console.warn('[Lunch System] No active session or worktree path, skipping memory storage');
-    }
-
-    setShowLunchModal(false);
-  };
-
-  // Bedtime enforcement check — runs every 60s
-  useEffect(() => {
-    const checkBedtimeStatus = async () => {
-      const today = new Date().toDateString();
-      const bedtimeLogged = localStorage.getItem('bedtime-logged-date');
-      const bedtimeSnoozed = localStorage.getItem('bedtime-snooze-until');
-
-      const settings = await window.electronAPI.settings.get();
-      if (!settings.bedtimeReminderEnabled) {
-        setShowBedtimeModal(false);
-        return;
-      }
-
-      const configuredTime = settings.bedtimeReminderTime || '23:00';
-      const [bedHour, bedMinute] = configuredTime.split(':').map(Number);
-
-      const now = new Date();
-
-      // Check if snoozed and snooze hasn't expired
-      if (bedtimeSnoozed) {
-        const snoozeExpiry = new Date(bedtimeSnoozed);
-        if (now < snoozeExpiry) {
-          setShowBedtimeModal(false);
-          return; // Still in snooze period
-        }
-      }
-
-      // Bedtime window: from bedtime hour until 4 AM the next morning.
-      // Dismissal lasts until 4 AM — not just until midnight. This prevents
-      // the modal from re-appearing at 00:01 because the date changed.
-      const hour = now.getHours();
-      const MORNING_CUTOFF = 4;
-      const isPastBedtime = (hour === bedHour && now.getMinutes() >= bedMinute) || hour > bedHour;
-      const isBeforeMorning = hour < MORNING_CUTOFF;
-      const inBedtimeWindow = isPastBedtime || isBeforeMorning;
-
-      // Hard stop: always show in bedtime window. Snooze gives 5 min,
-      // then locks completely until morning. No dismiss.
-      if (inBedtimeWindow) {
-        setShowBedtimeModal(true);
-      } else {
-        setShowBedtimeModal(false);
-        // Reset snooze tracker when morning comes
-        localStorage.removeItem('bedtime-snooze-used-today');
-      }
-    };
-
-    const interval = setInterval(checkBedtimeStatus, 60000);
-    checkBedtimeStatus();
-
-    return () => clearInterval(interval);
-  }, []);
-
-  const handleBedtimeDismiss = () => {
-    // "Go to Bed" closes the window. The modal will re-appear if reopened
-    // during bedtime window. Hard stop — no dismissal.
-    window.close();
-  };
-
-  const handleBedtimeSnooze = () => {
-    // Snooze for 5 minutes
-    const snoozeUntil = new Date(Date.now() + 5 * 60 * 1000).toISOString();
-    localStorage.setItem('bedtime-snooze-until', snoozeUntil);
-    setShowBedtimeModal(false);
-  };
-
-  // Daily task review check — runs every 60s
-  useEffect(() => {
-    const checkDailyReview = async () => {
-      const settings = await window.electronAPI.settings.get();
-      if ((settings as any).dailyReviewEnabled !== true) return;
-      if (!settings?.onboardingSkipped && !await useUIStore.getState().checkApiKey()) return;
-
-      const now = new Date();
-      const hour = now.getHours();
-      const min = now.getMinutes();
-      const today = now.toDateString();
-      const reviewTime = parseTimeParts((settings as any).dailyReviewTime, 9, 0);
-
-      // Show if: after configured review time, before 6 PM, not yet reviewed today.
-      const isPastReviewTime = hour > reviewTime.hour || (hour === reviewTime.hour && min >= reviewTime.minute);
-      const isBeforeEvening = hour < 18;
-      const reviewedToday = localStorage.getItem(DAILY_REVIEW_DONE_KEY) === today;
-
-      if (isPastReviewTime && isBeforeEvening && !reviewedToday && claimDailyReviewWindow(today, dailyReviewWindowId)) {
-        setShowDailyReviewModal(true);
-      }
-    };
-
-    const interval = setInterval(checkDailyReview, 60000);
-    checkDailyReview();
-    return () => clearInterval(interval);
-  }, [dailyReviewWindowId]);
-
-  useEffect(() => {
-    return () => releaseDailyReviewWindow(dailyReviewWindowId);
-  }, [dailyReviewWindowId]);
-
-  // Bedtime task review check — fires 30min before bedtime
-  useEffect(() => {
-    const checkBedtimeTaskReview = async () => {
-      const settings = await window.electronAPI.settings.get();
-      if (!(settings as any).bedtimeTaskReviewEnabled || !settings.bedtimeReminderEnabled) {
-        setShowBedtimeTaskReviewModal(false);
-        return;
-      }
-
-      const now = new Date();
-      const bedtime = settings.bedtimeReminderTime || '23:00';
-      const [bedHour, bedMin] = bedtime.split(':').map(Number);
-
-      // 30 min before bedtime
-      let reviewHour = bedHour;
-      let reviewMin = bedMin - 30;
-      if (reviewMin < 0) { reviewHour -= 1; reviewMin += 60; }
-
-      const hour = now.getHours();
-      const min = now.getMinutes();
-      const isPastReviewTime = hour > reviewHour || (hour === reviewHour && min >= reviewMin);
-      const isBeforeBedtime = hour < bedHour || (hour === bedHour && min < bedMin);
-      const reviewedToday = localStorage.getItem('bedtime-task-review-date') === now.toDateString();
-
-      if (isPastReviewTime && isBeforeBedtime && !reviewedToday) {
-        setShowBedtimeTaskReviewModal(true);
-      }
-    };
-
-    const interval = setInterval(checkBedtimeTaskReview, 60000);
-    checkBedtimeTaskReview();
-    return () => clearInterval(interval);
-  }, []);
-
-  const handleDailyReviewDismiss = () => {
-    localStorage.setItem(DAILY_REVIEW_DONE_KEY, new Date().toDateString());
-    releaseDailyReviewWindow(dailyReviewWindowId);
-    setShowDailyReviewModal(false);
-  };
-
-  const handleBedtimeTaskReviewDismiss = () => {
-    localStorage.setItem('bedtime-task-review-date', new Date().toDateString());
-    setShowBedtimeTaskReviewModal(false);
-  };
-
-  useEffect(() => {
-    const checkPlanningLock = async () => {
-      const settings = await window.electronAPI.settings.get();
-      if (settings.eveningPlanningLockEnabled === false) {
-        setShowEveningPlanningLock(false);
-        await window.electronAPI.app.setPlanningLock(false);
-        return;
-      }
-      const now = new Date();
-      const [hour, minute] = (settings.eveningPlanningLockTime || '22:30').split(':').map(Number);
-      const due = now.getHours() > hour || (now.getHours() === hour && now.getMinutes() >= minute);
-      const completed = localStorage.getItem(EVENING_PLANNING_DONE_KEY) === now.toDateString();
-      if (due && !completed) {
-        setShowEveningPlanningLock(true);
-        await window.electronAPI.app.setPlanningLock(
-          true,
-          settings.eveningPlanningCalendarUrl || 'https://calendar.google.com/calendar/u/0/r',
-        );
-      } else {
-        // A lock that was opened before midnight must not survive into the
-        // next day. The next planning window starts at the configured time.
-        setShowEveningPlanningLock(false);
-        await window.electronAPI.app.setPlanningLock(false);
-      }
-    };
-    const interval = setInterval(checkPlanningLock, 60000);
-    void checkPlanningLock();
-    return () => clearInterval(interval);
-  }, []);
-
-  const handleEveningPlanningComplete = () => {
-    localStorage.setItem(EVENING_PLANNING_DONE_KEY, new Date().toDateString());
-    setShowEveningPlanningLock(false);
-    void window.electronAPI.app.setPlanningLock(false);
-  };
-
-  const handleOpenPlanningCalendarEvents = async (events: PlanningCalendarEvent[]) => {
-    const settings = await window.electronAPI.settings.get();
-    const calendarUrl = settings.eveningPlanningCalendarUrl || 'https://calendar.google.com/calendar/u/0/r';
-    for (const event of events) {
-      await openLinkInAppBrowser(
-        createPlanningCalendarUrl(calendarUrl, event),
-        activeSessionId,
-        { forceInApp: true, newTab: true, tabName: `Plan: ${event.title}` },
-      );
-    }
-  };
 
   useEffect(() => {
     const init = async () => {
@@ -1118,7 +691,7 @@ function ElectronApp() {
   );
 
   return (
-    <div className={`h-screen w-screen flex flex-col bg-claude-bg overflow-hidden ${showEveningPlanningLock ? 'planning-lock-active' : ''}`}>
+    <div className="h-screen w-screen flex flex-col bg-claude-bg overflow-hidden">
       {/* Main layout — Codex-style: no full-width title bar; each column owns
           its slice of the top row (see components/layout/topbar.tsx). */}
       <TopBarControlsContext.Provider value={topBarControls}>
@@ -1135,11 +708,14 @@ function ElectronApp() {
 
         {/* Main content area */}
         <MainContent />
+
+        {/* Q (ChatGPT Dot) — optional third column */}
+        {isQPanelOpen && <QPanel />}
       </div>
       </TopBarControlsContext.Provider>
 
       {/* Status bar */}
-      <StatusBar center={<StatusBarClock lunchReminderEnabled={lunchReminderEnabled} lunchTime={lunchTime} bedtimeReminderEnabled={bedtimeReminderEnabled} bedtimeTime={bedtimeTime} />} />
+      <StatusBar center={<StatusBarClock />} />
 
       {/* Settings Dialog */}
       <SettingsDialog />
@@ -1158,32 +734,6 @@ function ElectronApp() {
 
       {/* Session Switcher (Ctrl+Tab) */}
       <SessionSwitcher />
-
-      {/* Lunch Lock Modal */}
-      {showBedtimeModal && (
-        <BedtimeLockModal onDismiss={handleBedtimeDismiss} onSnooze={handleBedtimeSnooze} />
-      )}
-      {showLunchModal && (
-        <LunchLockModal onConfirm={handleLunchConfirmed} />
-      )}
-      {showDailyReviewModal && (
-        <DailyReviewModal onDismiss={handleDailyReviewDismiss} />
-      )}
-      {showEveningPlanningLock && (
-        <PlanningLockErrorBoundary>
-          <DailyReviewModal
-            onDismiss={handleEveningPlanningComplete}
-            onOpenCalendarEvents={handleOpenPlanningCalendarEvents}
-            title="Plan Tomorrow"
-            description="Review your calendar, capture loose ends, rank tomorrow's work, and commit to the first move. Build stays locked until you finish."
-            lockMode
-            sessionDurationMinutes={15}
-          />
-        </PlanningLockErrorBoundary>
-      )}
-      {showBedtimeTaskReviewModal && (
-        <BedtimeTaskReviewModal onDismiss={handleBedtimeTaskReviewDismiss} />
-      )}
 
       {/* QMD Semantic Search Prompt */}
       <QMDPrompt />

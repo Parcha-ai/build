@@ -10,6 +10,7 @@ import { PARABLE_MODE_ID } from '../../shared/config/parable';
 import { CASCADE_MODE_ID } from '../../shared/config/cascade';
 import { isLegacyGeminiCliModel, migrateLegacyGeminiModel } from '../../shared/utils/antigravity';
 import { getSessionDisplayName, getRemoteSessionProjectKey } from '../utils/session-display';
+import { useChatDraftStore } from './chat-draft.store';
 
 // Check if running in Electron environment
 const hasElectronAPI = typeof window !== 'undefined' && !!window.electronAPI;
@@ -138,6 +139,9 @@ function hasSameSessionListIdentity(current: Session[], next: Session[]): boolea
       a.parentSessionId !== b.parentSessionId ||
       a.tabHidden !== b.tabHidden ||
       a.isStarred !== b.isStarred ||
+      a.lastActivityAt !== b.lastActivityAt ||
+      a.archivedAt !== b.archivedAt ||
+      a.unarchivedAt !== b.unarchivedAt ||
       a.starredAt !== b.starredAt ||
       a.model !== b.model ||
       a.remoteHarness !== b.remoteHarness ||
@@ -461,6 +465,11 @@ interface SessionState {
   toggleFastMode: () => void;
   setSelectedModel: (sessionId: string, model: string, trigger?: HarnessSelectionTrigger) => void;
   loadAvailableModels: () => Promise<void>;
+  /**
+   * If this fresh project chat's draft settings ask for a worktree, create it
+   * before the first turn. Returns false (and records the error) when it fails.
+   */
+  ensureDraftWorktree: (sessionId: string) => Promise<boolean>;
   sendMessage: (sessionId: string, message: string, attachments?: unknown[], opts?: {
     existingMessageId?: string;
     suppressUserMessage?: boolean;
@@ -2253,7 +2262,15 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       if (!session?.id) return;
       discoveryRevision += 1;
       set((state) => ({
-        sessions: state.sessions.map((s) => (s.id === session.id ? session : s)),
+        // Status events carry the raw record; keep the list-derived activity/archive fields.
+        sessions: state.sessions.map((s) => (s.id === session.id
+          ? {
+              ...session,
+              lastActivityAt: session.lastActivityAt ?? s.lastActivityAt,
+              archivedAt: session.archivedAt ?? s.archivedAt,
+              unarchivedAt: session.unarchivedAt ?? s.unarchivedAt,
+            }
+          : s)),
         htmlRenderMode: session.htmlRenderMode === 'md' || session.htmlRenderMode === 'html'
           ? {
               ...state.htmlRenderMode,
@@ -2891,8 +2908,34 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
   },
 
+  ensureDraftWorktree: async (sessionId) => {
+    if (!hasElectronAPI) return true;
+    const drafts = useChatDraftStore.getState();
+    const draft = drafts.drafts[sessionId];
+    const session = get().sessions.find((s) => s.id === sessionId);
+    if (!draft?.worktree || !session || session.isWorktree) return true;
+    drafts.setPreparing(sessionId, true);
+    drafts.setError(sessionId, undefined);
+    try {
+      const updated = await window.electronAPI.workspace.prepareChatWorktree(sessionId, draft.baseBranch);
+      set((state) => ({
+        sessions: state.sessions.map((s) => (s.id === sessionId ? { ...s, ...updated } : s)),
+      }));
+      useChatDraftStore.getState().clearDraft(sessionId);
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(error);
+      useChatDraftStore.getState().setError(sessionId, `Could not create the worktree: ${message}`);
+      return false;
+    } finally {
+      useChatDraftStore.getState().setPreparing(sessionId, false);
+    }
+  },
+
   sendMessage: async (sessionId, message, attachments, opts) => {
     if (!hasElectronAPI) return;
+    // A fresh project chat set to "New worktree" gets its checkout first.
+    if (!opts?.fromQueueDrain && !(await get().ensureDraftWorktree(sessionId))) return;
     let state = get();
     const suppressUserMessage = Boolean(opts?.suppressUserMessage);
     const fromQueueDrain = Boolean(opts?.fromQueueDrain);
@@ -4507,16 +4550,23 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     const unsubCaptainDeliver = window.electronAPI.workspace?.onCaptainDeliver?.((delivery) => {
       console.log(`[SessionStore] Captain message for ${delivery.toSessionId} from ${delivery.fromSessionId}`);
       const ack = window.electronAPI.workspace?.ackCaptainDelivery;
-      const current = get();
-      if (!current.sessions.some((session) => session.id === delivery.toSessionId)) {
-        console.warn(`[SessionStore] Captain target ${delivery.toSessionId} is not loaded; dropping message`);
-        ack?.(delivery.id, 'failed', 'Target chat is not loaded in Build');
-        return;
-      }
-      const busy = Boolean(current.isStreaming[delivery.toSessionId] || current.isProcessingQueue[delivery.toSessionId]);
-      void current.sendMessage(delivery.toSessionId, delivery.text, undefined, busy ? { forceQueue: true } : undefined)
-        .then(() => ack?.(delivery.id, busy ? 'queued' : 'delivered'))
-        .catch((error: unknown) => ack?.(delivery.id, 'failed', error instanceof Error ? error.message : String(error)));
+      void (async () => {
+        if (!get().sessions.some((session) => session.id === delivery.toSessionId)) {
+          // A chat the Captain just started (start_session) exists in main but not here yet.
+          const fetched = await window.electronAPI.sessions.get(delivery.toSessionId).catch(() => null);
+          if (!fetched) {
+            console.warn(`[SessionStore] Captain target ${delivery.toSessionId} is not loaded; dropping message`);
+            ack?.(delivery.id, 'failed', 'Target chat is not loaded in Build');
+            return;
+          }
+          if (!get().sessions.some((session) => session.id === fetched.id)) get().addSession(fetched);
+          if (fetched.model && !get().selectedModel[fetched.id]) get().setSelectedModel(fetched.id, fetched.model, 'api');
+        }
+        const current = get();
+        const busy = Boolean(current.isStreaming[delivery.toSessionId] || current.isProcessingQueue[delivery.toSessionId]);
+        await current.sendMessage(delivery.toSessionId, delivery.text, undefined, busy ? { forceQueue: true } : undefined);
+        ack?.(delivery.id, busy ? 'queued' : 'delivered');
+      })().catch((error: unknown) => ack?.(delivery.id, 'failed', error instanceof Error ? error.message : String(error)));
     }) || noop;
 
     // Listen for queue:send-next from the main-process MessageQueueService.
@@ -4610,6 +4660,15 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     // Listen for queue:state-changed to keep the renderer in sync with the
     // main-process queue (source of truth).
     const unsubQueueStateChanged = window.electronAPI.claude.onQueueStateChanged((sessionId: string, state: any) => {
+      // Codex steering: rows that leave the queue mid-turn were delivered into the
+      // running turn (main records them in the transcript with the same ids).
+      // Show them now instead of waiting for the next transcript reload.
+      const before = get();
+      const incomingIds = new Set((Array.isArray(state.messages) ? state.messages : []).map((m: any) => m.id));
+      const streamModel = before.activeStreamModel[sessionId] || getSessionModel(before, sessionId) || '';
+      const steered = before.isStreaming[sessionId] && streamModel.startsWith('codex')
+        ? (before.messageQueue[sessionId] || []).filter((m) => !incomingIds.has(m.id) && !m.suppressUserMessage && m.message?.trim())
+        : [];
       set((s) => ({
         ...(() => {
           const incomingMessages = Array.isArray(state.messages) ? state.messages : [];
@@ -4638,6 +4697,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           })),
         },
       }));
+      if (steered.length) {
+        set((s) => {
+          const current = s.messages[sessionId] || [];
+          const known = new Set(current.map((m) => m.id));
+          const added = steered
+            .filter((m) => !known.has(m.id))
+            .map((m) => ({ id: m.id, role: 'user' as const, content: m.message, timestamp: new Date(), harness: 'codex' } as ChatMessage));
+          return added.length ? { messages: { ...s.messages, [sessionId]: [...current, ...added] } } : {};
+        });
+      }
     });
 
     return () => {

@@ -73,7 +73,7 @@ export const VoiceModeStatusBar: React.FC<VoiceModeStatusBarProps> = ({ sessionI
             const realtimeVoice = event.target.value as RealtimeVoiceOption;
             void updateSettings({ realtimeVoice });
           }}
-          className="max-w-24 bg-ink-3 px-1.5 py-0.5 text-[11.5px] normal-case tracking-normal text-fg-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] focus:shadow-[inset_0_0_0_1px_rgba(76,154,255,0.6)] focus:outline-none"
+          className="max-w-24 bg-ink-3 px-1.5 py-0.5 text-[11.5px] normal-case tracking-normal text-fg-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] focus:shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.6)] focus:outline-none"
           title="Change realtime voice"
         >
           {REALTIME_VOICE_OPTIONS.map((voice) => (
@@ -100,7 +100,7 @@ export const VoiceModeStatusBar: React.FC<VoiceModeStatusBarProps> = ({ sessionI
         .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
         .hide-scrollbar::-webkit-scrollbar { display: none; }
         .grep-speaking-shimmer {
-          background: linear-gradient(90deg, #4C9AFF 0%, #CFE2FF 45%, #4C9AFF 100%);
+          background: linear-gradient(90deg, rgb(var(--accent-rgb)) 0%, #CFE2FF 45%, rgb(var(--accent-rgb)) 100%);
           background-size: 200% 100%;
           -webkit-background-clip: text;
           background-clip: text;

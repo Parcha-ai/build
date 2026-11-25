@@ -1257,7 +1257,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                           type="checkbox"
                           checked={createWorktree}
                           onChange={(e) => setCreateWorktree(e.target.checked)}
-                          className="mt-0.5 w-4 h-4 accent-[#4C9AFF]"
+                          className="mt-0.5 w-4 h-4 accent-accent"
                         />
                         <div>
                           <div className="text-[13px] font-medium text-fg mb-1">
@@ -1288,7 +1288,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                               name="worktree-setup"
                               checked={worktreeSetupType === 'none'}
                               onChange={() => setWorktreeSetupType('none')}
-                              className="w-3 h-3 accent-[#4C9AFF]"
+                              className="w-3 h-3 accent-accent"
                             />
                             <span className="text-[13px] text-fg-2">No Setup</span>
                           </label>
@@ -1298,7 +1298,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                               name="worktree-setup"
                               checked={worktreeSetupType === 'script'}
                               onChange={() => setWorktreeSetupType('script')}
-                              className="w-3 h-3 accent-[#4C9AFF]"
+                              className="w-3 h-3 accent-accent"
                             />
                             <span className="text-[13px] text-fg-2">Shell Script</span>
                           </label>
@@ -1308,7 +1308,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                               name="worktree-setup"
                               checked={worktreeSetupType === 'instructions'}
                               onChange={() => setWorktreeSetupType('instructions')}
-                              className="w-3 h-3 accent-[#4C9AFF]"
+                              className="w-3 h-3 accent-accent"
                             />
                             <span className="text-[13px] text-fg-2">Instructions for Claude</span>
                           </label>
@@ -1428,7 +1428,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                               setWorktreeScriptPath('');
                             }
                           }}
-                          className="mt-0.5 w-3 h-3 accent-[#4C9AFF]"
+                          className="mt-0.5 w-3 h-3 accent-accent"
                         />
                         <div>
                           <span className="text-[13px] text-fg-2">Override existing setup</span>
@@ -1448,7 +1448,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                                 name="worktree-setup-override"
                                 checked={worktreeSetupType === 'none'}
                                 onChange={() => setWorktreeSetupType('none')}
-                                className="w-3 h-3 accent-[#4C9AFF]"
+                                className="w-3 h-3 accent-accent"
                               />
                               <span className="text-[13px] text-fg-2">No Setup (remove existing)</span>
                             </label>
@@ -1458,7 +1458,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                                 name="worktree-setup-override"
                                 checked={worktreeSetupType === 'script'}
                                 onChange={() => setWorktreeSetupType('script')}
-                                className="w-3 h-3 accent-[#4C9AFF]"
+                                className="w-3 h-3 accent-accent"
                               />
                               <span className="text-[13px] text-fg-2">Shell Script</span>
                             </label>
@@ -1468,7 +1468,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                                 name="worktree-setup-override"
                                 checked={worktreeSetupType === 'instructions'}
                                 onChange={() => setWorktreeSetupType('instructions')}
-                                className="w-3 h-3 accent-[#4C9AFF]"
+                                className="w-3 h-3 accent-accent"
                               />
                               <span className="text-[13px] text-fg-2">Instructions for Claude</span>
                             </label>

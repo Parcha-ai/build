@@ -10,6 +10,9 @@ import { useSessionStore } from './stores/session.store';
 import { useUIStore } from './stores/ui.store';
 import { useAudioStore } from './stores/audio.store';
 import './styles/globals.css';
+import { initAccentColor } from './utils/accent';
+
+initAccentColor();
 
 // Create React Query client
 const queryClient = new QueryClient({

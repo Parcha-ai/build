@@ -924,7 +924,7 @@ export default function ExtensionsExplorer({ sessionId, projectPath }: Extension
             </div>
 
             {/* Info */}
-            <div className="p-3 bg-accent/10 shadow-[inset_0_0_0_1px_rgba(76,154,255,0.3)]">
+            <div className="p-3 bg-accent/10 shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.3)]">
               <p className="text-[13px] text-accent-text">
                 This plugin provides commands, skills, and agents that appear in their respective sections.
                 {plugin.enabled ? ' Currently enabled and available for use.' : ' Currently disabled - enable to use its features.'}
@@ -1718,7 +1718,7 @@ export default function ExtensionsExplorer({ sessionId, projectPath }: Extension
                       {installFile ? installFile.name : 'Choose file...'}
                     </button>
                     {installFile && (
-                      <div className="flex items-center justify-between px-3 py-2 bg-accent/10 shadow-[inset_0_0_0_1px_rgba(76,154,255,0.3)]">
+                      <div className="flex items-center justify-between px-3 py-2 bg-accent/10 shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.3)]">
                         <span className="text-[12px] text-accent-text font-mono">{installFile.name}</span>
                         <button
                           onClick={() => setInstallFile(null)}
@@ -1743,7 +1743,7 @@ export default function ExtensionsExplorer({ sessionId, projectPath }: Extension
                   checked={installGlobal}
                   onChange={(e) => setInstallGlobal(e.target.checked)}
                   disabled={installing}
-                  className="accent-[#4C9AFF]"
+                  className="accent-accent"
                 />
                 <label htmlFor="installGlobal" className="text-[12px] text-fg-4">
                   Install globally (available in all projects)
@@ -1850,7 +1850,7 @@ export default function ExtensionsExplorer({ sessionId, projectPath }: Extension
                     checked={!newSkillGlobal}
                     onChange={() => setNewSkillGlobal(false)}
                     disabled={creating || !projectPath}
-                    className="accent-[#4C9AFF]"
+                    className="accent-accent"
                   />
                   <FolderGit size={14} className="text-fg-4" />
                   <span className="text-[13px] text-fg-2">Project</span>
@@ -1862,7 +1862,7 @@ export default function ExtensionsExplorer({ sessionId, projectPath }: Extension
                     checked={newSkillGlobal}
                     onChange={() => setNewSkillGlobal(true)}
                     disabled={creating}
-                    className="accent-[#4C9AFF]"
+                    className="accent-accent"
                   />
                   <User size={14} className="text-fg-4" />
                   <span className="text-[13px] text-fg-2">Global (all projects)</span>

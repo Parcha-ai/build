@@ -3,6 +3,8 @@
  * can be verified with scripts/verify-codex-thread-import.ts.
  */
 import { v4 as uuid } from 'uuid';
+import { stripHarnessPreamble } from '../../shared/utils/harness-preamble';
+import type { Session } from '../../shared/types';
 import type { Machine, Project } from '../../shared/types/workspace';
 import { normalizePath } from '../../shared/utils/project-identity';
 import type { CodexThreadPlacement } from './codex-projects.service';
@@ -102,7 +104,7 @@ function stripInjectedBlocks(text: string): string {
 export function codexThreadTitle(thread: Pick<CodexThread, 'name' | 'preview'>): string {
   const named = thread.name?.replace(/\s+/g, ' ').trim();
   if (named) return named.slice(0, 120);
-  const line = stripInjectedBlocks(thread.preview || '')
+  const line = stripInjectedBlocks(stripHarnessPreamble(thread.preview || ''))
     .split('\n')
     .map((l) => l.trim())
     .find((l) => l.length > 0);
@@ -175,7 +177,7 @@ export function codexTurnsToTranscript(thread: CodexThread): TranscriptEntry[] {
     const toolCalls: TranscriptToolCall[] = [];
     for (const item of items) {
       if (item.type === 'userMessage') {
-        const text = userText(item);
+        const text = stripHarnessPreamble(userText(item));
         if (text.trim()) {
           entries.push({ id: `codex-${String(item.id)}`, role: 'user', content: text, timestamp: startIso, harness: 'codex', model });
         }
@@ -202,3 +204,41 @@ export function codexTurnsToTranscript(thread: CodexThread): TranscriptEntry[] {
   return entries;
 }
 
+/**
+ * File a chat that already owns a Codex thread (a remote-discovery mirror, or a
+ * chat Build started) under the project Codex placed the thread in. Without it
+ * the chat falls back to cwd matching, and Codex worktrees
+ * (~/.codex/worktrees/<id>/<repo>) or a home-folder cwd land in the catch-all
+ * home project. Never overrides a project the chat already has (a manual move).
+ */
+export function fileUnderCodexProject(store: { get(key: string): unknown; set(key: string, value: unknown): void }, sessionId: string, project: Pick<Project, 'id'>): boolean {
+  const key = `sessions.${sessionId}`;
+  const session = store.get(key) as Session | undefined;
+  if (!session || session.projectId) return false;
+  store.set(`${key}.projectId`, project.id);
+  return true;
+}
+
+const comparable = (entry: Pick<TranscriptEntry, 'role' | 'content'>): string =>
+  `${entry.role}:${stripHarnessPreamble(entry.content || '').replace(/\s+/g, ' ').trim()}`;
+
+/**
+ * Bring a chat's Build transcript up to date with its Codex thread. The thread
+ * holds every turn, including the ones Build sent (Build resumes the same
+ * thread), so its entries are authoritative. Build-only entries (another
+ * harness's turns in a mixed chat, notices) are kept and slotted in by time.
+ * Returns null when the transcript already has everything.
+ */
+export function mergeNativeCodexTranscript(build: TranscriptEntry[], native: TranscriptEntry[]): TranscriptEntry[] | null {
+  if (!native.length) return null;
+  const nativeKeys = new Set(native.map(comparable));
+  const buildKeys = new Set(build.map(comparable));
+  const missing = native.filter((entry) => !buildKeys.has(comparable(entry)));
+  if (!missing.length) return null;
+  const buildOnly = build.filter((entry) => !nativeKeys.has(comparable(entry)));
+  const time = (entry: TranscriptEntry) => Date.parse(String(entry.timestamp || '')) || 0;
+  return [...native, ...buildOnly]
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => time(a.entry) - time(b.entry) || a.index - b.index)
+    .map(({ entry }) => entry);
+}

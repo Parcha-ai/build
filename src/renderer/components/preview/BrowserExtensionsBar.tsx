@@ -317,7 +317,7 @@ export default function BrowserExtensionsBar({
           if (next) updateMenuPosition();
           setOpen(next);
         }}
-        className={`w-7 h-7 flex items-center justify-center transition-colors ${open ? 'bg-[rgba(76,154,255,0.13)] text-accent-text' : 'text-fg-4 hover:text-fg hover:bg-claude-surface-hover'}`}
+        className={`w-7 h-7 flex items-center justify-center transition-colors ${open ? 'bg-[rgb(var(--accent-rgb)/0.13)] text-accent-text' : 'text-fg-4 hover:text-fg hover:bg-claude-surface-hover'}`}
         title="Extensions"
         aria-label="Extensions"
         aria-expanded={open}
@@ -395,7 +395,7 @@ export default function BrowserExtensionsBar({
                 onChange={(event) => setInstallInput(event.target.value)}
                 placeholder="Web Store link or extension ID"
                 spellCheck={false}
-                className="min-w-0 flex-1 h-7 bg-ink-2 px-2 text-[12px] text-fg placeholder:text-fg-4 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] focus:outline-none focus:shadow-[inset_0_0_0_1px_rgba(76,154,255,0.45)]"
+                className="min-w-0 flex-1 h-7 bg-ink-2 px-2 text-[12px] text-fg placeholder:text-fg-4 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] focus:outline-none focus:shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.45)]"
               />
               <button
                 type="submit"

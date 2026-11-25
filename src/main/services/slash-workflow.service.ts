@@ -203,9 +203,10 @@ export class SlashWorkflowService {
   ): Promise<{ commands: Command[]; skills: Skill[] }> {
     if (session?.sshConfig) {
       const remoteWorkdir = session.worktreePath || session.sshConfig.remoteWorkdir || session.repoPath;
+      // Remote scans throw on SSH failure (so failures aren't cached); treat as none found here.
       const [commands, skills] = await Promise.all([
-        sshService.scanRemoteCommands(sessionId, session.sshConfig, remoteWorkdir),
-        sshService.scanRemoteSkills(sessionId, session.sshConfig, remoteWorkdir),
+        sshService.scanRemoteCommands(sessionId, session.sshConfig, remoteWorkdir).catch(() => []),
+        sshService.scanRemoteSkills(sessionId, session.sshConfig, remoteWorkdir).catch(() => []),
       ]);
       return { commands, skills };
     }

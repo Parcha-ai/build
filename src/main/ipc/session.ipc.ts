@@ -14,6 +14,8 @@ import { CachedStore } from '../cached-store';
 import { updateInitialSessionTitle } from '../services/session-title.service';
 import { stripPassphrase } from '../services/machine-secrets.service';
 import { codexThreadImportEvents } from '../services/codex-threads.service';
+import { backfillSessionActivity, sessionActivityEvents, setSessionArchived } from '../services/session-activity.service';
+import { activityMs, isArchiveEligible, isSessionArchived, toMs } from '../../shared/utils/session-archive';
 
 const sessionService = new SessionService();
 
@@ -32,6 +34,17 @@ export function registerSessionHandlers(ipcMain: IpcMain): void {
 
   // Codex desktop threads imported into Build (codex-threads.service).
   codexThreadImportEvents.on('imported', () => sessionService.refreshSessionList());
+
+  // Auto-archive: new activity on an archived chat un-archives it; refresh the lists.
+  sessionActivityEvents.on('unarchived', () => sessionService.refreshSessionList());
+  scheduleArchiveSweeps();
+
+  ipcMain.handle(IPC_CHANNELS.SESSION_SET_ARCHIVED, async (_, sessionId: string, archived: boolean) => {
+    if (typeof sessionId !== 'string' || !sessionId) throw new Error('Invalid session id');
+    setSessionArchived(sessionId, archived === true);
+    console.log(`[Archive] ${sessionId.slice(0, 8)} ${archived ? 'archived' : 'unarchived'} manually`);
+    sessionService.refreshSessionList();
+  });
 
   ipcMain.handle(IPC_CHANNELS.SESSION_CREATE, async (_, config) => {
     return sessionService.createSession(config);
@@ -197,4 +210,84 @@ export function registerSessionHandlers(ipcMain: IpcMain): void {
       return [];
     }
   });
+}
+
+// ---------------------------------------------------------------------------
+// Auto-archive sweep: chats idle for 30 days leave the sidebar and Factory board.
+// Reversible (archive record only; nothing is deleted) and undone by new activity.
+// ---------------------------------------------------------------------------
+
+const ARCHIVE_FIRST_SWEEP_DELAY_MS = 45_000; // after startup discovery settles
+const ARCHIVE_SWEEP_INTERVAL_MS = 6 * 60 * 60 * 1000;
+let archiveSweepsScheduled = false;
+let archiveSweepRunning = false;
+
+function scheduleArchiveSweeps(): void {
+  if (archiveSweepsScheduled) return;
+  archiveSweepsScheduled = true;
+  setTimeout(() => { void runArchiveSweep('startup'); }, ARCHIVE_FIRST_SWEEP_DELAY_MS);
+  setInterval(() => { void runArchiveSweep('interval'); }, ARCHIVE_SWEEP_INTERVAL_MS);
+}
+
+export async function runArchiveSweep(reason: string): Promise<{ archived: number; alreadyArchived: number; total: number }> {
+  if (archiveSweepRunning) return { archived: 0, alreadyArchived: 0, total: 0 };
+  archiveSweepRunning = true;
+  try {
+    // One-off truthful backfill for chats with no recorded activity yet.
+    const before = await sessionService.listSessions();
+    const backfill = await backfillSessionActivity(before.map((session) => session.id));
+    const sessions = await sessionService.listSessions();
+
+    const settingsStore = new Store({ name: 'claudette-settings' }) as any;
+    const activeSessionId = (settingsStore.get('activeSessionId') as string | undefined) || null;
+    const isBusy = (id: string): boolean => {
+      if (claudeService.hasActiveQuery(id)) return true;
+      const pending = claudeService.getPendingInteraction(id);
+      return !!pending.permissionTool || pending.question;
+    };
+
+    // A tab group (root + fork tabs) archives together: judge it by its latest activity.
+    const byId = new Map(sessions.map((session) => [session.id, session]));
+    const rootOf = (session: Session): string => {
+      let current = session;
+      for (let hops = 0; current.parentSessionId && hops < 20; hops++) {
+        const parent = byId.get(current.parentSessionId);
+        if (!parent) break;
+        current = parent;
+      }
+      return current.id;
+    };
+    const groupActivity = new Map<string, number>();
+    for (const session of sessions) {
+      const root = rootOf(session);
+      groupActivity.set(root, Math.max(groupActivity.get(root) || 0, activityMs(session), toMs(session.unarchivedAt)));
+    }
+
+    const now = Date.now();
+    let archived = 0;
+    let alreadyArchived = 0;
+    const buckets = { real: { '<7d': 0, '7-30d': 0, '>=30d': 0 }, fallback: { '<7d': 0, '7-30d': 0, '>=30d': 0 } };
+    for (const session of sessions) {
+      const ageDays = (now - activityMs(session)) / 86_400_000;
+      const bucket = ageDays < 7 ? '<7d' : ageDays < 30 ? '7-30d' : '>=30d';
+      buckets[session.lastActivityAt ? 'real' : 'fallback'][bucket] += 1;
+      if (isSessionArchived(session)) { alreadyArchived += 1; continue; }
+      if (isArchiveEligible(session, { now, activeSessionId, isBusy, groupActivityMs: groupActivity.get(rootOf(session)) })) {
+        setSessionArchived(session.id, true);
+        archived += 1;
+      }
+    }
+    console.log(
+      `[Archive] Sweep (${reason}): ${archived} newly archived, ${alreadyArchived} already archived, ${sessions.length} total; `
+      + `backfilled ${backfill.filled} from transcripts (${backfill.missing} without one); `
+      + `activity real=${JSON.stringify(buckets.real)} fallback(updatedAt)=${JSON.stringify(buckets.fallback)}`,
+    );
+    if (archived > 0) sessionService.refreshSessionList();
+    return { archived, alreadyArchived, total: sessions.length };
+  } catch (error) {
+    console.warn('[Archive] Sweep failed:', error instanceof Error ? error.message : String(error));
+    return { archived: 0, alreadyArchived: 0, total: 0 };
+  } finally {
+    archiveSweepRunning = false;
+  }
 }

@@ -131,7 +131,7 @@ export function parseBoardPullRequest(output: string): BoardPullRequest | null {
     return null;
   }
   if (!Array.isArray(parsed) || parsed.length === 0) return null;
-  const raw = parsed[0] as RawPullRequest & { state?: unknown; mergedAt?: unknown; closedAt?: unknown };
+  const raw = parsed[0] as RawPullRequest & { state?: unknown; mergedAt?: unknown; closedAt?: unknown; headRefName?: unknown };
   const base = parsePullRequestStatus(JSON.stringify([raw]));
   if (!base) return null;
   const rawState = asString(raw.state)?.toUpperCase();
@@ -142,6 +142,7 @@ export function parseBoardPullRequest(output: string): BoardPullRequest | null {
     isDraft: raw.isDraft === true,
     ...(asString(raw.mergedAt) ? { mergedAt: asString(raw.mergedAt) } : {}),
     ...(asString(raw.closedAt) ? { closedAt: asString(raw.closedAt) } : {}),
+    ...(asString(raw.headRefName) ? { headRefName: asString(raw.headRefName) } : {}),
   };
 }
 
@@ -165,4 +166,23 @@ export function normalizeGitHubRepository(remoteUrl: string): string | null {
   } catch {
     return null;
   }
+}
+
+const PULL_REQUEST_URL_RE = /github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)/g;
+
+/**
+ * The PR a chat is actually working on, read from its own transcript: the last
+ * github.com/<repository>/pull/<n> URL that names this repository. A chat's
+ * stored branch goes stale (imported Codex threads record the branch the
+ * thread STARTED on, and agents switch branches mid-chat), so the PR the agent
+ * itself linked is the better signal. Other repositories' URLs are ignored.
+ */
+export function latestReferencedPullRequest(text: string, repository: string | null | undefined): number | null {
+  if (!text || !repository) return null;
+  const want = repository.toLowerCase().replace(/^github\.com\//, '');
+  let latest: number | null = null;
+  for (const match of text.matchAll(PULL_REQUEST_URL_RE)) {
+    if (`${match[1]}/${match[2]}`.toLowerCase() === want) latest = Number(match[3]);
+  }
+  return latest;
 }

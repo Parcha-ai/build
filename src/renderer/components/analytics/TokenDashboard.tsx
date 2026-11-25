@@ -77,7 +77,7 @@ function Sparkline({ data, width, height, color }: SparklineProps) {
   if (data.length === 0 || data.every(d => d === 0)) {
     return (
       <svg width={width} height={height} className="opacity-30">
-        <line x1="0" y1={height / 2} x2={width} y2={height / 2} stroke={color} strokeWidth="1" strokeDasharray="2,2" />
+        <line x1="0" y1={height / 2} x2={width} y2={height / 2} style={{ stroke: color }} strokeWidth="1" strokeDasharray="2,2" />
       </svg>
     );
   }
@@ -86,7 +86,7 @@ function Sparkline({ data, width, height, color }: SparklineProps) {
   const points = data.map((v, i) => `${i * step},${height - (v / max) * (height - 4)}`).join(' ');
   return (
     <svg width={width} height={height}>
-      <polyline fill="none" stroke={color} strokeWidth="1.5" points={points} />
+      <polyline fill="none" style={{ stroke: color }} strokeWidth="1.5" points={points} />
     </svg>
   );
 }
@@ -181,7 +181,7 @@ export default function TokenDashboard({ onClose }: { onClose: () => void }) {
             <input
               value={planInput}
               onChange={(e) => setPlanInput(e.target.value)}
-              className="flex-1 bg-ink-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] px-2 py-1 text-fg text-[12px] focus:outline-none focus:shadow-[inset_0_0_0_1px_rgba(76,154,255,0.6)]"
+              className="flex-1 bg-ink-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] px-2 py-1 text-fg text-[12px] focus:outline-none focus:shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.6)]"
               placeholder="Pro / Team / Enterprise"
             />
           </div>
@@ -190,7 +190,7 @@ export default function TokenDashboard({ onClose }: { onClose: () => void }) {
             <input
               value={tierInput}
               onChange={(e) => setTierInput(e.target.value)}
-              className="flex-1 bg-ink-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] px-2 py-1 text-fg text-[12px] focus:outline-none focus:shadow-[inset_0_0_0_1px_rgba(76,154,255,0.6)]"
+              className="flex-1 bg-ink-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] px-2 py-1 text-fg text-[12px] focus:outline-none focus:shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.6)]"
               type="number"
               min="1"
             />
@@ -275,7 +275,7 @@ export default function TokenDashboard({ onClose }: { onClose: () => void }) {
             data={summary.hourlyTimeline.map(h => h.tokens)}
             width={400}
             height={40}
-            color="#4C9AFF"
+            color="rgb(var(--accent-rgb))"
           />
           <div className="flex justify-between mt-1">
             <span className="font-mono text-[10.5px] text-fg-4">

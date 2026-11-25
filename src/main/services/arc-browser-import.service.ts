@@ -307,7 +307,11 @@ export class ArcBrowserImportService {
     }
   }
 
-  async importCookies(profileId: string, targetSession: ElectronSession): Promise<ArcCookieImportResult> {
+  /**
+   * Copy an Arc profile's cookies into an Electron session. `hostSuffixes` limits the
+   * copy to those sites (e.g. the Q panel only takes ChatGPT/OpenAI sign-in cookies).
+   */
+  async importCookies(profileId: string, targetSession: ElectronSession, options: { hostSuffixes?: string[] } = {}): Promise<ArcCookieImportResult> {
     this.assertSupported();
     if (!profileId || profileId.includes('/') || profileId.includes('\\') || profileId.includes('\0')) {
       throw new Error('Invalid Arc profile.');
@@ -339,6 +343,10 @@ export class ArcBrowserImportService {
           // Electron's cookie API cannot faithfully represent CHIPS partition
           // keys, so do not widen partitioned cookies into global cookies.
           if (row.topFrameSiteKey) return 'skipped';
+          if (options.hostSuffixes?.length) {
+            const host = row.hostKey.replace(/^\./, '').toLowerCase();
+            if (!options.hostSuffixes.some((suffix) => host === suffix || host.endsWith(`.${suffix}`))) return 'skipped';
+          }
 
           const expirationDate = row.hasExpires
             ? chromiumCookieTimeToUnixSeconds(row.expiresUtc)

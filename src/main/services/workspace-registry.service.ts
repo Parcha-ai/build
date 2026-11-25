@@ -68,7 +68,7 @@ export interface BackfillResult {
   projectsPinned: string[];
 }
 
-export type ProjectPatch = Partial<Pick<Project, 'name' | 'pinned' | 'order' | 'runMode' | 'lastModel' | 'captainSessionId' | 'captainModel'>>;
+export type ProjectPatch = Partial<Pick<Project, 'name' | 'pinned' | 'order' | 'runMode' | 'lastModel' | 'captainSessionId' | 'captainModel' | 'captainWatchesCrew'>>;
 
 export const legacyMachineKey = (username: string, host: string): string => `ssh:${username}@${host}`;
 
@@ -595,6 +595,8 @@ export class WorkspaceRegistry {
       if (patch.captainModel && typeof patch.captainModel !== 'string') throw new Error('Invalid captain model');
       project.captainModel = patch.captainModel?.trim() || undefined;
     }
+    // Stored only when off; on is the default.
+    if (patch.captainWatchesCrew !== undefined) project.captainWatchesCrew = patch.captainWatchesCrew === false ? false : undefined;
     project.updatedAt = this.now();
     this.changed();
     return project;

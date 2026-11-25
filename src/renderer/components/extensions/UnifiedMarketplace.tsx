@@ -1103,7 +1103,7 @@ function ManualMcpInstallDialog({
                   checked={installType === 'npm'}
                   onChange={() => setInstallType('npm')}
                   disabled={installing}
-                  className="accent-[#4C9AFF]"
+                  className="accent-accent"
                 />
                 <Package size={14} className="text-fg-4" />
                 <span className="text-[13px] text-fg-2">npm Package</span>
@@ -1115,7 +1115,7 @@ function ManualMcpInstallDialog({
                   checked={installType === 'remote'}
                   onChange={() => setInstallType('remote')}
                   disabled={installing}
-                  className="accent-[#4C9AFF]"
+                  className="accent-accent"
                 />
                 <Globe size={14} className="text-fg-4" />
                 <span className="text-[13px] text-fg-2">Remote URL</span>

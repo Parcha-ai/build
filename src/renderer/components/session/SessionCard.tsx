@@ -441,7 +441,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
             onChange={(e) => setEditedName(e.target.value)}
             onBlur={saveRename}
             onKeyDown={handleKeyDown}
-            className="flex-1 min-w-0 text-[13px] bg-ink-3 shadow-[inset_0_0_0_1px_#4C9AFF] px-1 py-0.5 text-fg outline-none"
+            className="flex-1 min-w-0 text-[13px] bg-ink-3 shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb))] px-1 py-0.5 text-fg outline-none"
             onClick={(e) => e.stopPropagation()}
           />
         ) : (
@@ -513,7 +513,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
               onChange={(e) => setEditedName(e.target.value)}
               onBlur={saveRename}
               onKeyDown={handleKeyDown}
-              className="text-[13px] w-full bg-ink-3 shadow-[inset_0_0_0_1px_#4C9AFF] px-1 py-0.5 text-fg outline-none"
+              className="text-[13px] w-full bg-ink-3 shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb))] px-1 py-0.5 text-fg outline-none"
               onClick={(e) => e.stopPropagation()}
             />
           ) : (

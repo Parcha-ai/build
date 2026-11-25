@@ -20,6 +20,8 @@ import {
 } from '../../shared/utils/message-recovery';
 import { buildCompletedStreamMessage } from '../../shared/utils/stream-finalization';
 import { transcriptService, type TranscriptEntry } from '../services/transcript.service';
+import { codexService } from '../services/codex.service';
+import { captainWatch } from '../services/captain-watch.service';
 import { sessionService } from './session.ipc';
 import { DEFAULT_AUDIO_SETTINGS } from '../../shared/types/audio';
 import { messageQueueService } from '../services/message-queue.service';
@@ -179,6 +181,8 @@ captainService.configureRuntime({
   getCanonicalMessages: (id, limit) => claudeService.getCanonicalMessages(id, limit),
 });
 claudeService.setOnSessionNameChanged(() => sessionService.refreshSessionList());
+claudeService.setOnPendingInteraction((id, kind, detail) => captainWatch.notePending(id, kind, detail));
+captainWatch.startPatrol();
 
 const completedStreamMessages = new Map<string, ChatMessage[]>();
 const RENDERER_FULL_DETAIL_TAIL_MESSAGES = 12;
@@ -657,6 +661,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
       const notifyQueueStreamEnd = (allowRemoteActiveDrain: boolean): void => {
         if (notifiedQueueStreamEnd) return;
         notifiedQueueStreamEnd = true;
+        captainWatch.noteTurnEnded(sessionId, { errored: hadError });
         messageQueueService.onStreamEnd(sessionId, {
           drain: true,
           allowRemoteActiveDrain,
@@ -1191,6 +1196,8 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
       const notifyQueueStreamEnd = (drain: boolean, allowRemoteActiveDrain: boolean): void => {
         if (notifiedQueueStreamEnd) return;
         notifiedQueueStreamEnd = true;
+        // A reattach that produced nothing isn't a new crew event.
+        if (drain) captainWatch.noteTurnEnded(sessionId, { errored: hadError });
         if (!drain) {
           console.log(`[Claude IPC] Resume reattach produced no visible output; suppressing queue drain for ${sessionId}`);
         }
@@ -1414,7 +1421,10 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
     // getCanonicalMessages(), so non-Claude harness messages survive reloads.
     // Chats imported from the Codex desktop app pull their history from the
     // owning machine's Codex app-server on first open (no-op otherwise).
-    await ensureImportedCodexTranscript(sessionId);
+    // Never rewrite the transcript under a live Build turn; a full fetch (limit <= 0) forces a re-read.
+    if (!claudeService.hasActiveQuery(sessionId)) {
+      await ensureImportedCodexTranscript(sessionId, { force: limit !== undefined && limit <= 0 });
+    }
     const canonicalMessages = await claudeService.getCanonicalMessages(sessionId, limit);
     // completedStreamStore is Build-owned local recovery, not a Claude transcript.
     // Keep merging it for older sessions until all historical rows have been
@@ -1610,6 +1620,14 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
           }
 
           messageQueueService.beginDrainAttempt(sessionId);
+          // Codex steering goes to the native turn only; nothing else writes the
+          // user's follow-up into Build's transcript, so it would vanish from the
+          // chat. Capture the queued rows now and record them once Codex accepts.
+          const steeringCodex = codexService.canSteer(sessionId);
+          const steerSourceIds = new Set(next.sourceIds?.length ? next.sourceIds : [next.id]);
+          const steeredRows = steeringCodex
+            ? messageQueueService.getState(sessionId).messages.filter((item) => steerSourceIds.has(item.id) && !item.suppressUserMessage)
+            : [];
           const injectStartMs = Date.now();
           const injectedText = await resolveCrossHarnessWorkflowMessage(sessionId, next.text, session);
           const injected = await claudeService.injectMessage(
@@ -1638,6 +1656,16 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
               return;
             }
             drainInjectionFailures.delete(sessionId);
+            for (const row of steeredRows) {
+              transcriptService.appendMessage(sessionId, {
+                id: row.id,
+                role: 'user',
+                content: row.text,
+                timestamp: new Date().toISOString(),
+                harness: 'codex',
+              });
+            }
+            if (steeredRows.length) console.log(`[Queue] Recorded ${steeredRows.length} steered message(s) in the transcript for ${sessionId.substring(0, 8)}`);
             const hasRemaining = messageQueueService.length(sessionId) > (next.sourceIds?.length || 1);
             messageQueueService.ackDrain(sessionId, next.sourceIds, { keepProcessing: hasRemaining, scheduleIfRemaining: true });
             console.log(`[Queue] Post-ackDrain queueLen=${messageQueueService.length(sessionId)} processing=${messageQueueService.getState(sessionId).isProcessing}`);

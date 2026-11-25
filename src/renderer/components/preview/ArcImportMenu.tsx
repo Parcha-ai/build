@@ -113,7 +113,7 @@ export default function ArcImportMenu({ partitionId, onImported }: ArcImportMenu
         ref={buttonRef}
         type="button"
         onClick={toggleMenu}
-        className={`w-7 h-7 flex items-center justify-center transition-colors ${open ? 'bg-[rgba(76,154,255,0.13)] text-accent-text' : 'text-fg-4 hover:text-fg hover:bg-claude-surface-hover'}`}
+        className={`w-7 h-7 flex items-center justify-center transition-colors ${open ? 'bg-[rgb(var(--accent-rgb)/0.13)] text-accent-text' : 'text-fg-4 hover:text-fg hover:bg-claude-surface-hover'}`}
         title="Import cookies and signed-in sessions from Arc"
         aria-label="Import cookies and signed-in sessions from Arc"
         aria-expanded={open}

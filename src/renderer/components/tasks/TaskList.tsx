@@ -277,7 +277,7 @@ export default function TaskList({ mode = 'workspace' }: { mode?: 'snapshot' | '
 
       {/* Active timer — the same clock is also kept alive in the system menu bar. */}
       {pomodoroState.status !== 'idle' && (
-        <div className="mx-2 mb-1.5 shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)] bg-[rgba(76,154,255,0.08)] px-2.5 py-2">
+        <div className="mx-2 mb-1.5 shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)] bg-[rgb(var(--accent-rgb)/0.08)] px-2.5 py-2">
           <div className="flex items-center gap-2">
             <button
               type="button"

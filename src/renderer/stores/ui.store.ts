@@ -313,9 +313,15 @@ interface UIState {
 
   // Software Factory — kanban of agent sessions by PR status
   isFactoryActive: boolean;
-  factoryFilter: 'active' | 'all';
+  factoryFilter: 'active' | 'all' | 'archived';
   toggleFactory: () => void;
-  setFactoryFilter: (filter: 'active' | 'all') => void;
+  setFactoryFilter: (filter: 'active' | 'all' | 'archived') => void;
+
+  // Q (ChatGPT Dot) — docked right-hand panel with the official Dot page
+  isQPanelOpen: boolean;
+  qPanelWidth: number;
+  toggleQPanel: (open?: boolean) => void;
+  setQPanelWidth: (width: number) => void;
 
   // Agent View — triage dashboard
   isAgentViewActive: boolean;
@@ -458,6 +464,17 @@ export const useUIStore = create<UIState>((set, get) => ({
     try {
       return localStorage.getItem('grep-command-center-focused') || null;
     } catch (e) { return null; }
+  })(),
+
+  // Q panel — persisted via localStorage so it can stay open across launches
+  isQPanelOpen: (() => {
+    try { return localStorage.getItem('build-q-panel-open') === 'true'; } catch (e) { return false; }
+  })(),
+  qPanelWidth: (() => {
+    try {
+      const value = Number(localStorage.getItem('build-q-panel-width'));
+      return Number.isFinite(value) && value >= 320 && value <= 900 ? value : 420;
+    } catch (e) { return 420; }
   })(),
 
   // Software Factory state — persisted via localStorage
@@ -826,6 +843,17 @@ export const useUIStore = create<UIState>((set, get) => ({
       // Mutually exclusive with Agent View, Software Factory and Tasks
       ...(newActive ? { isAgentViewActive: false, isFactoryActive: false, isTasksViewActive: false } : {}),
     };
+  }),
+
+  toggleQPanel: (open) => set((state) => {
+    const next = typeof open === 'boolean' ? open : !state.isQPanelOpen;
+    try { localStorage.setItem('build-q-panel-open', String(next)); } catch (e) { /* ignore */ }
+    return { isQPanelOpen: next };
+  }),
+  setQPanelWidth: (width) => set(() => {
+    const clamped = Math.round(Math.min(900, Math.max(320, width)));
+    try { localStorage.setItem('build-q-panel-width', String(clamped)); } catch (e) { /* ignore */ }
+    return { qPanelWidth: clamped };
   }),
 
   // Software Factory methods

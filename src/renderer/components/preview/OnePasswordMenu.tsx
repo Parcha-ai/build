@@ -231,7 +231,7 @@ export default function OnePasswordMenu({ sessionId, pageUrl, getWebContentsId, 
         type="button"
         onClick={() => (open ? setOpen(false) : openMenu())}
         className={`w-7 h-7 flex items-center justify-center transition-colors ${
-          open ? 'bg-[rgba(76,154,255,0.13)] text-accent-text' : justFilled ? 'text-diff-add-text' : 'text-fg-4 hover:text-fg hover:bg-claude-surface-hover'
+          open ? 'bg-[rgb(var(--accent-rgb)/0.13)] text-accent-text' : justFilled ? 'text-diff-add-text' : 'text-fg-4 hover:text-fg hover:bg-claude-surface-hover'
         }`}
         title="Fill from 1Password (⌘\)"
         aria-label="Fill from 1Password"
@@ -331,7 +331,7 @@ export default function OnePasswordMenu({ sessionId, pageUrl, getWebContentsId, 
               )}
 
               <div className="build-composer-menu-divider" />
-              <label className="mx-1 flex h-8 items-center gap-2 rounded-md bg-ink-3 px-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] focus-within:shadow-[inset_0_0_0_1px_rgba(76,154,255,0.45)]">
+              <label className="mx-1 flex h-8 items-center gap-2 rounded-md bg-ink-3 px-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] focus-within:shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.45)]">
                 <Search size={13} className="flex-shrink-0 text-fg-4" />
                 <input
                   ref={searchRef}

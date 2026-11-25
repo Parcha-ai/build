@@ -530,7 +530,7 @@ function DiffView({ oldString, newString, filePath, toolCallId, priority = false
 
       {/* Monaco Diff Editor - bounded in transcript and clickable to open file */}
       <div
-        className="overflow-hidden cursor-pointer shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] hover:shadow-[inset_0_0_0_1px_rgba(76,154,255,0.45)] transition-shadow"
+        className="overflow-hidden cursor-pointer shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] hover:shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.45)] transition-shadow"
         onClick={handleDiffClick}
         title="Click to open file in editor"
       >
@@ -588,7 +588,7 @@ function UnifiedDiffView({ change, toolCallId, priority = false }: { change: Edi
       </div>
       {change.diff ? (
         <div
-          className="overflow-hidden cursor-pointer shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] hover:shadow-[inset_0_0_0_1px_rgba(76,154,255,0.45)] transition-shadow"
+          className="overflow-hidden cursor-pointer shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] hover:shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.45)] transition-shadow"
           onClick={() => openFile?.(change.path)}
           title="Click to open file in editor"
         >

@@ -48,8 +48,7 @@ const codexPolicy = translateHarnessPolicy({
   policy: missionPolicy,
 });
 assert.equal(codexPolicy.codex?.modelReasoningEffort, 'xhigh');
-assert.match(codexPolicy.promptPreamble || '', /Workflow: dynamic/);
-assert.match(codexPolicy.promptPreamble || '', /Budget cap: \$50\.00/);
+assert.equal(codexPolicy.promptPreamble, undefined, 'Policy must travel as harness settings, not prompt text.');
 
 const cursorPlanPolicy = translateHarnessPolicy({
   harness: 'cursor',
@@ -90,7 +89,7 @@ const opencodePolicy = translateHarnessPolicy({
   model: 'opencode:qwen-3-coder',
   policy: missionPolicy,
 });
-assert.match(opencodePolicy.promptPreamble || '', /Harness: opencode/);
+assert.equal(opencodePolicy.promptPreamble, undefined);
 
 const goalPrompt = prependPolicyPreamble('/goal ship the fix\nThen run tests.', '<policy/>');
 assert.equal(goalPrompt, '/goal ship the fix\n\n<policy/>\n\nThen run tests.');

@@ -255,7 +255,7 @@ export default function FileContentSearch() {
           <button
             onClick={() => setCaseSensitive(!caseSensitive)}
             className={`w-7 h-7 flex items-center justify-center transition-colors ${
-              caseSensitive ? 'bg-[rgba(76,154,255,0.13)] text-accent-text' : 'text-fg-4 hover:text-fg hover:bg-claude-surface-hover'
+              caseSensitive ? 'bg-[rgb(var(--accent-rgb)/0.13)] text-accent-text' : 'text-fg-4 hover:text-fg hover:bg-claude-surface-hover'
             }`}
             title="Match Case (Aa)"
           >
@@ -264,7 +264,7 @@ export default function FileContentSearch() {
           <button
             onClick={() => setWholeWord(!wholeWord)}
             className={`w-7 h-7 flex items-center justify-center transition-colors ${
-              wholeWord ? 'bg-[rgba(76,154,255,0.13)] text-accent-text' : 'text-fg-4 hover:text-fg hover:bg-claude-surface-hover'
+              wholeWord ? 'bg-[rgb(var(--accent-rgb)/0.13)] text-accent-text' : 'text-fg-4 hover:text-fg hover:bg-claude-surface-hover'
             }`}
             title="Whole Word (Ab|)"
           >
@@ -273,7 +273,7 @@ export default function FileContentSearch() {
           <button
             onClick={() => setUseRegex(!useRegex)}
             className={`w-7 h-7 flex items-center justify-center transition-colors ${
-              useRegex ? 'bg-[rgba(76,154,255,0.13)] text-accent-text' : 'text-fg-4 hover:text-fg hover:bg-claude-surface-hover'
+              useRegex ? 'bg-[rgb(var(--accent-rgb)/0.13)] text-accent-text' : 'text-fg-4 hover:text-fg hover:bg-claude-surface-hover'
             }`}
             title="Use Regular Expression (.*)"
           >

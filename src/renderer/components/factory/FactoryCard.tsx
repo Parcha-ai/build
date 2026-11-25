@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
+  ArchiveRestore,
   ArrowUp,
   CircleCheck,
   CircleDashed,
@@ -40,6 +42,8 @@ interface FactoryCardProps {
   needsYouLabel: string | null;
   /** Project view: captain <-> this chat messages (oldest first). */
   captainThread?: AgentBusLogEntry[];
+  /** Shown under the Archived filter: offers Unarchive instead of Archive. */
+  archived?: boolean;
   onOpen: (sessionId: string) => void;
 }
 
@@ -57,7 +61,7 @@ function CaptainThread({ thread, sessionId }: { thread: AgentBusLogEntry[]; sess
   return (
     <div
       className="flex flex-col gap-1 rounded-md px-2 py-1.5"
-      style={{ background: 'rgba(76,154,255,0.07)', boxShadow: 'inset 0 0 0 1px rgba(76,154,255,0.16)' }}
+      style={{ background: 'rgb(var(--accent-rgb)/0.07)', boxShadow: 'inset 0 0 0 1px rgb(var(--accent-rgb)/0.16)' }}
       onClick={(event) => { event.stopPropagation(); setExpanded((v) => !v); }}
       onKeyDown={(event) => event.stopPropagation()}
       role="button"
@@ -236,7 +240,7 @@ function SignalRow({ result }: { result: BoardPullRequestResult | undefined }) {
   );
 }
 
-function FactoryCardImpl({ session, column, prResult, isStreaming, needsYou, needsYouLabel, captainThread, onOpen }: FactoryCardProps) {
+function FactoryCardImpl({ session, column, prResult, isStreaming, needsYou, needsYouLabel, captainThread, archived = false, onOpen }: FactoryCardProps) {
   const sessionId = session.id;
   const cardRef = useRef<HTMLDivElement>(null);
   const [isVisible, setIsVisible] = useState(false);
@@ -330,10 +334,12 @@ function FactoryCardImpl({ session, column, prResult, isStreaming, needsYou, nee
   const accentShadow = needsYou
     ? 'inset 0 0 0 1px rgba(240,180,41,0.45)'
     : isStreaming
-      ? 'inset 0 0 0 1px rgba(76,154,255,0.4)'
+      ? 'inset 0 0 0 1px rgb(var(--accent-rgb)/0.4)'
       : 'inset 0 0 0 1px rgba(255,255,255,0.07)';
   const tag = modelTag(model);
-  const branch = prResult?.branch || session.branch;
+  // In a folder shared with other chats, the stored branch is just what the checkout was on
+  // when this chat started; show a branch only when this chat's own PR names it.
+  const branch = prResult?.branch || (prResult?.reason === 'shared-checkout' ? undefined : session.branch);
 
   return (
     <div
@@ -368,6 +374,20 @@ function FactoryCardImpl({ session, column, prResult, isStreaming, needsYou, nee
             <span className="truncate">{machineLabel(session)}</span>
           </div>
         </div>
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            void window.electronAPI.sessions.setArchived(sessionId, !archived).catch(() => undefined);
+          }}
+          className={`flex h-[18px] w-[18px] flex-shrink-0 items-center justify-center rounded text-fg-4 hover:bg-white/[0.08] hover:text-fg ${
+            archived ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+          }`}
+          title={archived ? 'Unarchive' : 'Archive'}
+          data-factory-archive={archived ? 'unarchive' : 'archive'}
+        >
+          {archived ? <ArchiveRestore size={12} /> : <Archive size={12} />}
+        </button>
         {tag && (
           <span
             className="flex-shrink-0 whitespace-nowrap rounded-sm px-1.5 py-[1px] font-mono text-[9.5px] text-fg-3"

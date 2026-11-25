@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
+import { stripHarnessPreamble } from '../../../shared/utils/harness-preamble';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { GitBranch, Image, Target, FileCode, Maximize2 } from 'lucide-react';
+import { GitBranch, Image, Target, FileCode, Maximize2, Crown, Radio } from 'lucide-react';
+import { isCaptainNoUpdate, parseCrewUpdate, type ParsedCrewUpdate } from '../../../shared/utils/captain';
 import ToolCallCard from './ToolCallCard';
 import ToolRunGroup from './ToolRunGroup';
 import HtmlArtifactLink from './HtmlArtifactLink';
@@ -294,6 +296,34 @@ function HistoricalAssistantSummary({
   );
 }
 
+function CrewUpdateRow({ update, raw, timestamp }: { update: ParsedCrewUpdate; raw: string; timestamp?: Date | string }) {
+  const [open, setOpen] = useState(false);
+  const when = timestamp ? new Date(timestamp) : null;
+  const summary = update.items.slice(0, 3).map((item) => `${item.title} ${item.what}`).join(' · ');
+  return (
+    <div className="min-w-0 py-0.5" data-crew-update={update.chats}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-[11.5px] text-fg-4 hover:bg-white/[0.04] hover:text-fg-3"
+        title={open ? 'Hide details' : 'Show what Build sent the Captain'}
+      >
+        <Radio size={11} strokeWidth={1.9} className="flex-shrink-0 text-fg-5" />
+        <span className="flex-shrink-0 font-medium">Crew update · {update.chats} chat{update.chats === 1 ? '' : 's'}</span>
+        {summary && <span className="min-w-0 truncate text-fg-5">{summary}</span>}
+        {when && !Number.isNaN(when.getTime()) && (
+          <span className="ml-auto flex-shrink-0 pl-2 text-fg-5">{when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+        )}
+      </button>
+      {open && (
+        <pre className="mt-1 max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-ink-1 px-2.5 py-2 font-mono text-[11px] leading-[1.5] text-fg-4">
+          {raw}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 function MessageBubble({
   sessionId,
   message,
@@ -373,6 +403,19 @@ function MessageBubble({
     && Boolean(assistantTextContent.trim())
     && isHtmlResponse(assistantTextContent, { allowFragment: true });
 
+  // Captain crew watch: Build's automatic wake-up is not something AJ typed, and the
+  // Captain's "No update." answer to it is noise; both render as quiet rows.
+  const crewUpdate = isUser ? parseCrewUpdate(message.content) : null;
+  if (crewUpdate) return <CrewUpdateRow update={crewUpdate} raw={message.content || ''} timestamp={message.timestamp} />;
+  if (!isUser && !isSystem && !isStreaming && isCaptainNoUpdate(assistantTextContent)) {
+    return (
+      <div className="flex items-center gap-1.5 py-0.5 pl-1 text-[11.5px] text-fg-5" data-captain-no-update>
+        <Crown size={11} strokeWidth={1.9} className="text-fg-5" />
+        Captain checked the crew · nothing new
+      </div>
+    );
+  }
+
   return (
     <div className="group/msg flex gap-2 min-w-0">
       {/* Content */}
@@ -409,7 +452,7 @@ function MessageBubble({
               </button>
             )}
             <p className="whitespace-pre-wrap break-words text-[14px] leading-[1.55] text-fg" style={{ overflowWrap: 'anywhere' }}>
-              {message.content}
+              {stripHarnessPreamble(message.content)}
             </p>
             {message.attachments && message.attachments.length > 0 && (
               <div className="flex flex-wrap gap-2 mt-2">

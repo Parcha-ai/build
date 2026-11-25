@@ -58,7 +58,7 @@ export default function AgentViewSessionRow({
           {displayName}
         </span>
         {isStreaming && (
-          <span className="font-mono text-[9.5px] px-[5px] py-px uppercase text-accent-text shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)] flex-shrink-0">
+          <span className="font-mono text-[9.5px] px-[5px] py-px uppercase text-accent-text shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)] flex-shrink-0">
             LIVE
           </span>
         )}

@@ -41,7 +41,7 @@ export default function DockerHealthDashboard({ isOpen, onClose }: { isOpen: boo
   return <div className="fixed inset-0 z-[100] bg-black/60 flex items-center justify-center p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
     <div className="w-full max-w-6xl h-[min(820px,92vh)] bg-ink-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1),0_16px_40px_rgba(0,0,0,0.4)] flex flex-col">
       <header className="px-5 py-4 border-b border-line flex items-center gap-4">
-        <div className="w-9 h-9 bg-accent/10 shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)] flex items-center justify-center"><Activity size={18} className="text-accent" /></div>
+        <div className="w-9 h-9 bg-accent/10 shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)] flex items-center justify-center"><Activity size={18} className="text-accent" /></div>
         <div><h2 className="text-[16px] font-semibold tracking-tight text-fg">DOCKER HEALTH</h2><p className="font-mono text-[11.5px] text-fg-4 mt-0.5">{target}</p></div><div className="flex-1" />
         {overview?.connected && <span className="font-mono text-[11px] text-diff-add flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-diff-add status-pulse" />LIVE · 15s</span>}
         <button onClick={refresh} disabled={loading || !host || !username} className="p-2 text-fg-3 hover:text-fg hover:bg-claude-surface-hover disabled:opacity-40"><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>

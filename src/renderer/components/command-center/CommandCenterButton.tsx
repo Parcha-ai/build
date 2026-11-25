@@ -11,7 +11,7 @@ export default function CommandCenterButton() {
       onClick={toggle}
       className={`w-full h-8 flex items-center gap-2 px-3 text-[13px] transition-colors border-b border-line ${
         isActive
-          ? 'bg-[rgba(76,154,255,0.13)] text-accent-text'
+          ? 'bg-[rgb(var(--accent-rgb)/0.13)] text-accent-text'
           : 'text-fg-3 hover:bg-claude-surface-hover hover:text-fg'
       }`}
       title="Toggle Command Center (Cmd+Shift+G)"

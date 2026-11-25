@@ -106,7 +106,7 @@ export default function QuestionDialog({ request, onAnswer, onCancel }: Question
                       w-full text-left px-3 py-2.5 transition-colors
                       ${
                         isSelected
-                          ? 'bg-[rgba(76,154,255,0.13)] shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)]'
+                          ? 'bg-[rgb(var(--accent-rgb)/0.13)] shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)]'
                           : 'bg-ink-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] hover:bg-[#1E1E1E]'
                       }
                     `}

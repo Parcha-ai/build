@@ -293,7 +293,7 @@ function FolderBrowser({ listing, busy, selected, onSelect, onOpen, onRefresh }:
             onClick={() => onSelect(selected === d.path ? null : d.path)}
             onDoubleClick={() => onOpen(d.path)}
             className={`w-full h-8 px-2.5 flex items-center gap-2 rounded-md text-[13px] text-left transition-colors ${
-              selected === d.path ? 'bg-[rgba(76,154,255,0.13)] text-fg shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)]' : 'text-fg-2 hover:bg-claude-surface-hover'
+              selected === d.path ? 'bg-[rgb(var(--accent-rgb)/0.13)] text-fg shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)]' : 'text-fg-2 hover:bg-claude-surface-hover'
             }`}
           >
             <Folder size={14} className="flex-shrink-0 text-fg-4" />

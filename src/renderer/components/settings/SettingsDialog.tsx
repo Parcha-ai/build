@@ -7,6 +7,7 @@ import { useSessionStore } from '../../stores/session.store';
 import ReleaseNotes from '../common/ReleaseNotes';
 import ConnectionsSettings from './ConnectionsSettings';
 import AntigravitySignIn from './AntigravitySignIn';
+import AccentColorPicker from './AccentColorPicker';
 import LinearTaskSettings from './LinearTaskSettings';
 import RemoteSettings from './RemoteSettings';
 import {
@@ -256,8 +257,9 @@ function autoBuildConfigFromState(
   prePlanModel = 'claude-fable-5-2',
 ) {
   const parseBudget = (value: string) => {
+    if (!value.trim()) return undefined;
     const parsed = Number(value);
-    return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
   };
   const categories = (customCats || []).map(c => ({
     id: c.id,
@@ -436,16 +438,6 @@ export default function SettingsDialog() {
   const [qmdEnabled, setQmdEnabled] = useState(false);
   const [ultraPlanMode, setUltraPlanMode] = useState(false);
   const [showClearContextOnPlanAccept, setShowClearContextOnPlanAccept] = useState(false);
-  const [lunchReminderEnabled, setLunchReminderEnabled] = useState(false);
-  const [lunchReminderTime, setLunchReminderTime] = useState('12:00');
-  const [bedtimeReminderEnabled, setBedtimeReminderEnabled] = useState(false);
-  const [bedtimeReminderTime, setBedtimeReminderTime] = useState('23:00');
-  const [dailyReviewEnabled, setDailyReviewEnabled] = useState(false);
-  const [dailyReviewTime, setDailyReviewTime] = useState('09:00');
-  const [bedtimeTaskReviewEnabled, setBedtimeTaskReviewEnabled] = useState(true);
-  const [eveningPlanningLockEnabled, setEveningPlanningLockEnabled] = useState(true);
-  const [eveningPlanningLockTime, setEveningPlanningLockTime] = useState('22:30');
-  const [eveningPlanningCalendarUrl, setEveningPlanningCalendarUrl] = useState('https://calendar.google.com/calendar/u/0/r');
   const [inAppBrowserUrlPatterns, setInAppBrowserUrlPatterns] = useState(
     DEFAULT_IN_APP_BROWSER_URL_PATTERNS.join('\n'),
   );
@@ -515,7 +507,7 @@ export default function SettingsDialog() {
   }, []);
 
   // Auto-save app settings (toggles and time picker)
-  const autoSaveAppSettings = useCallback(async (updates: { qmdEnabled?: boolean; ultraPlanMode?: boolean; showClearContextOnPlanAccept?: boolean; lunchReminderEnabled?: boolean; lunchReminderTime?: string; bedtimeReminderEnabled?: boolean; bedtimeReminderTime?: string; dailyReviewEnabled?: boolean; dailyReviewTime?: string; bedtimeTaskReviewEnabled?: boolean; eveningPlanningLockEnabled?: boolean; eveningPlanningLockTime?: string; eveningPlanningCalendarUrl?: string; inAppBrowserUrlPatterns?: string[]; foundryEnabled?: boolean; foundryBaseUrl?: string; foundryApiKey?: string; foundryDefaultSonnetModel?: string; foundryDefaultHaikuModel?: string; foundryDefaultOpusModel?: string; customModels?: typeof customModels; cursorApiKey?: string; deepseekApiKey?: string; geminiApiKey?: string; zaiApiKey?: string; xaiApiKey?: string; cerebrasApiKey?: string; autoRouterConfig?: any }) => {
+  const autoSaveAppSettings = useCallback(async (updates: { qmdEnabled?: boolean; ultraPlanMode?: boolean; showClearContextOnPlanAccept?: boolean; inAppBrowserUrlPatterns?: string[]; foundryEnabled?: boolean; foundryBaseUrl?: string; foundryApiKey?: string; foundryDefaultSonnetModel?: string; foundryDefaultHaikuModel?: string; foundryDefaultOpusModel?: string; customModels?: typeof customModels; cursorApiKey?: string; deepseekApiKey?: string; geminiApiKey?: string; zaiApiKey?: string; xaiApiKey?: string; cerebrasApiKey?: string; autoRouterConfig?: any }) => {
     showSaveIndicator();
     try {
       await window.electronAPI.settings.set(updates);
@@ -652,16 +644,6 @@ export default function SettingsDialog() {
           setQmdEnabled(appSettings.qmdEnabled || false);
           setUltraPlanMode(appSettings.ultraPlanMode || false);
           setShowClearContextOnPlanAccept((appSettings as any).showClearContextOnPlanAccept || false);
-          setLunchReminderEnabled(appSettings.lunchReminderEnabled || false);
-          setLunchReminderTime(appSettings.lunchReminderTime || '12:00');
-          setBedtimeReminderEnabled(appSettings.bedtimeReminderEnabled || false);
-          setBedtimeReminderTime(appSettings.bedtimeReminderTime || '23:00');
-          setDailyReviewEnabled((appSettings as any).dailyReviewEnabled ?? false);
-          setDailyReviewTime((appSettings as any).dailyReviewTime || '09:00');
-          setBedtimeTaskReviewEnabled((appSettings as any).bedtimeTaskReviewEnabled ?? true);
-          setEveningPlanningLockEnabled((appSettings as any).eveningPlanningLockEnabled ?? true);
-          setEveningPlanningLockTime((appSettings as any).eveningPlanningLockTime || '22:30');
-          setEveningPlanningCalendarUrl((appSettings as any).eveningPlanningCalendarUrl || 'https://calendar.google.com/calendar/u/0/r');
           setInAppBrowserUrlPatterns(
             (appSettings.inAppBrowserUrlPatterns || DEFAULT_IN_APP_BROWSER_URL_PATTERNS).join('\n'),
           );
@@ -842,6 +824,7 @@ export default function SettingsDialog() {
   // Render General Tab
   const renderGeneralTab = () => (
     <div className="space-y-6">
+      <AccentColorPicker />
       <LinearTaskSettings />
       {/* Browser link routing */}
       <div className="space-y-3">
@@ -934,224 +917,6 @@ export default function SettingsDialog() {
             )}
           </div>
         )}
-      </div>
-
-      {/* Lunch Reminder */}
-      <div className="space-y-4 pt-4 border-t border-line">
-        <h3 className="text-[11px] font-medium uppercase tracking-[0.04em] text-fg-4">
-          Reminders
-        </h3>
-
-        <div className="flex items-center justify-between">
-          <div>
-            <label className="block text-[13px] font-medium text-fg-2">
-              Lunch Reminder
-            </label>
-            <p className="text-[12px] text-fg-4 mt-1">
-              Get reminded to log your lunch at a specific time
-            </p>
-          </div>
-          <Toggle
-            enabled={lunchReminderEnabled}
-            onChange={(value) => {
-              setLunchReminderEnabled(value);
-              autoSaveAppSettings({ lunchReminderEnabled: value });
-            }}
-            disabled={isLoading}
-            color="bg-accent"
-          />
-        </div>
-
-        <div className="space-y-2">
-          <label className="block text-[13px] font-medium text-fg-2">
-            Reminder Time
-          </label>
-          <input
-            type="time"
-            value={lunchReminderTime}
-            onChange={(e) => {
-              const value = e.target.value;
-              setLunchReminderTime(value);
-              autoSaveAppSettings({ lunchReminderTime: value });
-            }}
-            disabled={isLoading || !lunchReminderEnabled}
-            className="w-full px-3 py-2 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-[13px] focus:outline-none focus:ring-1 focus:ring-accent/50 disabled:opacity-50"
-          />
-          <p className="text-[12px] text-fg-4">
-            Time to remind you to take a lunch break
-          </p>
-        </div>
-      </div>
-
-      {/* Bedtime Reminder */}
-      <div className="space-y-4 pt-4 border-t border-line">
-        <div className="flex items-center justify-between">
-          <div>
-            <label className="block text-[13px] font-medium text-fg-2">
-              Bedtime Reminder
-            </label>
-            <p className="text-[12px] text-fg-4 mt-1">
-              Get reminded to go to bed — with 5-minute snooze
-            </p>
-          </div>
-          <Toggle
-            enabled={bedtimeReminderEnabled}
-            onChange={(value) => {
-              setBedtimeReminderEnabled(value);
-              autoSaveAppSettings({ bedtimeReminderEnabled: value });
-            }}
-            disabled={isLoading}
-            color="bg-accent"
-          />
-        </div>
-
-        <div className="space-y-2">
-          <label className="block text-[13px] font-medium text-fg-2">
-            Bedtime
-          </label>
-          <input
-            type="time"
-            value={bedtimeReminderTime}
-            onChange={(e) => {
-              const value = e.target.value;
-              setBedtimeReminderTime(value);
-              autoSaveAppSettings({ bedtimeReminderTime: value });
-            }}
-            disabled={isLoading || !bedtimeReminderEnabled}
-            className="w-full px-3 py-2 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-[13px] focus:outline-none focus:ring-1 focus:ring-accent/50 disabled:opacity-50"
-          />
-          <p className="text-[12px] text-fg-4">
-            Clock turns indigo → amber → red as bedtime approaches. Dialog locks the app at bedtime.
-          </p>
-        </div>
-      </div>
-
-      {/* Daily Task Review */}
-      <div className="space-y-4 pt-4 border-t border-line">
-        <h3 className="text-[11px] font-medium uppercase tracking-[0.04em] text-fg-4">
-          Task Reviews
-        </h3>
-
-        <div className="flex items-center justify-between">
-          <div>
-            <label className="block text-[13px] font-medium text-fg-2">
-              Daily Task Review
-            </label>
-            <p className="text-[12px] text-fg-4 mt-1">
-              Morning prompt to review and plan your tasks
-            </p>
-          </div>
-          <Toggle
-            enabled={dailyReviewEnabled}
-            onChange={(value) => {
-              setDailyReviewEnabled(value);
-              autoSaveAppSettings({ dailyReviewEnabled: value });
-            }}
-            disabled={isLoading}
-            color="bg-accent"
-          />
-        </div>
-
-        {dailyReviewEnabled && (
-          <div className="space-y-2">
-            <label className="block text-[13px] font-medium text-fg-2">
-              Review Time
-            </label>
-            <input
-              type="time"
-              value={dailyReviewTime}
-              onChange={(e) => {
-                const value = e.target.value;
-                setDailyReviewTime(value);
-                autoSaveAppSettings({ dailyReviewTime: value });
-              }}
-              disabled={isLoading}
-              className="w-full px-3 py-2 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-[13px] focus:outline-none focus:ring-1 focus:ring-accent/50 disabled:opacity-50"
-            />
-            <p className="text-[12px] text-fg-4">
-              Shows a task review modal after this time (until 6 PM)
-            </p>
-          </div>
-        )}
-
-        <div className="flex items-center justify-between">
-          <div>
-            <label className="block text-[13px] font-medium text-fg-2">
-              Bedtime Task Review
-            </label>
-            <p className="text-[12px] text-fg-4 mt-1">
-              Review tasks 30 minutes before bedtime
-            </p>
-          </div>
-          <Toggle
-            enabled={bedtimeTaskReviewEnabled}
-            onChange={(value) => {
-              setBedtimeTaskReviewEnabled(value);
-              autoSaveAppSettings({ bedtimeTaskReviewEnabled: value });
-            }}
-            disabled={isLoading}
-            color="bg-accent"
-          />
-        </div>
-
-        <div className="pt-4 border-t border-line space-y-4">
-          <div className="flex items-center justify-between gap-6">
-            <div>
-              <label className="block text-[13px] font-medium text-fg-2">
-                Next-Day Planning Lock
-              </label>
-              <p className="text-[12px] text-fg-4 mt-1">
-                At the set time, open the planner. Finish as soon as your plan is ready.
-              </p>
-            </div>
-            <Toggle
-              enabled={eveningPlanningLockEnabled}
-              onChange={(value) => {
-                setEveningPlanningLockEnabled(value);
-                autoSaveAppSettings({ eveningPlanningLockEnabled: value });
-              }}
-              disabled={isLoading}
-              color="bg-accent"
-            />
-          </div>
-
-          {eveningPlanningLockEnabled && (
-            <>
-              <div className="space-y-2">
-                <label className="block text-[13px] font-medium text-fg-2">
-                  Planning Time
-                </label>
-                <input
-                  type="time"
-                  value={eveningPlanningLockTime}
-                  onChange={(e) => {
-                    setEveningPlanningLockTime(e.target.value);
-                    autoSaveAppSettings({ eveningPlanningLockTime: e.target.value });
-                  }}
-                  disabled={isLoading}
-                  className="w-full px-3 py-2 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-[13px] focus:outline-none focus:ring-1 focus:ring-accent/50 disabled:opacity-50"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="block text-[13px] font-medium text-fg-2">
-                  Calendar Address
-                </label>
-                <input
-                  type="url"
-                  value={eveningPlanningCalendarUrl}
-                  onChange={(e) => setEveningPlanningCalendarUrl(e.target.value)}
-                  onBlur={() => autoSaveAppSettings({ eveningPlanningCalendarUrl })}
-                  disabled={isLoading}
-                  placeholder="https://calendar.google.com/"
-                  className="w-full px-3 py-2 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-claude-text font-mono text-[13px] focus:outline-none focus:ring-1 focus:ring-accent/50 disabled:opacity-50"
-                />
-                <p className="text-[12px] text-fg-4">
-                  Scheduled tasks open here in Build's browser as prefilled calendar events.
-                </p>
-              </div>
-            </>
-          )}
-        </div>
       </div>
 
       {/* Ultra Plan Mode */}
@@ -2064,7 +1829,7 @@ export default function SettingsDialog() {
                   onChange={(event) => provider.id === 'chatgpt'
                     ? setParableChatGpt(event.target.checked)
                     : setParableXai(event.target.checked)}
-                  className="accent-[#4C9AFF]"
+                  className="accent-accent"
                 />
                 <div className="min-w-0 flex-1">
                   <div className="text-[13px] text-fg">{provider.label}</div>

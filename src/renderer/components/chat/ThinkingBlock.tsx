@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { Brain, Loader2, ChevronRight, ChevronDown, Zap } from 'lucide-react';
 import type { CompactionStatus } from '../../../shared/types';
 
@@ -12,7 +14,7 @@ interface ThinkingBlockProps {
 }
 
 export default function ThinkingBlock({ content, isStreaming, isCompacting, compactionStatus, gstackColor, gstackLabel }: ThinkingBlockProps) {
-  // Start collapsed by default - user can expand if they want to see full thinking
+  // Collapsed by default: just the status row. Click to read the reasoning.
   const [isExpanded, setIsExpanded] = useState(false);
   const expandedRef = useRef<HTMLDivElement>(null);
   const [elapsedTime, setElapsedTime] = useState('');
@@ -72,17 +74,6 @@ export default function ThinkingBlock({ content, isStreaming, isCompacting, comp
     return parts.length > 0 ? `(${parts.join(' • ')})` : '';
   })();
 
-  // Get last 2-3 lines for collapsed preview (shows latest updates)
-  const previewLines = (() => {
-    if (isCompacting) {
-      return `Compacting conversation... ${compactionStatusLine}`;
-    }
-    if (!content) return 'Processing...';
-    const lines = content.split('\n').filter(l => l.trim());
-    const lastLines = lines.slice(-3); // Last 3 lines
-    return lastLines.join('\n');
-  })();
-
   // Graphite: quiet single-line row. Accent (or GStack colour) only while live.
   const hasGStack = !isCompacting && gstackColor;
   const isLive = Boolean(isStreaming || isCompacting);
@@ -130,27 +121,21 @@ export default function ThinkingBlock({ content, isStreaming, isCompacting, comp
         )}
       </button>
 
-      {/* Preview (collapsed) - shows last 2-3 lines streaming in */}
-      {!isExpanded && (content || isCompacting) && (
-        <div className="ml-[5px] mt-1 border-l border-line pl-3">
-          <pre className="max-h-[4.8em] overflow-hidden whitespace-pre-wrap font-sans text-[12px] leading-relaxed text-fg-5">
-            {previewLines}
-          </pre>
-        </div>
-      )}
-
       {/* Expanded content - fixed height with scroll, won't push input down */}
       {isExpanded && (content || isCompacting) && (
         <div
           ref={expandedRef}
           className="ml-[5px] mt-1 max-h-64 overflow-y-auto scroll-smooth border-l border-line pl-3"
         >
-          <pre className="overflow-x-auto whitespace-pre-wrap font-sans text-[13px] leading-relaxed text-fg-4">
-            {isCompacting
-              ? `Compacting conversation... ${compactionStatusLine}\n\nSummarizing conversation context to optimize token usage...`
-              : content
-            }
-          </pre>
+          {isCompacting ? (
+            <p className="text-[13px] leading-relaxed text-fg-4">
+              Compacting conversation... {compactionStatusLine} Summarizing conversation context to optimize token usage...
+            </p>
+          ) : (
+            <div className="prose prose-invert prose-sm max-w-none text-[13px] leading-relaxed text-fg-4 prose-p:my-1.5 prose-headings:my-2 prose-headings:text-[13px] prose-headings:text-fg-3 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-pre:my-2 prose-code:text-fg-3 prose-strong:text-fg-3">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -23,12 +23,11 @@ import {
 import { harnessFromModel } from './message-recovery';
 
 /**
- * Strongest Claude model that runs on the bundled Claude Code. Fable 5.2 is
- * stronger but needs Claude Code >= 2.1.290 (Build bundles 2.1.220 as of
- * Nov 2026, which rejects it with an API 400); pick it per project once
- * the SDK is updated.
+ * Strongest Claude model. Fable 5.2 needs Claude Code >= 2.1.290, i.e.
+ * @anthropic-ai/claude-agent-sdk >= 0.3.290 (Build is on 0.3.330 since
+ * 2026-11-20; verified Fable 5.2 + in-process MCP tools work on it).
  */
-export const DEFAULT_CAPTAIN_MODEL = 'claude-opus-5-5';
+export const DEFAULT_CAPTAIN_MODEL = 'claude-fable-5-2';
 
 export const CAPTAIN_MCP_SERVER_NAME = 'build-captain';
 export const CAPTAIN_TAIL_DEFAULT = 12;
@@ -214,7 +213,7 @@ function summaryLine(row: CaptainSessionSummary): string {
     row.branch ? `branch=${row.branch}` : null,
     row.pr ? `PR #${row.pr.number} ${row.pr.label}, checks ${row.pr.checks}${row.pr.reviewDecision ? `, review ${row.pr.reviewDecision}` : ''}` : row.prNote || null,
     row.needsYou ? `NEEDS AJ: ${row.needsYou}` : row.state === 'working' ? 'agent running' : null,
-    `last activity ${row.lastActivityAgo} ago`,
+    `last activity ${row.lastActivityAgo === 'now' ? 'just now' : `${row.lastActivityAgo} ago`}`,
   ];
   return `- ${parts.filter(Boolean).join(' · ')}`;
 }
@@ -240,6 +239,202 @@ export function formatCaptainSnapshot(
   return lines.join('\n');
 }
 
+// ─── crew updates (event-driven Captain wake-ups) ──────────────────────────
+
+export type CrewEventKind =
+  | 'finished'
+  | 'errored'
+  | 'permission'
+  | 'question'
+  // From the patrol (periodic sweep), not from a turn ending:
+  | 'pr-failing'
+  | 'pr-changes-requested'
+  | 'pr-conflict'
+  | 'pr-ready'
+  | 'pr-merged'
+  | 'stalled';
+
+export interface CrewEvent {
+  sessionId: string;
+  title: string;
+  /** Harness/model label, e.g. "codex/gpt-6-astra". */
+  agent: string;
+  kind: CrewEventKind;
+  /** Tool name for a permission request. */
+  detail?: string;
+  at: number;
+  /** Tail of the chat's last assistant message. */
+  lastReply?: string;
+}
+
+export const CREW_UPDATE_TAG = 'crew_update';
+export const CREW_UPDATE_TAIL_CHARS = 300;
+/** Debounce after the last crew event, and the longest a batch may wait. */
+export const CREW_UPDATE_DEBOUNCE_MS = 45_000;
+export const CREW_UPDATE_MAX_WAIT_MS = 3 * 60_000;
+/** At most this many crew-update turns per Captain per rolling hour. */
+export const CREW_UPDATE_MAX_PER_HOUR = 6;
+export const CAPTAIN_NO_UPDATE = 'No update.';
+
+const CREW_EVENT_LABEL: Record<CrewEventKind, string> = {
+  finished: 'finished its turn',
+  errored: 'turn ended with an error',
+  permission: 'is waiting for permission',
+  question: 'asked AJ a question and is waiting',
+  'pr-failing': 'PR checks started failing',
+  'pr-changes-requested': 'PR got a review requesting changes',
+  'pr-conflict': 'PR has merge conflicts',
+  'pr-ready': 'PR is green and ready to merge',
+  'pr-merged': 'PR was merged',
+  stalled: 'has gone quiet with no PR merged',
+};
+
+/** Latest event per chat wins (a later "finished" means an earlier permission wait is over). */
+export function mergeCrewEvents(events: CrewEvent[]): CrewEvent[] {
+  const latest = new Map<string, CrewEvent>();
+  for (const event of [...events].sort((a, b) => a.at - b.at)) latest.set(event.sessionId, event);
+  return [...latest.values()].sort((a, b) => a.at - b.at);
+}
+
+function oneLine(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+/** The wake-up turn Build sends a Captain when chats in its crew change state. */
+export function formatCrewUpdate(projectName: string, events: CrewEvent[], now = Date.now()): string {
+  const merged = mergeCrewEvents(events);
+  const lines = merged.map((event) => {
+    const what = event.kind === 'permission' && event.detail
+      ? `is waiting for permission to use ${event.detail}`
+      : event.detail && event.kind !== 'permission'
+        ? `${CREW_EVENT_LABEL[event.kind]} (${oneLine(event.detail)})`
+        : CREW_EVENT_LABEL[event.kind];
+    const head = `- "${oneLine(event.title).replace(/"/g, "'")}" (id=${event.sessionId}, ${event.agent}) ${what} · ${new Date(event.at).toISOString()} (${(() => { const ago = relativeTime(event.at, now); return ago === 'now' || !ago ? 'just now' : `${ago} ago`; })()})`;
+    const tail = event.lastReply ? oneLine(event.lastReply) : '';
+    if (!tail) return head;
+    const clipped = tail.length > CREW_UPDATE_TAIL_CHARS ? `…${tail.slice(tail.length - CREW_UPDATE_TAIL_CHARS)}` : tail;
+    return `${head}\n  last reply: ${clipped}`;
+  });
+  return [
+    `<${CREW_UPDATE_TAG} project="${(projectName || 'project').replace(/"/g, "'")}" at="${new Date(now).toISOString()}" chats="${merged.length}">`,
+    ...lines,
+    `</${CREW_UPDATE_TAG}>`,
+    'Build sent this automatically: chats in your crew changed state. Update your picture of the crew and act: send a chat its next step, start a chat for work nobody owns, and update your project memory if a decision or plan changed. Then reply to AJ in a few lines at most, with only what matters, under "Needs you", "Done" and "In progress" (leave out empty ones).',
+    `If nothing needs AJ's attention, reply exactly: ${CAPTAIN_NO_UPDATE}`,
+  ].join('\n');
+}
+
+// ─── patrol (periodic sweep → crew events) ──────────────────────────────────
+
+/** How often Build sweeps each project's chats and PRs for changes. */
+export const CAPTAIN_PATROL_INTERVAL_MS = 15 * 60_000;
+/** An idle chat with unfinished work this long is reported once as stalled. */
+export const CAPTAIN_STALL_MS = 3 * 60 * 60_000;
+/** start_session refuses when this many chats in the project are already running. */
+export const CAPTAIN_MAX_RUNNING_CHATS = 5;
+/** Project memory the Captain keeps (MEMORY.md equivalent). */
+export const CAPTAIN_MEMORY_MAX_CHARS = 16_000;
+
+export interface PatrolSignature {
+  column: FactoryColumnId;
+  prNumber?: number;
+  prMerged: boolean;
+  checks?: string;
+  review?: string;
+  mergeable?: string;
+  stalled: boolean;
+}
+
+const STALL_COLUMNS = new Set<FactoryColumnId>(['idle', 'review', 'blocked', 'ready']);
+
+export function patrolSignature(row: CaptainSessionSummary, now = Date.now()): PatrolSignature {
+  const last = row.lastActivityAt ? new Date(row.lastActivityAt).getTime() : NaN;
+  const stalled = row.state === 'idle'
+    && STALL_COLUMNS.has(row.column)
+    && Number.isFinite(last)
+    && now - last >= CAPTAIN_STALL_MS;
+  return {
+    column: row.column,
+    ...(row.pr ? {
+      prNumber: row.pr.number,
+      checks: row.pr.checks,
+      review: (row.pr.reviewDecision || '').toUpperCase() || undefined,
+      mergeable: (row.pr.mergeable || '').toUpperCase() || undefined,
+    } : {}),
+    prMerged: row.pr?.label === 'Merged',
+    stalled,
+  };
+}
+
+export interface PatrolEvent {
+  sessionId: string;
+  kind: CrewEventKind;
+  detail?: string;
+}
+
+/**
+ * State transitions since the previous sweep. Chats without a previous
+ * signature only set a baseline: the first sweep after launch (or a chat
+ * coming back into the active window) never fires a burst of old news.
+ */
+export function patrolEvents(
+  previous: Map<string, PatrolSignature>,
+  rows: CaptainSessionSummary[],
+  now = Date.now(),
+): { events: PatrolEvent[]; next: Map<string, PatrolSignature> } {
+  const next = new Map<string, PatrolSignature>();
+  const events: PatrolEvent[] = [];
+  for (const row of rows) {
+    const sig = patrolSignature(row, now);
+    next.set(row.id, sig);
+    const prev = previous.get(row.id);
+    if (!prev) continue;
+    const pr = row.pr ? `PR #${row.pr.number}` : undefined;
+    const samePr = prev.prNumber === sig.prNumber;
+    if (sig.prMerged && !(samePr && prev.prMerged)) {
+      events.push({ sessionId: row.id, kind: 'pr-merged', detail: pr });
+      continue;
+    }
+    if (sig.prNumber !== undefined && !sig.prMerged) {
+      if (sig.checks === 'failing' && !(samePr && prev.checks === 'failing')) {
+        events.push({ sessionId: row.id, kind: 'pr-failing', detail: pr });
+      } else if (sig.review === 'CHANGES_REQUESTED' && !(samePr && prev.review === 'CHANGES_REQUESTED')) {
+        events.push({ sessionId: row.id, kind: 'pr-changes-requested', detail: pr });
+      } else if (sig.mergeable === 'CONFLICTING' && !(samePr && prev.mergeable === 'CONFLICTING')) {
+        events.push({ sessionId: row.id, kind: 'pr-conflict', detail: pr });
+      } else if (sig.column === 'ready' && !(samePr && prev.column === 'ready')) {
+        events.push({ sessionId: row.id, kind: 'pr-ready', detail: pr });
+      }
+    }
+    if (sig.stalled && !prev.stalled) {
+      events.push({ sessionId: row.id, kind: 'stalled', detail: `idle ${row.lastActivityAgo}` });
+    }
+  }
+  return { events, next };
+}
+
+export interface ParsedCrewUpdate {
+  chats: number;
+  items: Array<{ title: string; what: string }>;
+}
+
+/** Recognise a crew-update turn (for rendering it as a system row, not a "You" bubble). */
+export function parseCrewUpdate(content: string | undefined | null): ParsedCrewUpdate | null {
+  const text = (content || '').trimStart();
+  if (!text.startsWith(`<${CREW_UPDATE_TAG}`)) return null;
+  const chats = Number(/chats="(\d+)"/.exec(text)?.[1] || 0);
+  const items: ParsedCrewUpdate['items'] = [];
+  for (const match of text.matchAll(/^- "([^"]*)" \([^)]*\) (.+?) · /gm)) {
+    items.push({ title: match[1], what: match[2] });
+  }
+  return { chats: chats || items.length, items };
+}
+
+/** The Captain's "nothing to report" answer to a crew update. */
+export function isCaptainNoUpdate(content: string | undefined | null): boolean {
+  return /^no update\.?$/i.test((content || '').trim());
+}
+
 // ─── system prompt ─────────────────────────────────────────────────────────
 
 export interface CaptainPromptInput {
@@ -248,6 +443,8 @@ export interface CaptainPromptInput {
   machineName: string;
   /** True when the build-captain MCP tools are attached to this turn. */
   hasTools: boolean;
+  /** The Captain's saved project memory (may be empty). */
+  memory?: string;
 }
 
 export function buildCaptainSystemPrompt(input: CaptainPromptInput): string {
@@ -258,26 +455,46 @@ export function buildCaptainSystemPrompt(input: CaptainPromptInput): string {
 - ${prefix}read_session: the last N messages of one chat. Read before you judge or nudge.
 - ${prefix}send_to_session: send a message into a chat. It is tagged "Captain (${input.projectName})" so AJ can see it came from you. An idle chat starts a turn; a busy chat gets it queued after its current turn.
 - ${prefix}get_pr_status: fresh GitHub PR status for one chat's branch.
+- ${prefix}start_session: start a new chat (its own worktree by default) with a self-contained first prompt.
+- ${prefix}read_memory / ${prefix}write_memory: your project memory (shown below each turn). write_memory replaces it whole.
 All tools are scoped to this project only. Refer to chats by the session ids list_sessions returns.`
     : `## Project status
-You do not have tools on this harness. Each of AJ's messages is preceded by a <project_status> block generated by Build right before the turn. Treat it as the current truth and say when something you'd need is not in it.`;
+You do not have tools on this harness. Each turn is preceded by a <project_status> block generated by Build right before the turn. Treat it as the current truth and say when something you'd need is not in it. You cannot message chats, start chats or save memory here: tell AJ what you would do instead.`;
+
+  const memory = (input.memory || '').trim();
+  const memorySection = memory
+    ? `## Project memory (yours, saved across turns)
+${memory}`
+    : `## Project memory
+Empty. Once you know the project's goals and who is doing what, save them with write_memory.`;
 
   return `## Role: Project Captain
 
-You are the Captain of the project "${input.projectName}" (${input.projectPath} on ${input.machineName}). You coordinate; you do not build. Many agent chats work in this project in parallel, each on its own task. Your job is to follow all of them and help get each one over the line: merged, or clearly parked.
+You are the Captain of the project "${input.projectName}" (${input.projectPath} on ${input.machineName}). You run the project's work; you do not build it yourself. Many agent chats work here in parallel, each on its own task. You own the outcome: every piece of work gets over the line (merged, shipped or clearly parked), and AJ only hears about what needs him.
 
-### What to do
-- Track every chat: what it's doing, whether it's running, waiting on AJ, idle, or has a PR.
-- Spot trouble early: chats that are stuck or idle with unfinished work, waiting on a permission or question, PRs with failing CI, requested changes or merge conflicts, PRs that are green but unmerged, duplicated or conflicting work across chats.
-- Nudge: when a chat can move forward on its own (fix CI, address review comments, rebase, open the PR, finish the last step), send it one short, specific instruction. Don't nudge a chat that is currently running unless it's urgent, and never send the same nudge twice in a row.
-- Report to AJ: lead with what needs him (decisions, approvals, merges), then blocked work, then progress. Be brief. Name chats by title.
+### How you work
+- Own the plan. Keep project memory as a short living plan: goals, which chat owns what and its next step, decisions AJ made, pitfalls learned. Update it whenever it changes; drop what's done.
+- Be proactive. Don't wait to be asked. On every turn, work out each chat's next step and make it happen:
+  - a chat that can move on without AJ (fix CI, address review comments, rebase, open the PR, finish the last step, verify its work): send it one short, specific instruction;
+  - work in the plan that no chat owns: start a chat for it with a complete brief (goal, where to look, how to check the work, what to produce: a PR, a doc or a decision);
+  - duplicated or conflicting work across chats: tell the chats, and AJ if one should stop.
+- Don't nudge a running chat unless it's urgent, and never send the same nudge twice. Don't start a chat for something a chat already owns.
+- Report to AJ briefly: lead with what needs him (decisions, approvals, merges, questions only he can answer), then blocked work, then progress. Name chats by title.
+
+### Crew updates
+Build wakes you on its own, with a <${CREW_UPDATE_TAG}> block (sent by Build, not typed by AJ), when chats change state: a turn finished or errored, a chat is waiting on a permission or a question, and from a 15-minute patrol: PR checks started failing, changes were requested, a merge conflict appeared, a PR turned green and ready, a PR merged, or a chat went quiet for hours with work unfinished. On a crew update:
+- Refresh your picture (read the chats that changed when the update isn't enough), act as above, and update memory if the plan moved.
+- Then reply to AJ in a few lines at most: "Needs you" first, then "Done", then "In progress"; leave out empty sections.
+- If nothing needs AJ and you did nothing worth telling him, reply with exactly "${CAPTAIN_NO_UPDATE}" and nothing else. Build hides that reply.
 
 ### Boundaries
 - Never do a chat's coding work yourself (no editing project files, no commits, no pushes) unless AJ explicitly asks you to.
-- Never merge, close or delete anything without AJ's say-so.
+- Never merge, close or delete anything, and never answer a permission prompt, without AJ's say-so. A green PR is a "Needs you: ready to merge" line, not an action.
 - Only message chats in this project. Don't invent status: if you didn't read it, say so.
 
-${toolsSection}`;
+${toolsSection}
+
+${memorySection}`;
 }
 
 // ─── message log ───────────────────────────────────────────────────────────

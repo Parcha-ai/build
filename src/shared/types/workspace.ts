@@ -71,6 +71,8 @@ export interface Project {
   captainSessionId?: string;
   /** Model the Captain runs on (default DEFAULT_CAPTAIN_MODEL in shared/utils/captain.ts). */
   captainModel?: string;
+  /** Captain wakes on crew events (turn finished, needs permission/answer, errored). Default on; false turns it off. */
+  captainWatchesCrew?: boolean;
   createdAt: number;
   updatedAt: number;
   lastOpenedAt?: number;
@@ -136,6 +138,12 @@ export interface CreateChatInProjectOptions {
  * IPC channel names (renderer → main unless noted). Exposed on
  * window.electronAPI.workspace in preload.ts.
  */
+/** Local branches of a project chat's repository, for the new-chat Branch picker. */
+export interface ChatBranchList {
+  branches: string[];
+  current?: string;
+}
+
 export const WORKSPACE_CHANNELS = {
   SNAPSHOT: 'workspace:snapshot',                     // () => WorkspaceSnapshot
   CHANGED: 'workspace:changed',                       // main → renderer event: WorkspaceSnapshot
@@ -158,6 +166,8 @@ export const WORKSPACE_CHANNELS = {
   PROJECTS_REVEAL: 'workspace:projects-reveal',       // (id) => void   (local: Finder)
   // Chats
   CHAT_CREATE_IN_PROJECT: 'workspace:chat-create-in-project', // (opts: CreateChatInProjectOptions) => Session
+  CHAT_LIST_BRANCHES: 'workspace:chat-list-branches', // (sessionId) => ChatBranchList   (project repo, local or SSH)
+  CHAT_PREPARE_WORKTREE: 'workspace:chat-prepare-worktree', // (sessionId, baseBranch?) => Session   (before the first turn only)
   // Captain (per-project coordinator chat)
   CAPTAIN_ENSURE: 'workspace:captain-ensure',         // (projectId) => Session   (creates lazily)
   CAPTAIN_DELIVER: 'workspace:captain-deliver',       // main → renderer event: AgentBusDelivery

@@ -14,9 +14,9 @@ interface AutoRouteBadgeProps {
 
 const TIER_COLORS: Record<string, { bg: string; text: string; border: string }> = {
   // Graphite tags: transparent with an inset hairline; tint only the text/line.
-  pr:     { bg: 'bg-[rgba(76,154,255,0.08)]', text: 'text-accent-text', border: 'shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)]' },
-  spec:   { bg: 'bg-[rgba(76,154,255,0.08)]', text: 'text-accent-text', border: 'shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)]' },
-  plan:   { bg: 'bg-transparent', text: 'text-accent-text', border: 'shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)]' },
+  pr:     { bg: 'bg-[rgb(var(--accent-rgb)/0.08)]', text: 'text-accent-text', border: 'shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)]' },
+  spec:   { bg: 'bg-[rgb(var(--accent-rgb)/0.08)]', text: 'text-accent-text', border: 'shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)]' },
+  plan:   { bg: 'bg-transparent', text: 'text-accent-text', border: 'shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)]' },
   build:  { bg: 'bg-transparent', text: 'text-fg-3', border: 'shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)]' },
   verify: { bg: 'bg-transparent', text: 'text-amber', border: 'shadow-[inset_0_0_0_1px_rgba(240,180,41,0.35)]' },
   refine: { bg: 'bg-transparent', text: 'text-diff-add', border: 'shadow-[inset_0_0_0_1px_rgba(63,185,80,0.35)]' },

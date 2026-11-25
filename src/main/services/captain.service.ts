@@ -21,11 +21,13 @@
  */
 import * as http from 'node:http';
 import { CachedStore } from '../cached-store';
-import { getSessionStoreName } from '../store-names';
+import { getAgentBusStoreName, getSessionStoreName } from '../store-names';
 import type { BoardPullRequestResult, ChatMessage, Session } from '../../shared/types';
-import type { Project } from '../../shared/types/workspace';
+import type { CreateChatInProjectOptions, Project } from '../../shared/types/workspace';
 import {
+  CAPTAIN_MAX_RUNNING_CHATS,
   CAPTAIN_MCP_SERVER_NAME,
+  CAPTAIN_MEMORY_MAX_CHARS,
   buildCaptainSystemPrompt,
   captainModelFor,
   captainTrackedSessions,
@@ -54,6 +56,8 @@ export interface CaptainRuntimeDeps {
 export interface CaptainCreateDeps {
   /** workspace.ipc createChatInProject (role: 'captain'). */
   createCaptainChat(projectId: string, model: string): Promise<Session>;
+  /** workspace.ipc createChatInProject for a crew chat the Captain starts. */
+  createChat(opts: CreateChatInProjectOptions): Promise<Session>;
 }
 
 type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
@@ -63,6 +67,8 @@ const MESSAGE_CHARS = 2000;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const sessionStore = (): any => new CachedStore({ name: getSessionStoreName() });
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const captainStore = (): any => new CachedStore({ name: getAgentBusStoreName() });
 
 function text(value: unknown): ToolResult {
   return { content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] };
@@ -120,6 +126,22 @@ class CaptainService {
     return sessions.filter((s) => map.projectOf.get(s.id) === project.id);
   }
 
+  /** The project a chat belongs to (same mapping as the sidebar). */
+  projectOfSession(sessionId: string): Project | undefined {
+    const sessions = this.allSessions();
+    const map = mapSessionsToProjects(sessions, workspaceRegistry.snapshot());
+    const projectId = map.projectOf.get(sessionId);
+    return projectId ? workspaceRegistry.getProject(projectId) : undefined;
+  }
+
+  /** Text of a chat's latest assistant message (for crew updates). */
+  async lastAssistantText(sessionId: string): Promise<string | undefined> {
+    if (!this.runtime) return undefined;
+    const messages = await this.runtime.getCanonicalMessages(sessionId, 6);
+    const last = [...messages].reverse().find((m) => m.role === 'assistant' && (m.content || '').trim());
+    return last?.content?.trim() || undefined;
+  }
+
   private inputFor(session: Session, pr?: BoardPullRequestResult): CaptainSessionInput {
     const pending = this.runtime?.getPendingInteraction(session.id) ?? { question: false };
     return {
@@ -173,6 +195,19 @@ class CaptainService {
     return formatCaptainSnapshot(project.name, rows);
   }
 
+  // ─── project memory ──────────────────────────────────────────────────────
+
+  /** The Captain's notes for a project (its MEMORY.md): plan, owners, decisions. */
+  getMemory(projectId: string): string {
+    const value = captainStore().get(`memory.${projectId}`);
+    return typeof value === 'string' ? value : '';
+  }
+
+  setMemory(projectId: string, text: string): void {
+    captainStore().set(`memory.${projectId}`, text);
+    captainStore().set(`memoryUpdatedAt.${projectId}`, Date.now());
+  }
+
   systemPromptFor(session: Session, hasTools: boolean): string | null {
     if (!isCaptainSession(session) || !session.projectId) return null;
     const project = workspaceRegistry.getProject(session.projectId);
@@ -183,6 +218,7 @@ class CaptainService {
       projectPath: project.path,
       machineName: machine?.displayName || project.machineId,
       hasTools,
+      memory: this.getMemory(project.id),
     });
   }
 
@@ -325,6 +361,61 @@ class CaptainService {
     return text({ session: { id: summary.id, title: summary.title, branch: summary.branch, column: summary.columnTitle }, pullRequest: pr?.pr ?? null, note: summary.prNote });
   }
 
+  async toolStartSession(
+    captainSessionId: string,
+    args: { title?: string; prompt?: string; model?: string; run_mode?: string },
+  ): Promise<ToolResult> {
+    const project = this.projectForCaptain(captainSessionId);
+    if (!project) return errorResult('This captain is not linked to a project.');
+    if (!this.creator) return errorResult('Starting chats is not available yet.');
+    const title = typeof args.title === 'string' ? args.title.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+    if (!title) return errorResult('title is required');
+    const invalid = validateCaptainMessage(args.prompt);
+    if (invalid) return errorResult(invalid.replace('message', 'prompt'));
+    const running = this.projectSessions(project).filter((s) => !isCaptainSession(s) && this.runtime?.hasActiveQuery(s.id));
+    if (running.length >= CAPTAIN_MAX_RUNNING_CHATS) {
+      return errorResult(`${running.length} chats are already running in "${project.name}" (limit ${CAPTAIN_MAX_RUNNING_CHATS}). Wait for one to finish, or ask AJ to raise the limit.`);
+    }
+    const runMode = args.run_mode === 'local' ? 'local' : 'worktree';
+    const model = typeof args.model === 'string' && args.model.trim() ? args.model.trim() : undefined;
+    let session: Session;
+    let note = '';
+    try {
+      session = await this.creator.createChat({ projectId: project.id, name: title, model, runMode });
+    } catch (error) {
+      if (runMode !== 'worktree') return errorResult(`Could not create the chat: ${error instanceof Error ? error.message : String(error)}`);
+      // Not a git repo (or the worktree failed): fall back to the project folder.
+      session = await this.creator.createChat({ projectId: project.id, name: title, model, runMode: 'local' });
+      note = ` Worktree failed (${error instanceof Error ? error.message : String(error)}), so it runs in the project folder.`;
+    }
+    console.log(`[Captain] ${captainSessionId.substring(0, 8)} started chat ${session.id.substring(0, 8)} "${title}" in ${project.name} (${runMode})`);
+    const body = (args.prompt as string).trim();
+    const entry = await agentBus.send(captainSessionId, session.id, formatCaptainMessage(project.name, body), {
+      projectId: project.id,
+      fromTitle: `Captain · ${project.name}`,
+      toTitle: title,
+      body,
+    });
+    if (entry.state === 'failed') return errorResult(`Chat ${session.id} was created but the prompt was not delivered: ${entry.error || 'unknown error'}`);
+    return text({ session_id: session.id, title, run_mode: session.worktreePath && session.worktreePath !== session.repoPath ? 'worktree' : 'local', state: entry.state, note: `Started.${note}` });
+  }
+
+  toolReadMemory(captainSessionId: string): ToolResult {
+    const project = this.projectForCaptain(captainSessionId);
+    if (!project) return errorResult('This captain is not linked to a project.');
+    const memory = this.getMemory(project.id);
+    return text(memory || '(empty: nothing saved yet)');
+  }
+
+  toolWriteMemory(captainSessionId: string, args: { content?: string }): ToolResult {
+    const project = this.projectForCaptain(captainSessionId);
+    if (!project) return errorResult('This captain is not linked to a project.');
+    if (typeof args.content !== 'string') return errorResult('content is required (the full new memory; send "" to clear)');
+    if (args.content.length > CAPTAIN_MEMORY_MAX_CHARS) return errorResult(`Memory is limited to ${CAPTAIN_MEMORY_MAX_CHARS} characters; tighten it.`);
+    this.setMemory(project.id, args.content.trim());
+    return text({ saved: true, chars: args.content.trim().length });
+  }
+
   // ─── HTTP MCP endpoint (captains running over SSH) ───────────────────────
 
   async ensureHttpEndpoint(captainSessionId: string): Promise<number> {
@@ -405,6 +496,9 @@ class CaptainService {
             case 'read_session': result = await this.toolReadSession(captainSessionId, { session_id: args.session_id as string, limit: args.limit as number }); break;
             case 'send_to_session': result = await this.toolSendToSession(captainSessionId, { session_id: args.session_id as string, message: args.message as string }); break;
             case 'get_pr_status': result = await this.toolGetPrStatus(captainSessionId, { session_id: args.session_id as string }); break;
+            case 'start_session': result = await this.toolStartSession(captainSessionId, { title: args.title as string, prompt: args.prompt as string, model: args.model as string, run_mode: args.run_mode as string }); break;
+            case 'read_memory': result = this.toolReadMemory(captainSessionId); break;
+            case 'write_memory': result = this.toolWriteMemory(captainSessionId, { content: args.content as string }); break;
             default:
               send(message.id, undefined, { code: -32602, message: `Unknown tool: ${String(params.name)}` });
               return;
@@ -425,6 +519,10 @@ const LIST_DESCRIPTION = 'List the chats in your project with title, harness/mod
 const READ_DESCRIPTION = 'Read the last N messages of one chat in your project (user and assistant turns, with tool names). Use it before judging or nudging a chat.';
 const SEND_DESCRIPTION = 'Send a message into one chat in your project as a new user turn, tagged as coming from the Captain so AJ can see it. Queued if the chat is busy. Keep it to one short, specific instruction.';
 const PR_DESCRIPTION = 'Get the GitHub pull request for one chat\'s branch: state, draft, checks, review decision, mergeability.';
+
+const START_DESCRIPTION = 'Start a new chat in your project for work nobody owns yet, and send it its first prompt. Runs in its own git worktree by default so it cannot collide with other chats. The prompt must stand on its own: goal, where to look, how to check the work, and what to produce (a PR, a doc or a decision). Refused when too many chats are already running.';
+const READ_MEMORY_DESCRIPTION = 'Read your project memory (also shown in your instructions each turn).';
+const WRITE_MEMORY_DESCRIPTION = `Replace your project memory with new content (max ${CAPTAIN_MEMORY_MAX_CHARS} chars). Keep it a short living plan: goals, which chat owns what and its next step, decisions AJ made, and pitfalls. Rewrite it whole; drop what is done.`;
 
 const SESSION_ID_SCHEMA = { type: 'string', description: 'Session id from list_sessions.' };
 const HTTP_TOOLS = [
@@ -447,6 +545,31 @@ const HTTP_TOOLS = [
     name: 'get_pr_status',
     description: PR_DESCRIPTION,
     inputSchema: { type: 'object', properties: { session_id: SESSION_ID_SCHEMA }, required: ['session_id'], additionalProperties: false },
+  },
+  {
+    name: 'start_session',
+    description: START_DESCRIPTION,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Short chat title (shown in the sidebar).' },
+        prompt: { type: 'string', description: 'The first message: a complete, self-contained brief.' },
+        model: { type: 'string', description: 'Optional model id (e.g. claude-opus-5-5, codex:gpt-6-sol). Default: the project\'s last-used model.' },
+        run_mode: { type: 'string', enum: ['worktree', 'local'], description: 'worktree (default): its own branch and checkout. local: the project folder itself.' },
+      },
+      required: ['title', 'prompt'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'read_memory',
+    description: READ_MEMORY_DESCRIPTION,
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'write_memory',
+    description: WRITE_MEMORY_DESCRIPTION,
+    inputSchema: { type: 'object', properties: { content: { type: 'string', description: 'The full new memory (markdown).' } }, required: ['content'], additionalProperties: false },
   },
 ];
 

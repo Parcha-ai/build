@@ -93,8 +93,8 @@ export default function TaskItem({
       onDrop={(e) => onDrop(e, task.id)}
       className={`group relative h-[22px] flex items-center gap-2 pl-2.5 pr-2 transition-colors ${task.externalFocusGroup ? 'cursor-default' : 'cursor-grab'} ${
         isDragging ? 'opacity-30' : 'hover:bg-claude-surface-hover'
-      } ${isDragOver ? 'shadow-[inset_0_2px_0_#4C9AFF]' : ''} ${
-        isActive ? 'bg-accent/5 shadow-[inset_2px_0_0_#4C9AFF]' : ''
+      } ${isDragOver ? 'shadow-[inset_0_2px_0_rgb(var(--accent-rgb))]' : ''} ${
+        isActive ? 'bg-accent/5 shadow-[inset_2px_0_0_rgb(var(--accent-rgb))]' : ''
       }`}
     >
       {/* Checkbox — 14px square */}
@@ -110,7 +110,7 @@ export default function TaskItem({
         ) : (
           <span
             className={`w-3.5 h-3.5 block hover:shadow-[inset_0_0_0_1.5px_#808080] ${
-              isActive ? 'shadow-[inset_0_0_0_1.5px_#4C9AFF]' : 'shadow-[inset_0_0_0_1.5px_#4D4D4D]'
+              isActive ? 'shadow-[inset_0_0_0_1.5px_rgb(var(--accent-rgb))]' : 'shadow-[inset_0_0_0_1.5px_#4D4D4D]'
             }`}
           />
         )}

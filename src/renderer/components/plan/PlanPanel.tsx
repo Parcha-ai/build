@@ -440,7 +440,7 @@ export default function PlanPanel() {
           {isSpecFile ? <FileCheck size={14} className="text-accent" /> : <ClipboardList size={14} className="text-fg-4" />}
           <span className="text-[13px] font-medium text-fg">{isSpecFile ? 'Spec' : 'Plan'}</span>
           {isSpecFile && (
-            <span className="font-mono text-[9.5px] uppercase px-1.5 py-0.5 text-accent-text shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)]">
+            <span className="font-mono text-[9.5px] uppercase px-1.5 py-0.5 text-accent-text shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)]">
               SDD
             </span>
           )}
@@ -523,7 +523,7 @@ export default function PlanPanel() {
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
                 placeholder="Describe what changes you'd like to see in the plan..."
-                className="w-full h-24 px-3 py-2 text-[13px] bg-ink-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-fg placeholder-fg-5 resize-none focus:outline-none focus:shadow-[inset_0_0_0_1px_rgba(76,154,255,0.6)]"
+                className="w-full h-24 px-3 py-2 text-[13px] bg-ink-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-fg placeholder-fg-5 resize-none focus:outline-none focus:shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.6)]"
                 autoFocus
               />
               <div className="flex gap-2">
@@ -757,7 +757,7 @@ export default function PlanPanel() {
                   if (childText === '@test' && href) {
                     return (
                       <span
-                        className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono text-accent-text bg-[rgba(76,154,255,0.13)] shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)] cursor-default"
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono text-accent-text bg-[rgb(var(--accent-rgb)/0.13)] shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)] cursor-default"
                         title={`Test: ${href}`}
                       >
                         @test

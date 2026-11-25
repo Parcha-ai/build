@@ -13,6 +13,8 @@ import {
 } from '../../utils/factory-columns';
 import FactoryCard from './FactoryCard';
 import { captainThreadsBySession, isCaptainSession } from '../../../shared/utils/captain';
+import { dedupeSessionsByConversation } from '../../../shared/utils/factory-columns';
+import { isSessionArchived } from '../../../shared/utils/session-archive';
 import { useCaptainStore } from '../../stores/captain.store';
 import { mapSessionsToProjects, useWorkspaceStore } from '../../stores/workspace.store';
 
@@ -39,7 +41,7 @@ interface BoardEntry {
 }
 
 function updatedMs(session: Session): number {
-  return new Date(session.updatedAt).getTime() || 0;
+  return new Date(session.lastActivityAt || session.updatedAt).getTime() || 0;
 }
 
 interface FactoryBoardProps {
@@ -75,21 +77,31 @@ export default function FactoryBoard({ projectId }: FactoryBoardProps = {}) {
 
   // Candidate sessions: every agent conversation except closed fork tabs and
   // project Captains (coordinators, not tasks).
-  const candidates = useMemo(() => {
-    const now = Date.now();
-    return sessions
+  // Board scope before the Active/All/Archived split.
+  const scoped = useMemo(() => (
+    // One card per conversation: a discovery mirror and a Build-owned chat can share a thread.
+    dedupeSessionsByConversation(sessions)
       .filter((session) => !isCaptainSession(session))
       .filter((session) => !projectSessionIds || projectSessionIds.has(session.id))
       .filter((session) => !(session.parentSessionId && session.tabHidden))
-      .filter((session) => filter === 'all' || isFactorySessionActive({
+  ), [sessions, projectSessionIds]);
+  const archivedCount = useMemo(() => scoped.filter(isSessionArchived).length, [scoped]);
+
+  const candidates = useMemo(() => {
+    const now = Date.now();
+    return scoped
+      // Archived chats (30 days idle, or archived by hand) only show under Archived.
+      .filter((session) => (filter === 'archived') === isSessionArchived(session))
+      .filter((session) => filter !== 'active' || isFactorySessionActive({
         isStreaming: !!isStreamingMap[session.id],
         activity: activityMap[session.id],
         hasPendingPermission: !!pendingPermission[session.id],
         hasPendingQuestion: !!pendingQuestion[session.id],
-        updatedAt: session.updatedAt,
+        // Real activity, not updatedAt (status/metadata writes bump that).
+        updatedAt: session.lastActivityAt || session.updatedAt,
       }, now))
       .sort((a, b) => updatedMs(b) - updatedMs(a));
-  }, [sessions, projectSessionIds, filter, isStreamingMap, activityMap, pendingPermission, pendingQuestion]);
+  }, [scoped, filter, isStreamingMap, activityMap, pendingPermission, pendingQuestion]);
 
   const lookupIds = useMemo(
     () => candidates.slice(0, MAX_PR_LOOKUPS).map((session) => session.id),
@@ -153,7 +165,7 @@ export default function FactoryBoard({ projectId }: FactoryBoardProps = {}) {
           className="flex items-center gap-0.5 rounded-[9px] bg-[#181818] p-[3px]"
           style={{ boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.06)' }}
         >
-          {(['active', 'all'] as const).map((value) => (
+          {(['active', 'all', 'archived'] as const).map((value) => (
             <button
               key={value}
               type="button"
@@ -163,7 +175,7 @@ export default function FactoryBoard({ projectId }: FactoryBoardProps = {}) {
                 filter === value ? 'bg-[#2A2A2A] text-fg' : 'text-fg-3 hover:text-fg-2'
               }`}
             >
-              {value === 'active' ? 'Active' : 'All'}
+              {value === 'active' ? 'Active' : value === 'all' ? 'All' : `Archived${archivedCount ? ` ${archivedCount}` : ''}`}
             </button>
           ))}
         </div>
@@ -228,6 +240,7 @@ export default function FactoryBoard({ projectId }: FactoryBoardProps = {}) {
                     needsYou={entry.needsYou}
                     needsYouLabel={entry.needsYouLabel}
                     captainThread={captainThreads?.get(entry.session.id)}
+                    archived={filter === 'archived'}
                     onOpen={openSession}
                   />
                 ))}
@@ -239,7 +252,9 @@ export default function FactoryBoard({ projectId }: FactoryBoardProps = {}) {
           <div className="flex flex-1 items-center justify-center text-[13px] text-fg-4">
             {filter === 'active'
               ? `No active agents${projectId ? ' in this project' : ''} in the last 7 days.`
-              : `No agent sessions${projectId ? ' in this project' : ''} yet.`}
+              : filter === 'archived'
+                ? `Nothing archived${projectId ? ' in this project' : ''}. Chats idle for 30 days move here automatically.`
+                : `No agent sessions${projectId ? ' in this project' : ''} yet.`}
           </div>
         )}
       </div>

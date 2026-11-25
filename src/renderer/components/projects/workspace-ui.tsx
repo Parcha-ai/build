@@ -42,6 +42,7 @@ export function AnchoredPopover({
   align = 'right',
   width,
   className = 'build-composer-menu',
+  prefer = 'below',
 }: {
   anchor: HTMLElement | null;
   onClose: () => void;
@@ -49,6 +50,8 @@ export function AnchoredPopover({
   align?: 'left' | 'right';
   width?: number;
   className?: string;
+  /** Side to open on when it fits ('above' for menus anchored on the composer). */
+  prefer?: 'below' | 'above';
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -62,9 +65,10 @@ export function AnchoredPopover({
     let left = align === 'right' ? r.right - w : r.left;
     left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
     let top = r.bottom + 4;
-    if (h && top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 4);
+    if (prefer === 'above' && h && r.top - h - 4 >= 8) top = r.top - h - 4;
+    else if (h && top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 4);
     setPos({ top, left });
-  }, [anchor, align, width]);
+  }, [anchor, align, width, prefer]);
 
   useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
@@ -170,7 +174,7 @@ export const btnSecondary =
 export const btnGhost =
   'h-8 px-3 rounded-lg text-[13px] text-fg-3 hover:text-fg hover:bg-claude-surface-hover disabled:opacity-40 transition-colors';
 export const inputClass =
-  'w-full h-8 px-2.5 rounded-lg bg-ink-3 text-[13px] text-fg placeholder:text-fg-5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] focus:outline-none focus:shadow-[inset_0_0_0_1px_rgba(76,154,255,0.6)]';
+  'w-full h-8 px-2.5 rounded-lg bg-ink-3 text-[13px] text-fg placeholder:text-fg-5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] focus:outline-none focus:shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.6)]';
 
 /** Small confirm dialog. */
 export function ConfirmDialog({

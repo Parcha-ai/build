@@ -110,13 +110,32 @@ export function CaptainModelMenu({
   const availableModels = useSessionStore((s) => s.availableModels);
   const loadAvailableModels = useSessionStore((s) => s.loadAvailableModels);
   const setCaptainModel = useWorkspaceStore((s) => s.setCaptainModel);
+  const updateProject = useWorkspaceStore((s) => s.updateProject);
   const current = captainModelFor(project);
+  const watching = project.captainWatchesCrew !== false;
   useEffect(() => {
     if (availableModels.length === 0) void loadAvailableModels();
   }, [availableModels.length, loadAvailableModels]);
   const models = availableModels.filter((m) => m.id !== 'auto');
   return (
     <AnchoredPopover anchor={anchor} onClose={onClose} width={260}>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={watching}
+        onClick={() => { void updateProject(project.id, { captainWatchesCrew: !watching }); }}
+        className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-white/[0.05]"
+        data-captain-watch-toggle={watching ? 'on' : 'off'}
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block text-[12.5px] text-fg">Captain watches crew</span>
+          <span className="block text-[11px] leading-[1.4] text-fg-4">Wakes when a chat finishes, errors, or waits on you, and reports only what needs you.</span>
+        </span>
+        <span className={`mt-0.5 flex h-[16px] w-[28px] flex-shrink-0 items-center rounded-full p-[2px] transition-colors ${watching ? 'bg-accent' : 'bg-white/[0.14]'}`}>
+          <span className={`h-[12px] w-[12px] rounded-full bg-white transition-transform ${watching ? 'translate-x-[12px]' : ''}`} />
+        </span>
+      </button>
+      <div className="mx-2 my-1 h-px bg-line" />
       <div className="px-2.5 pb-1 pt-1.5 text-[11px] uppercase tracking-[0.04em] text-fg-5">Captain model</div>
       <div className="max-h-[360px] overflow-y-auto">
         {models.length === 0 && <div className="px-2.5 py-1.5 text-[12px] text-fg-4">Loading models…</div>}

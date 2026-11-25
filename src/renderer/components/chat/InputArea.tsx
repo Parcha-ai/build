@@ -1,5 +1,8 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { X, Image, FileCode, Target, File, Folder, Brain, Square, Code, Smartphone, RefreshCw, Paperclip, Workflow, MoreHorizontal, Shield, ChevronDown, Check, Plus, ArrowUp, Lightbulb, RadioTower, Zap, FileType, ShieldQuestion, ShieldOff, ShieldX, PencilLine, ClipboardList } from 'lucide-react';
+import NewChatSettingsRow from './NewChatSettingsRow';
+import { isCaptainSession } from '../../../shared/utils/captain';
+import { useChatDraftStore } from '../../stores/chat-draft.store';
 import { useSessionStore, type PermissionMode, type ThinkingMode, type EffortLevel, migrateThinkingMode, normalizePermissionModeForModel, getSupportedPermissionModes, supportsEffortLevel } from '../../stores/session.store';
 import { getKnownModelPricing } from '../../../shared/config/model-pricing';
 import { useUIStore } from '../../stores/ui.store';
@@ -182,6 +185,7 @@ type ExtensionScanResult = {
   skills: any[];
   agents: any[];
   gstackCommands: SlashCommandItem[];
+  failed: boolean;
 };
 
 const EXTENSION_SCAN_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -568,6 +572,11 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   const [commands, setCommands] = useState<any[]>([]);
   const [skills, setSkills] = useState<any[]>([]);
   const [agents, setAgents] = useState<any[]>([]);
+  // Re-scan commands/skills when the chat's folder changes (e.g. it moves into a worktree),
+  // and again when the menu opens after a scan failed (remote host unreachable).
+  const sessionProjectPath = useSessionStore(useCallback((s) => s.sessions.find((x) => x.id === sessionId)?.worktreePath || '', [sessionId]));
+  const [extensionReload, setExtensionReload] = useState(0);
+  const extensionScanFailedRef = useRef(false);
 
   const modeConfig = PERMISSION_MODE_CONFIG[currentMode];
   const permissionModeTitle = `${modeConfig.description} (click to change)`;
@@ -1000,12 +1009,20 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     let cancelled = false;
     let entry = cached && cached.expiresAt > now ? cached : null;
     if (!entry) {
+      let failed = false;
+      const settle = <T,>(promise: Promise<T>, fallback: T): Promise<T> => promise.catch((err) => {
+        failed = true;
+        console.warn('[InputArea] Extension scan failed; will retry when the menu opens:', err);
+        return fallback;
+      });
       const promise = Promise.all([
-        window.electronAPI.extensions.scanCommands({ sessionId, projectPath }),
-        window.electronAPI.extensions.scanSkills({ sessionId, projectPath }),
-        window.electronAPI.extensions.scanAgents({ sessionId, projectPath }),
-        window.electronAPI.gstack.getModes(),
+        settle(window.electronAPI.extensions.scanCommands({ sessionId, projectPath }), []),
+        settle(window.electronAPI.extensions.scanSkills({ sessionId, projectPath }), []),
+        settle(window.electronAPI.extensions.scanAgents({ sessionId, projectPath }), []),
+        settle(window.electronAPI.gstack.getModes(), []),
       ]).then(([cmds, skls, agts, gstackModes]) => {
+        // Never cache a partial result; the next open of the menu scans again.
+        if (failed) extensionScanCache.delete(cacheKey);
         const gstackCommands: SlashCommandItem[] = (gstackModes || []).map((mode: { id: string; shortName: string; description: string }) => ({
           name: mode.shortName.toLowerCase(),
           description: `[GStack] ${mode.description}`,
@@ -1025,14 +1042,16 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
           skills: skls || [],
           agents: agts || [],
           gstackCommands,
+          failed,
         };
       });
       entry = { expiresAt: now + EXTENSION_SCAN_CACHE_TTL_MS, promise };
       extensionScanCache.set(cacheKey, entry);
     }
 
-    entry.promise.then(({ commands: loadedCommands, skills: loadedSkills, agents: loadedAgents, gstackCommands }) => {
+    entry.promise.then(({ commands: loadedCommands, skills: loadedSkills, agents: loadedAgents, gstackCommands, failed }) => {
       if (cancelled) return;
+      extensionScanFailedRef.current = failed;
       setCommands([...loadedCommands, ...gstackCommands, ...builtinCommands] as any);
       setSkills(loadedSkills);
       setAgents(loadedAgents);
@@ -1045,7 +1064,14 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     return () => {
       cancelled = true;
     };
-  }, [sessionId]);
+  }, [sessionId, sessionProjectPath, extensionReload]);
+
+  useEffect(() => {
+    if (showCommands && extensionScanFailedRef.current) {
+      extensionScanFailedRef.current = false;
+      setExtensionReload((n) => n + 1);
+    }
+  }, [showCommands]);
 
   // Detect @ mentions, slash commands, and @agent mentions in text
   const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -1317,6 +1343,8 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       !planNudgeAction &&
       !isSending &&
       !hasQueuedMessages &&
+      // A Captain coordinates; plan mode would only stop it from messaging its crew.
+      !isCaptainSession(useSessionStore.getState().sessions.find((s) => s.id === sessionId)) &&
       shouldSuggestPlanModeNudge(message, attachments, currentModel, currentMode, cascadeActive)
     ) {
       setShowPlanModeNudge(true);
@@ -1359,6 +1387,11 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
     // Capture attachments before clearing state
     const attachmentsToSend = otherAttachments.length > 0 ? [...otherAttachments] : undefined;
+
+    // "New worktree" chats get their checkout before the first turn; on failure
+    // the text stays in the composer and the settings row shows why.
+    if (useChatDraftStore.getState().preparing[sessionId]) return;
+    if (!(await useSessionStore.getState().ensureDraftWorktree(sessionId))) return;
 
     rememberSubmittedInput(message.trim(), fullMessage);
     setMessage('');
@@ -2021,6 +2054,9 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
       {/* Message Queue Panel */}
       <MessageQueuePanel sessionId={sessionId} />
+
+      {/* Fresh project chat: machine · project · Additional settings (New worktree, Branch) */}
+      <NewChatSettingsRow sessionId={sessionId} />
 
       <div
         ref={containerRef}

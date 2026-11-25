@@ -1,3 +1,4 @@
+import { skillDescription } from './skill-description';
 import { REMOTE_SESSION_SCAN, parseRemoteSessionScan, RemoteSessionScanResult } from './remote-session-scan';
 import { Client, ClientChannel, ConnectConfig, utils as ssh2Utils } from 'ssh2';
 import { Readable, Writable, PassThrough } from 'stream';
@@ -225,6 +226,8 @@ export function filterRemoteClaudeArguments(args: string[]): string[] {
   return filtered;
 }
 
+const REMOTE_LOOPBACK_MCP_BRIDGES = new Set(['claudette-design', 'build-captain']);
+
 function filterRemoteMcpConfig(rawConfig?: string): string | undefined {
   if (!rawConfig) return undefined;
   try {
@@ -232,7 +235,9 @@ function filterRemoteMcpConfig(rawConfig?: string): string | undefined {
     const safeServers: Record<string, unknown> = {};
     for (const [name, rawServer] of Object.entries(parsed.mcpServers || {})) {
       const server = rawServer as { type?: string; url?: string; command?: string; args?: unknown; env?: unknown };
-      const isDesignBridge = name === 'claudette-design'
+      // Build's own loopback HTTP bridges, reverse-tunnelled to the remote host
+      // (Design mode, the Project Captain's tools).
+      const isLoopbackBridge = REMOTE_LOOPBACK_MCP_BRIDGES.has(name)
         && server.type === 'http'
         && /^http:\/\/127\.0\.0\.1:\d+\/mcp$/.test(server.url || '');
       const args = Array.isArray(server.args) && server.args.every((arg) => typeof arg === 'string')
@@ -244,7 +249,7 @@ function filterRemoteMcpConfig(rawConfig?: string): string | undefined {
         && args[1] === 'mcp-remote@0.1.38'
         && typeof args[2] === 'string'
         && /^https?:\/\//.test(args[2]);
-      if (isDesignBridge || isPinnedRemoteWrapper) safeServers[name] = server;
+      if (isLoopbackBridge || isPinnedRemoteWrapper) safeServers[name] = server;
     }
     return Object.keys(safeServers).length > 0
       ? JSON.stringify({ mcpServers: safeServers })
@@ -676,6 +681,12 @@ export class SSHService {
     const connectionInfo = this.connections.get(sessionId);
     if (!connectionInfo) throw new Error('SSH connection could not be established.');
     return this.execCommand(connectionInfo.client, command);
+  }
+
+  /** Point a live connection's config at a new working directory (e.g. a chat's fresh worktree). */
+  setConnectionWorkdir(sessionId: string, remoteWorkdir: string): void {
+    const info = this.connections.get(sessionId);
+    if (info) info.config = { ...info.config, remoteWorkdir };
   }
 
   /** A mutation is issued once; transport errors never trigger a blind retry. */
@@ -4401,7 +4412,8 @@ for p in glob.iglob(os.path.join(root,'**','*.jsonl'),recursive=True):
       return commands;
     } catch (error) {
       console.error('[SSH Service] Failed to scan remote commands:', error);
-      return [];
+      // Throw so the failure is not cached as "none found"; callers retry later.
+      throw error;
     }
     });
   }
@@ -4465,7 +4477,7 @@ for p in glob.iglob(os.path.join(root,'**','*.jsonl'),recursive=True):
 
       // Scan user skills (~/.claude/skills/*/SKILL.md)
       const userSkillsScript = `
-        find "$HOME/.claude/skills" -maxdepth 3 -name "SKILL.md" -type f 2>/dev/null | head -500 | while read f; do
+        find -L "$HOME/.claude/skills" -maxdepth 3 -name "SKILL.md" -type f 2>/dev/null | head -500 | while read f; do
           echo "___FILE_START___"
           echo "$f"
           cat "$f"
@@ -4484,7 +4496,7 @@ for p in glob.iglob(os.path.join(root,'**','*.jsonl'),recursive=True):
           "~") ROOT="$HOME" ;;
           "~/"*) ROOT="$HOME/\${ROOT#~/}" ;;
         esac
-        find "$ROOT/.claude/skills" -maxdepth 3 -name "SKILL.md" -type f 2>/dev/null | head -500 | while read f; do
+        find -L "$ROOT/.claude/skills" "$ROOT/.agents/skills" -maxdepth 3 -name "SKILL.md" -type f 2>/dev/null | head -500 | while read f; do
           echo "___FILE_START___"
           echo "$f"
           cat "$f"
@@ -4492,12 +4504,14 @@ for p in glob.iglob(os.path.join(root,'**','*.jsonl'),recursive=True):
         done
       `;
       const projectResult = await this.execCommand(client, projectSkillsScript);
-      skills.push(...this.parseRemoteSkills(projectResult, 'project'));
-
-      return skills;
+      const projectSkills = this.parseRemoteSkills(projectResult, 'project');
+      const projectNames = new Set(projectSkills.map((skill) => skill.name));
+      // A project skill overrides a user skill of the same name.
+      return [...projectSkills, ...skills.filter((skill) => !projectNames.has(skill.name))];
     } catch (error) {
       console.error('[SSH Service] Failed to scan remote skills:', error);
-      return [];
+      // Throw so the failure is not cached as "none found"; callers retry later.
+      throw error;
     }
     });
   }
@@ -4529,11 +4543,8 @@ for p in glob.iglob(os.path.join(root,'**','*.jsonl'),recursive=True):
       const name = skillMdIndex > 0 ? pathParts[skillMdIndex - 1] : 'unknown';
       const skillDir = pathParts.slice(0, skillMdIndex).join('/');
 
-      // Extract description from first heading
-      const firstLine = fileContent.split('\n')[0]?.trim() || '';
-      const description = firstLine.startsWith('#') ? firstLine.replace(/^#+\s*/, '') : undefined;
-
-      skills.push({ name, path: skillDir, content: fileContent, description, scope });
+      if (skills.some((existing) => existing.name === name)) continue;
+      skills.push({ name, path: skillDir, content: fileContent, description: skillDescription(fileContent), scope });
     }
 
     return skills;
@@ -4587,7 +4598,8 @@ for p in glob.iglob(os.path.join(root,'**','*.jsonl'),recursive=True):
       return agents;
     } catch (error) {
       console.error('[SSH Service] Failed to scan remote agents:', error);
-      return [];
+      // Throw so the failure is not cached as "none found"; callers retry later.
+      throw error;
     }
     });
   }

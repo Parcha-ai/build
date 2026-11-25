@@ -6,7 +6,7 @@ import TeleportDialog from './TeleportDialog';
 import DownloadSessionDialog from './DownloadSessionDialog';
 import { useUIStore } from '../../stores/ui.store';
 import { useTaskStore } from '../../stores/task.store';
-import { getFirstVisibleTabSession, getSidebarSessionDisplayName } from '../../utils/session-display';
+import { getFirstVisibleTabSession, getSidebarChatDisplayName } from '../../utils/session-display';
 import type { Session } from '../../../shared/types';
 import type { Machine, Project, WorkspaceSnapshot } from '../../../shared/types/workspace';
 import { groupSessionsByProject } from '../../utils/project-grouping';
@@ -18,7 +18,9 @@ import {
   type ProjectSort,
 } from '../../stores/workspace.store';
 import ProjectRow from '../projects/ProjectRow';
+import QPinnedRow from '../dot/QPinnedRow';
 import { isCaptainSession } from '../../../shared/utils/captain';
+import { isSessionArchived } from '../../../shared/utils/session-archive';
 import { AnchoredPopover, MenuItem } from '../projects/workspace-ui';
 
 // Per-project collapse state, persisted across restarts. true = collapsed.
@@ -158,9 +160,27 @@ export default function SessionList() {
 
   // Every non-starred root chat filed under its project (see mapSessionsToProjects).
   // Starred chats live in Pinned; forks are represented by their root row.
+  // Archived chats (30 days idle, or archived by hand) leave project/chat lists; they stay
+  // findable via Cmd+K. The open chat's tab group is always kept so it never vanishes.
+  const listedSessions = useMemo(() => {
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    const rootId = (session: Session): string => {
+      let current = session;
+      for (let hops = 0; current.parentSessionId && hops < 20; hops++) {
+        const parent = byId.get(current.parentSessionId);
+        if (!parent) break;
+        current = parent;
+      }
+      return current.id;
+    };
+    const active = activeSessionId ? byId.get(activeSessionId) : undefined;
+    const activeRoot = active ? rootId(active) : null;
+    return sessions.filter((s) => !isSessionArchived(s) || rootId(s) === activeRoot);
+  }, [sessions, activeSessionId]);
+
   const mapping = useMemo(
-    () => mapSessionsToProjects(sessions.filter(s => !s.isStarred), snapshot),
-    [sessions, snapshot],
+    () => mapSessionsToProjects(listedSessions.filter(s => !s.isStarred), snapshot),
+    [listedSessions, snapshot],
   );
   // projectId → every session id in it (incl. forks + starred), for "Mark all as read".
   const allIdsByProject = useMemo(() => {
@@ -287,7 +307,7 @@ export default function SessionList() {
       onClick={() => setActiveSidebarSession(session)}
       isFork={session.isWorktree}
       compact
-      displayName={getSidebarSessionDisplayName(session, sessions)}
+      displayName={getSidebarChatDisplayName(session, sessions)}
       onTeleportRequest={setTeleportSession}
       onDownload={setDownloadSession}
     />
@@ -421,7 +441,7 @@ export default function SessionList() {
               session={focusSession}
               isActive={isSidebarSessionActive(focusSession)}
               onClick={() => setActiveSidebarSession(focusSession)}
-              displayName={getSidebarSessionDisplayName(focusSession, sessions)}
+              displayName={getSidebarChatDisplayName(focusSession, sessions)}
             />
           </div>
         );
@@ -432,6 +452,9 @@ export default function SessionList() {
         className={focusModeEnabled ? 'opacity-20 pointer-events-none' : ''}
         ref={element => { if (focusModeEnabled) element?.setAttribute('inert', ''); else element?.removeAttribute('inert'); }}
       >
+      {/* Q — ChatGPT Dot, always first */}
+      <QPinnedRow />
+
       {/* Pinned — pinned (starred) chats and pinned projects, Codex-style */}
       {(starredSessions.length > 0 || pinnedProjects.length > 0) && (
         <div className="mb-3">
@@ -498,7 +521,7 @@ export default function SessionList() {
                   isActive={isSidebarSessionActive(session)}
                   onClick={() => setActiveSidebarSession(session)}
                   isFork={session.isWorktree}
-                  displayName={getSidebarSessionDisplayName(session, sessions)}
+                  displayName={getSidebarChatDisplayName(session, sessions)}
                   onTeleportRequest={setTeleportSession}
                   onDownload={setDownloadSession}
                   compact

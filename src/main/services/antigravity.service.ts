@@ -250,7 +250,7 @@ class AntigravityService {
     const modelSlug = antigravitySlugFromModel(model);
     const effectiveMessage = prependPolicyPreamble(message, policy?.promptPreamble);
     const permissions = policy?.antigravity || permissionModeToAgyFlags(undefined);
-    const agyArgs = buildAgyArgs({ modelSlug, conversationId, permissions });
+    const agyArgs = buildAgyArgs({ modelSlug, conversationId, permissions, effort: policy?.effort });
     const translator = new AgyStreamTranslator(modelSlug || 'antigravity');
 
     let localBinary = '';

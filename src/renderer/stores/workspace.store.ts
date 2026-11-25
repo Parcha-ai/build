@@ -111,7 +111,7 @@ interface WorkspaceState {
   addProject: (input: { machineId: string; path: string; name?: string }) => Promise<Project>;
   updateProject: (
     id: string,
-    patch: { name?: string; pinned?: boolean; order?: number; runMode?: 'local' | 'worktree'; lastModel?: string },
+    patch: { name?: string; pinned?: boolean; order?: number; runMode?: 'local' | 'worktree'; lastModel?: string; captainWatchesCrew?: boolean },
   ) => Promise<Project>;
   removeProject: (id: string) => Promise<void>;
   moveProject: (id: string, beforeId: string | null, opts?: { order?: string[]; pinned?: boolean }) => Promise<void>;
@@ -250,7 +250,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       const activeId = sessionState.activeSessionId;
       const model = opts.model || project?.lastModel || (activeId ? sessionState.selectedModel[activeId] : undefined);
 
-      const session = await requireApi().createChatInProject({ ...opts, projectId, model });
+      // Chats start in the project folder; the composer's "New worktree" setting
+      // (seeded from project.runMode) creates the worktree before the first turn.
+      const session = await requireApi().createChatInProject({ runMode: 'local', ...opts, projectId, model });
 
       const state = useSessionStore.getState();
       if (!state.sessions.some((s) => s.id === session.id)) state.addSession(session);

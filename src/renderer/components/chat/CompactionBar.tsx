@@ -17,8 +17,8 @@ export default function CompactionBar({ status }: CompactionBarProps) {
         className="h-full"
         style={{
           background: isSmartCompact
-            ? 'linear-gradient(90deg, rgba(76,154,255,0) 0%, #4C9AFF 30%, #8DBBFF 50%, #4C9AFF 70%, rgba(76,154,255,0) 100%)'
-            : 'linear-gradient(90deg, rgba(76,154,255,0) 0%, #4C9AFF 50%, rgba(76,154,255,0) 100%)',
+            ? 'linear-gradient(90deg, rgb(var(--accent-rgb)/0) 0%, rgb(var(--accent-rgb)) 30%, rgb(var(--accent-text-rgb)) 50%, rgb(var(--accent-rgb)) 70%, rgb(var(--accent-rgb)/0) 100%)'
+            : 'linear-gradient(90deg, rgb(var(--accent-rgb)/0) 0%, rgb(var(--accent-rgb)) 50%, rgb(var(--accent-rgb)/0) 100%)',
           backgroundSize: '200% 100%',
           animation: 'compactShimmer 1.5s linear infinite',
         }}

@@ -167,7 +167,7 @@ export default function DownloadSessionDialog({ session, onClose, onSuccess }: D
               </div>
 
               {/* Info box */}
-              <div className="p-3 bg-accent/10 shadow-[inset_0_0_0_1px_rgba(76,154,255,0.3)]">
+              <div className="p-3 bg-accent/10 shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.3)]">
                 <p className="text-[12px] text-fg-3 leading-relaxed">
                   <Download size={12} className="inline mr-1 text-accent-text" />
                   The session's git state and conversation history will be downloaded to your local repository

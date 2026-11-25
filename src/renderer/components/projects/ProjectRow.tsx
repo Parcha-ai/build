@@ -158,7 +158,7 @@ export default function ProjectRow({
                 if (e.key === 'Enter') commitRename();
                 if (e.key === 'Escape') { e.stopPropagation(); setRenaming(false); setDraftName(project.name); }
               }}
-              className="flex-1 min-w-0 h-6 px-1.5 rounded-sm bg-ink-3 text-[13px] text-fg shadow-[inset_0_0_0_1px_rgba(76,154,255,0.6)] focus:outline-none"
+              className="flex-1 min-w-0 h-6 px-1.5 rounded-sm bg-ink-3 text-[13px] text-fg shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.6)] focus:outline-none"
             />
           </div>
         ) : (
@@ -214,7 +214,7 @@ export default function ProjectRow({
               <MoreHorizontal size={14} />
             </button>
             <button
-              onClick={(e) => { e.stopPropagation(); void newChat(); }}
+              onClick={(e) => { e.stopPropagation(); void newChat('local'); }}
               disabled={project.missing}
               className="w-6 h-6 flex items-center justify-center rounded-sm hover:bg-[#262626] text-fg-4 hover:text-fg disabled:opacity-40"
               title={`Start new chat in ${project.name}`}
@@ -265,7 +265,7 @@ export default function ProjectRow({
             Mark all as read
           </MenuItem>
           <div className="build-composer-menu-divider" />
-          <MenuItem icon={<SquarePen size={13} />} onClick={() => { closeMenu(); void newChat(); }} disabled={project.missing}>
+          <MenuItem icon={<SquarePen size={13} />} onClick={() => { closeMenu(); void newChat('local'); }} disabled={project.missing}>
             New chat
           </MenuItem>
           <MenuItem icon={<GitBranch size={13} />} onClick={() => { closeMenu(); void newChat('worktree'); }} disabled={project.missing}>

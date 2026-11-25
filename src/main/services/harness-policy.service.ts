@@ -154,34 +154,6 @@ function permissionToGeminiApprovalMode(permissionMode?: string): 'default' | 'a
   }
 }
 
-function buildPolicyPreamble(policy: MetaHarnessPolicy, harness: Harness): string | undefined {
-  const lines: string[] = [];
-  const effort = normalizeMetaEffort(policy.effort);
-  if (effort) lines.push(`- Effort: ${effort}. Match reasoning depth to this setting.`);
-  if (policy.speed && policy.speed !== 'auto') {
-    lines.push(`- Speed: ${policy.speed}. ${policy.speed === 'fast' ? 'Favor lower latency when it does not risk correctness.' : 'Favor standard quality over latency.'}`);
-  }
-  if (policy.workflow && policy.workflow !== 'auto') {
-    lines.push(`- Workflow: ${policy.workflow}. Execute this turn using that work shape when the harness supports it.`);
-  }
-  if (policy.budgetUsd !== undefined) {
-    lines.push(`- Budget cap: $${policy.budgetUsd.toFixed(2)}. Stop before obviously exceeding it and report what remains.`);
-  }
-  if (policy.verification && policy.verification !== 'auto') {
-    lines.push(`- Verification: ${policy.verification}. ${policy.verification === 'required' ? 'Run or delegate evidence-gathering checks before finalizing.' : policy.verification === 'none' ? 'Do not add extra verification work unless needed to avoid a bad answer.' : 'Verify when it is cheap and relevant.'}`);
-  }
-
-  if (lines.length === 0) return undefined;
-
-  return [
-    '<mission_control_policy>',
-    `Harness: ${harness}`,
-    ...lines,
-    'Treat this as internal execution policy. Do not quote or describe this block unless the user asks about routing.',
-    '</mission_control_policy>',
-  ].join('\n');
-}
-
 export function prependPolicyPreamble(prompt: string, preamble?: string): string {
   if (!preamble?.trim()) return prompt;
 
@@ -206,7 +178,7 @@ export function translateHarnessPolicy(options: {
   if (effort) env.BUILD_META_EFFORT = effort;
   if (policy.speed) env.BUILD_META_SPEED = policy.speed;
   if (policy.workflow) env.BUILD_META_WORKFLOW = policy.workflow;
-  if (policy.budgetUsd !== undefined) env.BUILD_META_BUDGET_USD = String(policy.budgetUsd);
+  if (policy.budgetUsd !== undefined && policy.budgetUsd > 0) env.BUILD_META_BUDGET_USD = String(policy.budgetUsd);
   if (policy.verification) env.BUILD_META_VERIFICATION = policy.verification;
 
   const translated: HarnessPolicyTranslation = {
@@ -217,7 +189,8 @@ export function translateHarnessPolicy(options: {
     ...(policy.workflow ? { workflow: policy.workflow } : {}),
     ...(policy.budgetUsd !== undefined ? { budgetUsd: policy.budgetUsd } : {}),
     ...(policy.verification ? { verification: policy.verification } : {}),
-    promptPreamble: [buildPolicyPreamble({ ...policy, effort }, options.harness), policy.workflow === 'manager-workers' ? nativeManagerInstructions(options.harness) : undefined].filter(Boolean).join('\n\n') || undefined,
+    // Effort, speed and budget travel as harness settings, never as prompt text.
+    promptPreamble: [policy.workflow === 'manager-workers' ? nativeManagerInstructions(options.harness) : undefined].filter(Boolean).join('\n\n') || undefined,
     env,
   };
 

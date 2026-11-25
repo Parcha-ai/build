@@ -449,7 +449,7 @@ function PassphrasePrompt({ machineId, onDone }: { machineId: string; onDone: ()
         </button>
       </div>
       <label className="mt-2 flex items-center gap-2 text-[12px] text-fg-3">
-        <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="accent-[#4C9AFF]" />
+        <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="accent-accent" />
         Remember in Keychain
       </label>
       {error && <div className="mt-1 text-[12px] text-diff-del-text">{error}</div>}
@@ -527,7 +527,7 @@ function DiscoverPanel({ onClose, onManual }: { onClose: () => void; onManual: (
                 disabled={h.alreadyAdded}
                 checked={h.alreadyAdded || checked.has(h.alias)}
                 onChange={() => toggle(h.alias)}
-                className="mt-[3px] accent-[#4C9AFF]"
+                className="mt-[3px] accent-accent"
               />
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">

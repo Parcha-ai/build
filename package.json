@@ -1,7 +1,7 @@
 {
   "name": "build",
   "productName": "Build",
-  "version": "0.5.101",
+  "version": "0.5.104",
   "description": "AI-powered development environment with intelligent code search, multi-session support, and live browser preview",
   "main": ".webpack/main",
   "scripts": {
@@ -31,11 +31,9 @@
     "verify:chat-file-links": "npx ts-node scripts/verify-chat-file-links.ts",
     "verify:mcp-auth-prewarm": "npx ts-node scripts/verify-mcp-auth-prewarm.ts",
     "verify:pomodoro": "npx ts-node scripts/verify-pomodoro.ts",
-    "verify:evening-planning-lock": "npx ts-node scripts/verify-evening-planning-lock.ts",
     "verify:git-branch-watch": "npx ts-node scripts/verify-git-branch-watch.ts",
     "verify:onepassword-fill": "npx ts-node scripts/verify-onepassword-fill.ts",
     "verify:browser-extensions": "npx ts-node scripts/verify-browser-extensions.ts",
-    "verify:evening-planning-lock-live": "node scripts/cdp/planning-lock-live-smoke.js",
     "verify:cascade-mode": "npx ts-node scripts/verify-cascade-mode.ts",
     "verify:adhd-output-default": "npx ts-node scripts/verify-adhd-output-default.ts",
     "verify:linear-tasks": "npx ts-node scripts/verify-linear-tasks.ts",
@@ -53,7 +51,7 @@
     "verify:model-catalog": "npx ts-node scripts/verify-model-catalog.ts",
     "verify:pull-request-status": "npx ts-node scripts/verify-pull-request-status.ts",
     "verify:auto-router:workflow-metadata": "npx ts-node scripts/verify-auto-router-workflow-metadata.ts",
-    "preverify:fixes": "npm run verify:codex-steering && npm run verify:openai-realtime-voice && npm run verify:auto-router:continuity-bias && npm run verify:evening-planning-lock && npm run verify:browser-link-routing && npm run verify:parable-mode && npm run verify:mcp-auth-prewarm && npm run verify:ssh-design-mcp && npm run verify:ssh-linear-mcp && npm run verify:git-branch-watch",
+    "preverify:fixes": "npm run verify:codex-steering && npm run verify:openai-realtime-voice && npm run verify:auto-router:continuity-bias && npm run verify:browser-link-routing && npm run verify:parable-mode && npm run verify:mcp-auth-prewarm && npm run verify:ssh-design-mcp && npm run verify:ssh-linear-mcp && npm run verify:git-branch-watch",
     "verify:openai-realtime-voice": "npx ts-node scripts/verify-openai-realtime-voice.ts",
     "smoke:voice-queue-live": "node scripts/cdp/voice-queue-live-smoke.js 9333",
     "verify:remote-voice-agent": "npx ts-node scripts/verify-remote-voice-agent.ts",
@@ -175,7 +173,7 @@
     "typescript": "~5.6.3"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.283",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.330",
     "@anthropic-ai/sdk": "^0.128.0",
     "@browserbasehq/stagehand": "^3.0.7",
     "@bufbuild/protobuf": "1.10.0",

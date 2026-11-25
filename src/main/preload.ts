@@ -56,6 +56,7 @@ import type {
   JobRoomEntryType,
 } from '../shared/types';
 import type { RomaTask } from '../shared/utils/roma-mapping';
+import type { DotState } from '../shared/types/dot';
 import { WORKSPACE_CHANNELS } from '../shared/types/workspace';
 import type {
   WorkspaceSnapshot,
@@ -67,6 +68,7 @@ import type {
   RemoteDirEntry,
   CreateChatInProjectOptions,
   AgentBusLogEntry,
+  ChatBranchList,
 } from '../shared/types/workspace';
 
 // Dev instance name from environment variable (set by scripts/dev.sh)
@@ -187,6 +189,9 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.SESSION_GET, sessionId),
     update: (sessionId: string, updates: Partial<Session>): Promise<Session> =>
       ipcRenderer.invoke(IPC_CHANNELS.SESSION_UPDATE, sessionId, updates),
+    /** Archive/unarchive a chat (reversible; the 30-day idle sweep uses the same record). */
+    setArchived: (sessionId: string, archived: boolean): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.SESSION_SET_ARCHIVED, sessionId, archived),
     autoTitle: (sessionId: string, userMessage: string): Promise<void> =>
       ipcRenderer.invoke(IPC_CHANNELS.SESSION_AUTO_TITLE, sessionId, userMessage),
     rewindAndFork: (sessionId: string, rewindToMessageId: string): Promise<Session> =>
@@ -643,6 +648,19 @@ const electronAPI = {
     },
   },
 
+  // ChatGPT Dot (Q): read-only status for the pinned Q row; chat itself is the official web page.
+  dot: {
+    getState: (): Promise<DotState> => ipcRenderer.invoke(IPC_CHANNELS.DOT_GET_STATE),
+    refresh: (): Promise<DotState> => ipcRenderer.invoke(IPC_CHANNELS.DOT_REFRESH),
+    listArcProfiles: (): Promise<ArcBrowserProfile[]> => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_LIST_ARC_PROFILES),
+    importArcLogin: (profileId: string): Promise<ArcCookieImportResult> => ipcRenderer.invoke(IPC_CHANNELS.DOT_IMPORT_ARC_LOGIN, profileId),
+    onStateChanged: (callback: (state: DotState) => void) => {
+      const handler = (_event: IpcRendererEvent, state: DotState) => callback(state);
+      ipcRenderer.on(IPC_CHANNELS.DOT_STATE_CHANGED, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.DOT_STATE_CHANGED, handler);
+    },
+  },
+
   // Roma task tracker (roma.app) — Build's to-do list can live in Roma.
   roma: {
     status: (opts?: { refresh?: boolean; noFetch?: boolean }): Promise<RomaStatus> =>
@@ -680,8 +698,6 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.APP_GET_VERSION),
     openExternal: (url: string): Promise<void> =>
       ipcRenderer.invoke(IPC_CHANNELS.APP_OPEN_EXTERNAL, url),
-    setPlanningLock: (active: boolean, calendarUrl?: string): Promise<void> =>
-      ipcRenderer.invoke(IPC_CHANNELS.APP_SET_PLANNING_LOCK, active, calendarUrl),
     openPath: (filePath: string): Promise<string> =>
       ipcRenderer.invoke(IPC_CHANNELS.APP_OPEN_PATH, filePath),
     getPath: (name: string): Promise<string> =>
@@ -1431,7 +1447,7 @@ const electronAPI = {
       ipcRenderer.invoke(WORKSPACE_CHANNELS.PROJECTS_ADD, input),
     updateProject: (
       id: string,
-      patch: { name?: string; pinned?: boolean; order?: number; runMode?: 'local' | 'worktree'; lastModel?: string; captainModel?: string },
+      patch: { name?: string; pinned?: boolean; order?: number; runMode?: 'local' | 'worktree'; lastModel?: string; captainModel?: string; captainWatchesCrew?: boolean },
     ): Promise<Project> =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.PROJECTS_UPDATE, id, patch),
     removeProject: (id: string): Promise<void> =>
@@ -1443,6 +1459,10 @@ const electronAPI = {
     // Chats
     createChatInProject: (opts: CreateChatInProjectOptions): Promise<Session> =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.CHAT_CREATE_IN_PROJECT, opts),
+    listChatBranches: (sessionId: string): Promise<ChatBranchList> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.CHAT_LIST_BRANCHES, sessionId),
+    prepareChatWorktree: (sessionId: string, baseBranch?: string): Promise<Session> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.CHAT_PREPARE_WORKTREE, sessionId, baseBranch),
     // Captain (per-project coordinator chat)
     ensureCaptain: (projectId: string): Promise<Session> =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.CAPTAIN_ENSURE, projectId),

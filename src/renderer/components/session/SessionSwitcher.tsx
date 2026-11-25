@@ -8,11 +8,11 @@ import { getSessionDisplayName } from '../../utils/session-display';
 // Generate a consistent color from session ID
 function getSessionColor(sessionId: string): string {
   const colors = [
-    '#4C9AFF', // Accent blue
+    'rgb(var(--accent-rgb))', // Accent blue
     '#3FB950', // Green
     '#F0B429', // Amber
     '#F85149', // Red
-    '#8DBBFF', // Accent text
+    'rgb(var(--accent-text-rgb))', // Accent text
     '#7EE2A0', // Soft green
     '#A0A0A0', // Graphite
     '#FFA198', // Soft red
@@ -28,7 +28,7 @@ function getSessionColor(sessionId: string): string {
 // Get status color
 function getStatusColor(status: string): string {
   switch (status) {
-    case 'running': return '#4C9AFF';
+    case 'running': return 'rgb(var(--accent-rgb))';
     case 'stopped': return '#666666';
     case 'error': return '#F85149';
     default: return '#F0B429';
@@ -76,7 +76,7 @@ export default function SessionSwitcher() {
                 key={sessionId}
                 className={`flex-shrink-0 w-48 transition-all duration-150 cursor-pointer ${
                   isSelected
-                    ? 'shadow-[0_0_0_1.5px_#4C9AFF]'
+                    ? 'shadow-[0_0_0_1.5px_rgb(var(--accent-rgb))]'
                     : 'opacity-60 hover:opacity-80'
                 }`}
                 onClick={() => {
@@ -134,7 +134,7 @@ export default function SessionSwitcher() {
             }}
             className={`flex items-center gap-2 h-[30px] px-3 text-[12px] transition-colors ${
               useUIStore.getState().isCommandCenterActive
-                ? 'bg-[rgba(76,154,255,0.13)] shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)] text-accent-text'
+                ? 'bg-[rgb(var(--accent-rgb)/0.13)] shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)] text-accent-text'
                 : 'shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] text-fg-2 hover:text-fg hover:bg-claude-surface-hover'
             }`}
           >

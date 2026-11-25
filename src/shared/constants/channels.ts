@@ -36,6 +36,7 @@ export const IPC_CHANNELS = {
   SESSION_LIST: 'session:list',
   SESSION_GET: 'session:get',
   SESSION_UPDATE: 'session:update',
+  SESSION_SET_ARCHIVED: 'session:set-archived',
   SESSION_AUTO_TITLE: 'session:auto-title',
   SESSION_REWIND_FORK: 'session:rewind-fork',
   SESSION_CREATE_FORK: 'session:create-fork', // Create conversation fork
@@ -164,7 +165,6 @@ export const IPC_CHANNELS = {
   APP_SHORTCUT_TRIGGERED: 'app:shortcut-triggered',
   APP_OPEN_BROWSER_WINDOW: 'app:open-browser-window',
   APP_CLOSE_BROWSER_WINDOW: 'app:close-browser-window',
-  APP_SET_PLANNING_LOCK: 'app:set-planning-lock',
 
   // Dev mode channels
   DEV_OPEN_LOCAL_REPO: 'dev:open-local-repo',
@@ -309,6 +309,12 @@ export const IPC_CHANNELS = {
   ROMA_DELETE_TASK: 'roma:delete-task',
   ROMA_OPEN: 'roma:open',
   ROMA_CHANGED: 'roma:changed',
+
+  // ChatGPT Dot (Q) — read-only status for the pinned Q row
+  DOT_GET_STATE: 'dot:get-state',
+  DOT_REFRESH: 'dot:refresh',
+  DOT_STATE_CHANGED: 'dot:state-changed',
+  DOT_IMPORT_ARC_LOGIN: 'dot:import-arc-login',
 
   // Plugin channels (plugin marketplace management)
   PLUGIN_GET_POPULAR_MARKETPLACES: 'plugin:get-popular-marketplaces',

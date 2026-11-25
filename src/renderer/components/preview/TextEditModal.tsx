@@ -120,7 +120,7 @@ export const TextEditModal: React.FC<TextEditModalProps> = ({
               onChange={(e) => setReplacementText(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Enter replacement text..."
-              className="w-full px-3 py-2 bg-ink-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-[13px] text-fg placeholder-fg-5 focus:outline-none focus:shadow-[inset_0_0_0_1px_rgba(76,154,255,0.6)]"
+              className="w-full px-3 py-2 bg-ink-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] text-[13px] text-fg placeholder-fg-5 focus:outline-none focus:shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.6)]"
             />
           </div>
 

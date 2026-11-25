@@ -426,7 +426,7 @@ function LegacySSHConfigForm({ onBack, onConnect, teleportSource, onTeleport, mo
     <fieldset disabled={isCreating} className="flex flex-col h-full min-w-0">
       {/* Teleport Source Info */}
       {isTeleportMode && teleportSource && (
-        <div className="mb-3 p-3 bg-accent/10 shadow-[inset_0_0_0_1px_rgba(76,154,255,0.3)]">
+        <div className="mb-3 p-3 bg-accent/10 shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.3)]">
           <div className="flex items-center gap-2 mb-1">
             <Upload size={14} className="text-accent-text" />
             <span className="text-[11px] font-medium text-accent-text uppercase tracking-[0.04em]">TELEPORTING FROM LOCAL</span>
@@ -656,7 +656,7 @@ function LegacySSHConfigForm({ onBack, onConnect, teleportSource, onTeleport, mo
                 id="syncSettings"
                 checked={syncSettings}
                 onChange={(e) => setSyncSettings(e.target.checked)}
-                className="w-3.5 h-3.5 accent-[#4C9AFF]"
+                className="w-3.5 h-3.5 accent-accent"
               />
               <label htmlFor="syncSettings" className="text-[12.5px] text-fg-2 cursor-pointer flex items-center gap-1.5">
                 <Settings size={11} className="text-fg-4" />
@@ -708,7 +708,7 @@ function LegacySSHConfigForm({ onBack, onConnect, teleportSource, onTeleport, mo
                           setResumeMode('new');
                           setSelectedResumeSessionId('');
                         }}
-                        className="accent-[#4C9AFF]"
+                        className="accent-accent"
                       />
                       Start fresh
                     </label>
@@ -730,7 +730,7 @@ function LegacySSHConfigForm({ onBack, onConnect, teleportSource, onTeleport, mo
                                 setResumeMode('existing');
                                 setSelectedResumeSessionId(candidate.sessionId);
                               }}
-                              className="accent-[#4C9AFF]"
+                              className="accent-accent"
                             />
                             <span className="font-mono text-[11.5px]">{candidate.sessionId}</span>
                           </div>

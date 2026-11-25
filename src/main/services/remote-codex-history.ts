@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { stripHarnessPreamble } from '../../shared/utils/harness-preamble';
 import type { ChatMessage } from '../../shared/types';
 
 /** Read user-facing rollout messages; never surface developer prompts or reasoning. */
@@ -30,6 +31,7 @@ export function parseRemoteCodexHistory(content: string): ChatMessage[] {
         text = typeof payload.message === 'string' ? payload.message : '';
         target = events;
       } else continue;
+      if (role === 'user') text = stripHarnessPreamble(text);
       if (!text.trim()) continue;
       const timestamp = new Date(entry.timestamp || 0);
       if (!Number.isFinite(timestamp.getTime())) continue;

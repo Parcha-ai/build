@@ -54,6 +54,9 @@ body {
 }
 
 :root {
+  /* Accent channels; overridden at runtime by renderer/utils/accent.ts. */
+  --accent-rgb: 76 154 255;
+  --accent-text-rgb: 141 187 255;
   --r-xs: 6px;   /* chips, kbd, tiny badges */
   --r-sm: 9px;   /* buttons, menu items, rows */
   --r-md: 12px;  /* cards, inputs, popovers */
@@ -85,33 +88,13 @@ body {
   -webkit-app-region: no-drag;
 }
 
-/* A full-window planning lock must stay interactive even when it overlaps
-   Electron title-bar drag regions or another app surface. */
-.planning-lock-interactive,
-.planning-lock-interactive * {
-  -webkit-app-region: no-drag;
-}
-
-.planning-lock-interactive {
-  pointer-events: auto !important;
-  isolation: isolate;
-}
-
-/* Electron webviews have a separate guest input surface. A z-index overlay can
-   paint above one while the guest still receives the click. Remove the guest
-   from hit testing for the complete lifetime of the planning lock. */
-.planning-lock-active webview {
-  visibility: hidden !important;
-  pointer-events: none !important;
-}
-
 /* Code and pre styling */
 code, pre, kbd, samp {
   font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 ::selection {
-  background: rgba(76, 154, 255, 0.32);
+  background: rgb(var(--accent-rgb) / 0.32);
 }
 
 /* Graphite: text shimmer for live activity labels */
@@ -244,7 +227,7 @@ code, pre, kbd, samp {
 }
 
 .build-composer-shell.is-dragging {
-  box-shadow: inset 0 0 0 1px rgba(76, 154, 255, 0.6), 0 12px 40px rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.6), 0 12px 40px rgba(0, 0, 0, 0.35);
   background: #1A1F27;
 }
 
@@ -277,9 +260,9 @@ code, pre, kbd, samp {
 }
 
 .build-composer-icon-btn.is-active {
-  color: #8DBBFF;
-  background: rgba(76, 154, 255, 0.13);
-  box-shadow: inset 0 0 0 1px rgba(76, 154, 255, 0.35);
+  color: rgb(var(--accent-text-rgb));
+  background: rgb(var(--accent-rgb) / 0.13);
+  box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.35);
 }
 
 .build-composer-icon-btn:disabled {
@@ -310,14 +293,14 @@ code, pre, kbd, samp {
 }
 
 .build-composer-pill.is-accent {
-  color: #8DBBFF;
-  background: rgba(76, 154, 255, 0.13);
-  box-shadow: inset 0 0 0 1px rgba(76, 154, 255, 0.35);
+  color: rgb(var(--accent-text-rgb));
+  background: rgb(var(--accent-rgb) / 0.13);
+  box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.35);
 }
 
 .build-composer-pill.is-accent:hover:not(:disabled) {
   color: #A9CCFF;
-  background: rgba(76, 154, 255, 0.18);
+  background: rgb(var(--accent-rgb) / 0.18);
 }
 
 .build-composer-pill:disabled,
@@ -375,7 +358,7 @@ code, pre, kbd, samp {
   height: 5px;
   width: 5px;
   border-radius: 9999px;
-  background: #4C9AFF;
+  background: rgb(var(--accent-rgb));
 }
 
 /* Popover menus anchored to the composer (model, effort, overflow, history, autocomplete). */
@@ -517,9 +500,9 @@ code, pre, kbd, samp {
 }
 
 .build-remote-voice-toggle[aria-pressed="true"] {
-  color: #8DBBFF;
-  background: rgba(76, 154, 255, 0.13);
-  box-shadow: inset 0 0 0 1px rgba(76, 154, 255, 0.35);
+  color: rgb(var(--accent-text-rgb));
+  background: rgb(var(--accent-rgb) / 0.13);
+  box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.35);
 }
 
 .build-remote-voice-toggle[aria-pressed="true"] .build-voice-composer-toggle-dot {

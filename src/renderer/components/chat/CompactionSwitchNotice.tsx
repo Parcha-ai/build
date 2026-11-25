@@ -73,7 +73,7 @@ export default function CompactionSwitchNotice({
   return (
     <div className={`mb-2 bg-ink-1 px-3 py-2.5 text-[12.5px] text-fg-2 ${
       isCompacting
-        ? 'shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)]'
+        ? 'shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)]'
         : 'shadow-[inset_0_0_0_1px_rgba(63,185,80,0.35)]'
     }`}>
       <div className="flex items-start gap-2">

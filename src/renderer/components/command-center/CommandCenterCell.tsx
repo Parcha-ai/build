@@ -164,7 +164,7 @@ export default function CommandCenterCell({ session, forks, isFocused }: Command
   const cellShadow = needsYou
     ? 'inset 0 0 0 1px rgba(240,180,41,0.5), 0 0 0 4px rgba(240,180,41,0.08)'
     : isSessionStreaming
-      ? 'inset 0 0 0 1px rgba(76,154,255,0.45), 0 0 0 4px rgba(76,154,255,0.08)'
+      ? 'inset 0 0 0 1px rgb(var(--accent-rgb)/0.45), 0 0 0 4px rgb(var(--accent-rgb)/0.08)'
       : isFocused
         ? 'inset 0 0 0 1px rgba(255,255,255,0.22)'
         : 'inset 0 0 0 1px rgba(255,255,255,0.08)';

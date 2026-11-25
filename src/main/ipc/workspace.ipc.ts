@@ -12,6 +12,7 @@ import { getSessionStoreName } from '../store-names';
 import type { SavedSSHConfig, Session, SSHConfig, StarredProject } from '../../shared/types';
 import {
   WORKSPACE_CHANNELS,
+  type ChatBranchList,
   type CreateChatInProjectOptions,
   type Machine,
   type MachineDraft,
@@ -36,7 +37,8 @@ import {
 import { workspaceRegistry, LOCAL_MACHINE_ID, type ProjectPatch } from '../services/workspace-registry.service';
 import { readCodexProjects } from '../services/codex-projects.service';
 import { configureCodexThreadImport, scheduleCodexThreadImport } from '../services/codex-threads.service';
-import { createLocalSession, createSshSession, getPathHash } from '../services/session-factory';
+import { createLocalSession, createLocalWorktreeCheckout, createSshSession, getPathHash } from '../services/session-factory';
+import { transcriptService } from '../services/transcript.service';
 import { captainService } from '../services/captain.service';
 import { agentBus } from '../services/agent-bus.service';
 import { sessionDiscoveryEvents, SessionService } from '../services/session.service';
@@ -401,6 +403,129 @@ async function createChatInProject(opts: CreateChatInProjectOptions): Promise<Se
   return session;
 }
 
+// ─── New-chat worktree (before the first turn) ─────────────────────────────
+
+const BRANCH_LIST_LIMIT = 200;
+const SAFE_BRANCH = /^[A-Za-z0-9._/@+-]+$/;
+
+function storedChat(sessionId: string): Session {
+  if (typeof sessionId !== 'string' || !sessionId) throw new Error('sessionId is required');
+  const session = sessionStore().get(`sessions.${sessionId}`) as Session | undefined;
+  if (!session) throw new Error('Chat not found');
+  return session;
+}
+
+function chatRuntimeSshConfig(session: Session): SSHConfig {
+  const config = session.sshConfig as SSHConfig;
+  const passphrase = machineSecrets.getForConfig(config);
+  return passphrase ? { ...config, passphrase } : config;
+}
+
+/** Local branches of the chat's repository, newest commit first. */
+async function listChatBranches(sessionId: string): Promise<ChatBranchList> {
+  const session = storedChat(sessionId);
+  const format = ['for-each-ref', '--sort=-committerdate', `--count=${BRANCH_LIST_LIMIT}`, '--format=%(refname:short)', 'refs/heads'];
+  let lines: string[];
+  let current: string | undefined;
+  if (session.sshConfig) {
+    const repo = session.repoPath || session.sshConfig.remoteWorkdir;
+    if (!repo) return { branches: [] };
+    const quoted = quoteRemotePath(repo);
+    const out = await sshService.runRemoteCommand(
+      sessionId,
+      chatRuntimeSshConfig(session),
+      `git -C ${quoted} symbolic-ref --quiet --short HEAD 2>/dev/null; echo __BUILD_BRANCHES__; git -C ${quoted} ${format.map(quoteRemotePath).join(' ')}`,
+    );
+    const [head, rest = ''] = out.split('__BUILD_BRANCHES__');
+    current = head.trim().split('\n').pop()?.trim() || undefined;
+    lines = rest.split('\n');
+  } else {
+    const repo = session.repoPath || session.worktreePath;
+    if (!repo) return { branches: [] };
+    const git = simpleGit(repo);
+    current = (await git.raw(['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => '')).trim() || undefined;
+    lines = (await git.raw(format)).split('\n');
+  }
+  const branches = lines.map((l) => l.trim()).filter((l) => l && SAFE_BRANCH.test(l));
+  return { branches, current };
+}
+
+/**
+ * Turn a fresh project chat into a worktree chat before its first turn:
+ * a new `build/<id8>` branch from baseBranch (default: the repo's current HEAD).
+ */
+async function prepareChatWorktree(sessionId: string, baseBranch?: string): Promise<Session> {
+  const session = storedChat(sessionId);
+  if (session.role === 'captain') throw new Error('The Captain always runs in the project folder.');
+  if (session.isWorktree) return session;
+  const started = Boolean(
+    session.sdkSessionId
+      || sessionStore().get(`sdkSessionMappings.${sessionId}`)
+      || transcriptService.loadMessages(sessionId, 1).length,
+  );
+  if (started) throw new Error('This chat has already started; a worktree can only be chosen before the first message.');
+  const base = baseBranch?.trim() || undefined;
+  if (base && (!SAFE_BRANCH.test(base) || base.startsWith('-'))) throw new Error(`Invalid branch: ${base}`);
+  const id8 = sessionId.replace(/-/g, '').slice(0, 8);
+
+  let next: Session;
+  if (session.sshConfig) {
+    const source = session.repoPath || session.sshConfig.remoteWorkdir;
+    if (!source) throw new Error('This chat has no project folder.');
+    const created = await sshService.createRemoteWorktree(sessionId, chatRuntimeSshConfig(session), {
+      branch: `build/${id8}`,
+      ...(base ? { baseRef: base } : {}),
+      rootPath: `~/.claudette/worktrees/${getPathHash(source)}`,
+    });
+    sshService.setConnectionWorkdir(sessionId, created.workingDirectory);
+    next = {
+      ...session,
+      repoPath: created.repositoryPath,
+      parentRepoPath: created.repositoryPath,
+      worktreePath: created.workingDirectory,
+      branch: created.branch,
+      isWorktree: true,
+      sshConfig: { ...session.sshConfig, remoteWorkdir: created.workingDirectory },
+    };
+  } else {
+    const repo = session.repoPath || session.worktreePath;
+    if (!repo) throw new Error('This chat has no project folder.');
+    const checkout = await createLocalWorktreeCheckout({
+      repoPath: repo,
+      baseBranch: base || (await currentBranch(repo)),
+      sessionId,
+      branchPrefix: 'build/',
+    });
+    if (!checkout) throw new Error(`${repo} is not a Git repository.`);
+    next = {
+      ...session,
+      worktreePath: checkout.worktreePath,
+      parentRepoPath: checkout.parentRepoPath,
+      branch: checkout.branch || base || session.branch,
+      isWorktree: true,
+      ...(checkout.worktreeInstructions
+        ? { worktreeInstructions: checkout.worktreeInstructions, worktreeInstructionsSent: false }
+        : {}),
+    };
+  }
+  // Re-read: the chat may have been renamed while git ran.
+  const latest = sessionStore().get(`sessions.${sessionId}`) as Session | undefined;
+  if (!latest) throw new Error('Chat was deleted while its worktree was being created.');
+  const merged: Session = {
+    ...latest,
+    repoPath: next.repoPath,
+    parentRepoPath: next.parentRepoPath,
+    worktreePath: next.worktreePath,
+    branch: next.branch,
+    isWorktree: true,
+    ...(next.sshConfig ? { sshConfig: next.sshConfig } : {}),
+    ...(next.worktreeInstructions ? { worktreeInstructions: next.worktreeInstructions, worktreeInstructionsSent: false } : {}),
+  };
+  sessionStore().set(`sessions.${sessionId}`, merged);
+  console.log(`[Workspace] Chat ${sessionId.substring(0, 8)} now runs in worktree ${merged.worktreePath} (${merged.branch})`);
+  return merged;
+}
+
 // ─── Registration ──────────────────────────────────────────────────────────
 
 export function registerWorkspaceHandlers(ipcMain: IpcMain): void {
@@ -556,10 +681,15 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain): void {
   ipcMain.handle(WORKSPACE_CHANNELS.CHAT_CREATE_IN_PROJECT, (_e, opts: CreateChatInProjectOptions) =>
     createChatInProject({ ...opts, role: undefined }),
   );
+  ipcMain.handle(WORKSPACE_CHANNELS.CHAT_LIST_BRANCHES, (_e, sessionId: string) => listChatBranches(sessionId));
+  ipcMain.handle(WORKSPACE_CHANNELS.CHAT_PREPARE_WORKTREE, (_e, sessionId: string, baseBranch?: string) =>
+    prepareChatWorktree(sessionId, baseBranch),
+  );
 
   // Captain: one coordinator chat per project, created on first open.
   captainService.configureCreator({
     createCaptainChat: (projectId, model) => createChatInProject({ projectId, model, role: 'captain' }),
+    createChat: (opts) => createChatInProject({ ...opts, role: undefined }),
   });
   ipcMain.handle(WORKSPACE_CHANNELS.CAPTAIN_MESSAGES_LIST, (_e, projectId: string) =>
     (typeof projectId === 'string' && projectId ? agentBus.list(projectId) : []),

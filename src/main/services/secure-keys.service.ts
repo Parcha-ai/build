@@ -133,6 +133,10 @@ export class SecureKeysService {
       if (/^(https?|ftp|ssh|file|mailto|data)$/i.test(token)) continue;
       if (/^(node_modules|src|dist|build|public|assets|components)$/i.test(token)) continue;
 
+      // UUIDs (chat/session/request ids) are identifiers, not secrets. Bare hex stays
+      // covered: many real API keys are plain hex.
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token)) continue;
+
       // Skip if it's all one case with no digits (likely a regular word or identifier)
       if (/^[a-z_-]+$/.test(token) || /^[A-Z_-]+$/.test(token)) continue;
 

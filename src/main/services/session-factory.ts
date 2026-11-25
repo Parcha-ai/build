@@ -159,6 +159,72 @@ export function findMatchingLocalSession(config: SSHConfig, remoteSdkSessionId: 
   return undefined;
 }
 
+export interface LocalWorktreeCheckout {
+  worktreePath: string;
+  parentRepoPath: string;
+  /** New branch when a prefix was given; undefined means the base branch was checked out directly. */
+  branch?: string;
+  worktreeInstructions?: string;
+}
+
+/**
+ * Create a Git worktree for a Build chat under ~/.claudette/worktrees/{repo-hash}/wt-{id8},
+ * always from the main repo (no nested worktrees), then run the repo's
+ * .claudette/worktree-setup.sh or load worktree-setup.md. Returns null when
+ * repoPath is not a Git repo; throws when git refuses.
+ */
+export async function createLocalWorktreeCheckout(opts: {
+  repoPath: string;
+  baseBranch: string;
+  sessionId: string;
+  branchPrefix?: string;
+}): Promise<LocalWorktreeCheckout | null> {
+  const mainRepoPath = await getMainRepoPath(opts.repoPath);
+  const git = simpleGit(mainRepoPath);
+  if (!(await git.checkIsRepo())) return null;
+
+  const worktreeDirName = `wt-${opts.sessionId.substring(0, 8)}`;
+  const centralWorktreesDir = path.join(os.homedir(), '.claudette', 'worktrees', getPathHash(mainRepoPath));
+  const worktreePath = path.join(centralWorktreesDir, worktreeDirName);
+  await fs.mkdir(centralWorktreesDir, { recursive: true });
+
+  console.log(`[Worktree] Creating worktree at ${worktreePath} from main repo ${mainRepoPath}`);
+  let branch: string | undefined;
+  if (opts.branchPrefix) {
+    branch = `${opts.branchPrefix}${opts.sessionId.substring(0, 8)}`;
+    await git.raw(['worktree', 'add', '-b', branch, worktreePath, opts.baseBranch]);
+  } else {
+    await git.raw(['worktree', 'add', worktreePath, opts.baseBranch]);
+  }
+
+  let worktreeInstructions: string | undefined;
+  const claudetteDir = path.join(opts.repoPath, '.claudette');
+  const scriptPath = path.join(claudetteDir, 'worktree-setup.sh');
+  const instructionsPath = path.join(claudetteDir, 'worktree-setup.md');
+  const [scriptExists, instructionsExist] = await Promise.all([
+    fs.access(scriptPath).then(() => true).catch(() => false),
+    fs.access(instructionsPath).then(() => true).catch(() => false),
+  ]);
+  if (scriptExists) {
+    console.log(`[Worktree Setup] Executing script: ${scriptPath}`);
+    try {
+      const { stdout, stderr } = await execAsync(`bash "${scriptPath}"`, {
+        cwd: worktreePath,
+        env: { ...process.env, WORKTREE_PATH: worktreePath, REPO_PATH: opts.repoPath },
+      });
+      console.log(`[Worktree Setup] Script output:`, stdout);
+      if (stderr) console.warn(`[Worktree Setup] Script stderr:`, stderr);
+    } catch (error) {
+      console.error(`[Worktree Setup] Script execution failed:`, error);
+    }
+  } else if (instructionsExist) {
+    // Sent as the chat's first message.
+    worktreeInstructions = await fs.readFile(instructionsPath, 'utf-8');
+    console.log(`[Worktree Setup] Instructions loaded (will be sent as first message):`, worktreeInstructions.substring(0, 100) + '...');
+  }
+  return { worktreePath, parentRepoPath: mainRepoPath, branch, worktreeInstructions };
+}
+
 export async function createLocalSession(data: LocalSessionInput): Promise<Session> {
   const sessionId = uuid();
   let worktreePath = data.repoPath;
@@ -171,63 +237,18 @@ export async function createLocalSession(data: LocalSessionInput): Promise<Sessi
   // If creating a worktree, set up a new worktree directory
   if (data.createWorktree) {
     try {
-      // IMPORTANT: Always resolve to the main repo to avoid nested worktrees
-      const mainRepoPath = await getMainRepoPath(data.repoPath);
-      const git = simpleGit(mainRepoPath);
-      const isGit = await git.checkIsRepo();
-
-      if (isGit) {
-        // Use the session ID prefix for the worktree directory name
-        const worktreeDirName = `wt-${sessionId.substring(0, 8)}`;
-
-        // Use central location: ~/.claudette/worktrees/{repo-hash}/{worktree-dir}
-        const repoHash = getPathHash(mainRepoPath);
-        const centralWorktreesDir = path.join(os.homedir(), '.claudette', 'worktrees', repoHash);
-        worktreePath = path.join(centralWorktreesDir, worktreeDirName);
-
-        // Ensure the central directory exists
-        await fs.mkdir(centralWorktreesDir, { recursive: true });
-
-        // Create the worktree FROM THE MAIN REPO (prevents nesting issues)
-        console.log(`[Worktree] Creating worktree at ${worktreePath} from main repo ${mainRepoPath}`);
-        if (data.worktreeBranchPrefix) {
-          worktreeBranch = `${data.worktreeBranchPrefix}${sessionId.substring(0, 8)}`;
-          await git.raw(['worktree', 'add', '-b', worktreeBranch, worktreePath, data.branch]);
-        } else {
-          await git.raw(['worktree', 'add', worktreePath, data.branch]);
-        }
-
-        // Track the worktree relationship
+      const checkout = await createLocalWorktreeCheckout({
+        repoPath: data.repoPath,
+        baseBranch: data.branch,
+        sessionId,
+        branchPrefix: data.worktreeBranchPrefix,
+      });
+      if (checkout) {
+        worktreePath = checkout.worktreePath;
+        worktreeBranch = checkout.branch;
+        worktreeInstructions = checkout.worktreeInstructions;
+        parentRepoPath = checkout.parentRepoPath;
         isWorktree = true;
-        parentRepoPath = mainRepoPath;
-
-        // Execute worktree setup if configured
-        const claudetteDir = path.join(data.repoPath, '.claudette');
-        const scriptPath = path.join(claudetteDir, 'worktree-setup.sh');
-        const instructionsPath = path.join(claudetteDir, 'worktree-setup.md');
-
-        const [scriptExists, instructionsExist] = await Promise.all([
-          fs.access(scriptPath).then(() => true).catch(() => false),
-          fs.access(instructionsPath).then(() => true).catch(() => false),
-        ]);
-
-        if (scriptExists) {
-          console.log(`[Worktree Setup] Executing script: ${scriptPath}`);
-          try {
-            const { stdout, stderr } = await execAsync(`bash "${scriptPath}"`, {
-              cwd: worktreePath,
-              env: { ...process.env, WORKTREE_PATH: worktreePath, REPO_PATH: data.repoPath },
-            });
-            console.log(`[Worktree Setup] Script output:`, stdout);
-            if (stderr) console.warn(`[Worktree Setup] Script stderr:`, stderr);
-          } catch (error) {
-            console.error(`[Worktree Setup] Script execution failed:`, error);
-          }
-        } else if (instructionsExist) {
-          // Read instructions to store on the session - they'll be sent as the first message
-          worktreeInstructions = await fs.readFile(instructionsPath, 'utf-8');
-          console.log(`[Worktree Setup] Instructions loaded (will be sent as first message):`, worktreeInstructions.substring(0, 100) + '...');
-        }
       }
     } catch (error) {
       console.error('Failed to create worktree:', error);

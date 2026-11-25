@@ -1,6 +1,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
+import { skillDescription } from './skill-description';
 
 const EXTENSION_SCAN_DEBUG = process.env.GREP_DEBUG_EXTENSION_SCANS === '1';
 const EXTENSION_SCAN_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -158,10 +159,19 @@ export class ExtensionService {
         debugExtensionScan('[ExtensionService] Found skills in', skillsDir, ':', projectSkills.length);
         skills.push(...projectSkills);
       }
+      // Agent Skills standard location (shared with Codex and other harnesses).
+      skills.push(...await this.scanSkillsRec(path.join(projectPath, '.agents', 'skills'), 'project'));
     }
 
-    debugExtensionScan('[ExtensionService] Total skills:', skills.length);
-    return skills;
+    // A project skill overrides a user skill of the same name; drop repeats.
+    const byName = new Map<string, Skill>();
+    for (const skill of skills) {
+      const existing = byName.get(skill.name);
+      if (!existing || (existing.scope === 'user' && skill.scope === 'project')) byName.set(skill.name, skill);
+    }
+    const unique = [...byName.values()];
+    debugExtensionScan('[ExtensionService] Total skills:', unique.length);
+    return unique;
     });
   }
 
@@ -223,11 +233,7 @@ export class ExtensionService {
 
           try {
             const content = await fs.readFile(skillFile, 'utf-8');
-            const lines = content.split('\n');
-            const firstLine = lines[0]?.trim();
-            const description = firstLine?.startsWith('#') ? firstLine.replace(/^#+\s*/, '') : undefined;
-
-            skills.push({ name: entry.name, path: skillDir, content, description, scope });
+            skills.push({ name: entry.name, path: skillDir, content, description: skillDescription(content), scope });
           } catch (err) {
             const subSkills = await this.scanSkillsRec(skillDir, scope);
             skills.push(...subSkills);

@@ -178,7 +178,11 @@ export interface AgyArgsOptions {
   modelSlug?: string;
   conversationId?: string;
   permissions: AgyPermissionFlags;
+  /** Reasoning effort; agy accepts low|medium|high|xhigh|max. */
+  effort?: string;
 }
+
+const AGY_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
 /**
  * argv for one Build turn. The prompt is NOT in argv: Build writes a single
@@ -189,6 +193,7 @@ export function buildAgyArgs(options: AgyArgsOptions): string[] {
   const args = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
   if (options.modelSlug) args.push('--model', options.modelSlug);
   if (options.conversationId) args.push('--conversation', options.conversationId);
+  if (options.effort && AGY_EFFORTS.has(options.effort)) args.push('--effort', options.effort);
   if (options.permissions.skipPermissions) args.push('--dangerously-skip-permissions');
   else if (options.permissions.mode) args.push('--mode', options.permissions.mode);
   return args;

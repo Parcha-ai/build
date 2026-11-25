@@ -582,8 +582,8 @@ export default function MainContent() {
                   />
                 )}
                 {isSessionSplitDropActive && (
-                  <div className="absolute z-40 top-1 bottom-1 right-1 w-[calc(50%_-_0.25rem)] pointer-events-none shadow-[inset_0_0_0_1.5px_#4C9AFF] bg-accent/10 flex items-center justify-center">
-                    <div className="px-3 py-1.5 bg-ink-3 shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)] text-[12px] font-medium text-accent-text">
+                  <div className="absolute z-40 top-1 bottom-1 right-1 w-[calc(50%_-_0.25rem)] pointer-events-none shadow-[inset_0_0_0_1.5px_rgb(var(--accent-rgb))] bg-accent/10 flex items-center justify-center">
+                    <div className="px-3 py-1.5 bg-ink-3 shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)] text-[12px] font-medium text-accent-text">
                       Split right
                     </div>
                   </div>

@@ -1495,7 +1495,12 @@ class CodexServiceImpl {
     // persistent Codex thread. Explicitly supersede that transcript-local
     // instruction on resumed non-Plan turns so already-affected sessions
     // recover in place as well as new phase transitions.
-    const promptExecutionMode = preparedNativeThread?.resumeThreadId && permissionMode !== 'plan'
+    // Only on the first non-Plan turn after a Plan turn. Threads with no record yet
+    // (older releases) get it once, then the marker keeps it off.
+    const planMarkerKey = `harnessState.${sessionId}.codexLastTurnPlan`;
+    const lastTurnWasPlan = this.sessionStore.get(planMarkerKey) !== false;
+    this.sessionStore.set(planMarkerKey, permissionMode === 'plan');
+    const promptExecutionMode = preparedNativeThread?.resumeThreadId && permissionMode !== 'plan' && lastTurnWasPlan
       ? {
         ...executionMode,
         promptPreamble: [

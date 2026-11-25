@@ -1,4 +1,6 @@
 import { findDesktopProjectMetadata } from './desktop-project-metadata';
+import { getAllArchiveRecords, getAllRecordedActivity, noteSessionActivity } from './session-activity.service';
+import { resolveLastActivity } from '../../shared/utils/session-archive';
 import { migrateRemoteProfiles } from './remote-profiles';
 import { sshService } from './ssh.service';
 import { remoteEndpoint, remoteMetadataToSession } from './remote-session-discovery';
@@ -631,13 +633,24 @@ Only return the title, nothing else.`
           const sdkMappings = this.store.get('sdkSessionMappings') || {};
           const matchedIds = new Set<string>();
           for (const incoming of imported) {
-            const existing = stored[incoming.id] || Object.values(stored).find(s => s.sshConfig && remoteEndpoint(s.sshConfig) === remoteEndpoint(incoming.sshConfig!) &&
+            // A Build-owned chat bound to the same native thread (started in Build, or
+            // imported by codex-threads) wins over this discovery mirror. Checking the
+            // mirror first left both records alive: one conversation, two chats/cards.
+            const owned = Object.values(stored).find(s => s.id !== incoming.id && !s.remoteProfileId && s.sshConfig && remoteEndpoint(s.sshConfig) === remoteEndpoint(incoming.sshConfig!) &&
               (incoming.remoteHarness === 'codex'
                 ? this.store.get(`harnessState.${s.id}.codexThreadId`) === incoming.remoteNativeSessionId
                 : !s.model?.startsWith('codex:') && (s.sdkSessionId || sdkMappings[s.id]) === incoming.remoteNativeSessionId));
+            const mirror = stored[incoming.id];
+            if (owned && mirror && mirror.status !== 'running' && !this.isLocallyModifiedDiscoveryMirror(mirror)) {
+              this.store.delete(`sessions.${mirror.id}`); this.store.delete(`sdkSessionMappings.${mirror.id}`); this.store.delete(`harnessState.${mirror.id}`); this.store.delete(`remoteDiscoveryLabels.${mirror.id}`);
+              delete stored[mirror.id];
+            }
+            const existing = owned || stored[incoming.id];
             const id = existing?.id || incoming.id;
             matchedIds.add(id);
             if (existing && !existing.remoteProfileId) {
+              // The native thread's mtime is real activity (e.g. work done in Codex/Claude on the remote).
+              noteSessionActivity(id, incoming.updatedAt);
               this.store.set(`sessions.${id}`, { ...existing, remoteHarness: incoming.remoteHarness, remoteNativeSessionId: incoming.remoteNativeSessionId, nativeProjectName: incoming.nativeProjectName, nativeProjectPath: incoming.nativeProjectPath, nativeProjectPinned: incoming.nativeProjectPinned });
               continue; // Existing Build ownership is authoritative.
             }
@@ -654,8 +667,7 @@ Only return the title, nothing else.`
           }
           const discoveredIds = matchedIds;
           for (const old of Object.values(stored)) {
-            const labels = this.store.get(`remoteDiscoveryLabels.${old.id}`) as { projectName?: string } | undefined;
-            const locallyModified = old.manualName || old.isStarred || old.projectNameManuallySet || old.projectStarredOverride !== undefined || (labels?.projectName && labels.projectName !== old.projectName);
+            const locallyModified = this.isLocallyModifiedDiscoveryMirror(old);
             if (scan.complete && old.remoteProfileId === profile.id && old.remoteNativeSessionId && !discoveredIds.has(old.id) && old.status !== 'running' && !locallyModified) {
               this.store.delete(`sessions.${old.id}`); this.store.delete(`sdkSessionMappings.${old.id}`); this.store.delete(`harnessState.${old.id}`); this.store.delete(`remoteDiscoveryLabels.${old.id}`);
             }
@@ -673,6 +685,12 @@ Only return the title, nothing else.`
     return this.remoteDiscoveryPromise;
   }
 
+  /** A discovery mirror the user has touched (renamed, starred, re-filed) is kept. */
+  private isLocallyModifiedDiscoveryMirror(session: Session): boolean {
+    const labels = this.store.get(`remoteDiscoveryLabels.${session.id}`) as { projectName?: string } | undefined;
+    return !!(session.manualName || session.isStarred || session.projectNameManuallySet || session.projectStarredOverride !== undefined || (labels?.projectName && labels.projectName !== session.projectName));
+  }
+
   public refreshSessionList(): void {
     this.emit('sessionsUpdated', this.getMergedSessions());
   }
@@ -687,8 +705,10 @@ Only return the title, nothing else.`
 
     storedSessions.forEach(s => sessionMap.set(s.id, this.attachSessionIds(s, sdkSessionMappings)));
 
+    const nativeActivityIds = new Set<string>();
     this.discoveredSessionsCache.forEach((s, id) => {
       const canonicalId = this.resolveBuildSessionIdForDiscoveredSession(id, s, sdkSessionMappings, sessionMap);
+      if (s.updatedAt) nativeActivityIds.add(canonicalId);
       const relatedSessionIds = new Set(s.relatedSessionIds || []);
       if (canonicalId !== id) {
         relatedSessionIds.add(id);
@@ -735,7 +755,20 @@ Only return the title, nothing else.`
       }
     });
 
-    const allSessions = Array.from(sessionMap.values());
+    const recordedActivity = getAllRecordedActivity();
+    const archiveRecords = getAllArchiveRecords();
+    const allSessions = Array.from(sessionMap.values()).map((session) => {
+      // updatedAt is only a real activity signal when discovery set it from the native
+      // transcript/thread mtime (local Claude discovery, remote discovery mirrors).
+      const nativeUpdatedAt = session.remoteProfileId || nativeActivityIds.has(session.id) ? session.updatedAt : undefined;
+      const archive = archiveRecords[session.id];
+      return {
+        ...session,
+        lastActivityAt: resolveLastActivity({ recorded: recordedActivity[session.id], native: nativeUpdatedAt }),
+        archivedAt: archive?.archivedAt,
+        unarchivedAt: archive?.unarchivedAt,
+      };
+    });
     allSessions.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
     return allSessions;

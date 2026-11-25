@@ -298,6 +298,7 @@ export class ClaudeService {
   private autoBuildForcedPlanSessions: Set<string> = new Set(); // Track Auto Build's temporary plan-mode handoffs
   private pendingQuestions: Map<string, PendingQuestion> = new Map();
   private pendingPermissions: Map<string, PendingPermission> = new Map();
+  private onPendingInteraction: ((sessionId: string, kind: 'permission' | 'question', detail?: string) => void) | null = null;
   private pendingPlanApprovals: Map<string, PendingPlanApproval> = new Map();
   private planApprovalRecords: Map<string, PlanApprovalRecord> = new Map();
   private sessionPlanFiles: Map<string, { content: string; filePath: string }> = new Map(); // Cache plan content per session
@@ -452,6 +453,15 @@ export class ClaudeService {
 
   setOnSessionNameChanged(callback: () => void): void {
     this.onSessionNameChanged = callback;
+  }
+
+  /** Called when a chat starts waiting on AJ (permission or question); feeds the Captain crew watch. */
+  setOnPendingInteraction(callback: (sessionId: string, kind: 'permission' | 'question', detail?: string) => void): void {
+    this.onPendingInteraction = callback;
+  }
+
+  private notifyPendingInteraction(sessionId: string, kind: 'permission' | 'question', detail?: string): void {
+    try { this.onPendingInteraction?.(sessionId, kind, detail); } catch (error) { console.warn('[Claude Service] pending-interaction listener failed:', error); }
   }
 
   /**
@@ -4843,6 +4853,7 @@ ${leadContent.slice(0, leadContextLimit)}
     return new Promise((resolve, reject) => {
       // Store the promise resolve/reject functions
       this.pendingPermissions.set(requestId, { resolve, reject, sessionId, toolName, input });
+      this.notifyPendingInteraction(sessionId, 'permission', toolName);
 
       // Send permission request to renderer
       const request = {
@@ -5364,6 +5375,7 @@ ${bundledPlaybook}`;
     return new Promise((resolve, reject) => {
       // Store the promise resolve/reject functions
       this.pendingQuestions.set(requestId, { sessionId, resolve, reject });
+      this.notifyPendingInteraction(sessionId, 'question');
 
       // Send question request to renderer
       const request: QuestionRequest = {
@@ -7799,12 +7811,19 @@ ${bundledPlaybook}`;
       const maxRalphIterations = audioSettings?.maxRalphIterations ?? 50;
       const maxComputerUseIterations = audioSettings?.maxComputerUseIterations ?? 20;
 
-      if (autoBuildLeadPermissionMode === 'bypassPermissions' && (ralphLoopEnabled || computerUseEnabled)) {
+      // Only the Ralph Loop setting opts into self-continuation. Computer Use is a
+      // browser-automation toggle; it only sets the iteration cap when both are
+      // on. Captains are coordinators and must never self-loop.
+      if (autoBuildLeadPermissionMode === 'bypassPermissions' && ralphLoopEnabled && !captainService.modelFor(session)) {
         let iterationCount = 0;
         const maxIterations = computerUseEnabled ? maxComputerUseIterations : maxRalphIterations;
         const loopName = computerUseEnabled ? 'Computer Use' : 'Ralph Loop';
 
-        hooks.Stop = [async (options: { fullContent: string; signal: AbortSignal; stopHookActive?: boolean }) => {
+        // SDK shape: HookCallbackMatcher[] → [{ hooks: [callback] }]. The old
+        // bare-callback array was silently ignored before SDK 0.3.29x and is
+        // rejected outright now ("hooks.Stop[0].hooks must be an array").
+        hooks.Stop = [{ hooks: [async (input: { last_assistant_message?: string; stop_hook_active?: boolean }) => {
+          const options = { fullContent: input?.last_assistant_message ?? '' };
           // Check for explicit completion markers
           const completionMarkers = [
             '<promise>COMPLETE</promise>',
@@ -7817,14 +7836,14 @@ ${bundledPlaybook}`;
 
           if (hasCompletion) {
             console.log(`[${loopName}] Completion marker found after ${iterationCount} iterations, allowing exit`);
-            return { decision: 'allow' as const };
+            return {};
           }
 
           // If Claude stopped without using any tools, it's likely stuck or done
           const hasToolUse = options.fullContent.includes('tool_use') || options.fullContent.includes('Tool');
           if (!hasToolUse && iterationCount > 0) {
             console.log(`[${loopName}] No tool use detected at iteration ${iterationCount}, allowing exit (likely stuck or complete)`);
-            return { decision: 'allow' as const };
+            return {};
           }
 
           // Increment and check iteration limit
@@ -7833,7 +7852,7 @@ ${bundledPlaybook}`;
 
           if (iterationCount >= maxIterations) {
             console.log(`[${loopName}] Max iterations reached (${maxIterations}), allowing exit`);
-            return { decision: 'allow' as const };
+            return {};
           }
 
           // Build continuation prompt with progressive context
@@ -7846,11 +7865,12 @@ ${bundledPlaybook}`;
             continuationPrompt = `You've been iterating for ${iterationCount} cycles (max ${maxIterations}). Critically assess whether you're making progress or stuck in a loop. If stuck, document what's blocking you and output <promise>COMPLETE</promise>. If making progress, continue.`;
           }
 
+          // 'block' stops the agent from ending and feeds `reason` back as the next instruction.
           return {
             decision: 'block' as const,
-            prompt: continuationPrompt,
+            reason: continuationPrompt,
           };
-        }];
+        }] }];
       }
 
       // Add ultra plan mode hooks if enabled

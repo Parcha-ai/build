@@ -46,7 +46,7 @@ export function registerExtensionHandlers(ipcMain: IpcMain): void {
           const commands = await sshService.scanRemoteCommands(
             sessionId,
             session.sshConfig,
-            session.sshConfig.remoteWorkdir
+            session.worktreePath || session.sshConfig.remoteWorkdir
           );
           return commands;
         }
@@ -76,7 +76,7 @@ export function registerExtensionHandlers(ipcMain: IpcMain): void {
           const skills = await sshService.scanRemoteSkills(
             sessionId,
             session.sshConfig,
-            session.sshConfig.remoteWorkdir
+            session.worktreePath || session.sshConfig.remoteWorkdir
           );
           return skills;
         }
@@ -106,7 +106,7 @@ export function registerExtensionHandlers(ipcMain: IpcMain): void {
           const agents = await sshService.scanRemoteAgents(
             sessionId,
             session.sshConfig,
-            session.sshConfig.remoteWorkdir
+            session.worktreePath || session.sshConfig.remoteWorkdir
           );
           return agents;
         }

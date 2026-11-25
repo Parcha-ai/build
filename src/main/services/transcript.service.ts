@@ -10,6 +10,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { noteSessionActivity, noteTranscriptEntriesActivity } from './session-activity.service';
 import type { ChatMessage } from '../../shared/types';
 import {
   filterInternalPromptEchoes,
@@ -361,6 +362,8 @@ class TranscriptService {
       }
       const line = JSON.stringify(entry) + '\n';
       fs.appendFileSync(filePath, line, 'utf-8');
+      // Real activity for the auto-archive clock (the entry's own time, not "now").
+      noteSessionActivity(sessionId, entry.timestamp);
     } catch (err) {
       console.error('[TranscriptService] Failed to append message:', err);
     }
@@ -464,6 +467,8 @@ class TranscriptService {
         ? collapsedEntries.map(entry => JSON.stringify(entry)).join('\n') + '\n'
         : '';
       fs.writeFileSync(filePath, payload, 'utf-8');
+      // Only moves forward, so rewinds/re-syncs never push the clock back.
+      noteTranscriptEntriesActivity(sessionId, collapsedEntries);
       return { written: collapsedEntries.length };
     } catch (err) {
       console.error('[TranscriptService] Failed to replace transcript:', err);

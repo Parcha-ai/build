@@ -166,7 +166,7 @@ export const SpeakerButton: React.FC<SpeakerButtonProps> = ({
     <div className="flex items-center gap-2">
       {/* Playing/buffering indicator with waveform */}
       {isPlaying && !isLoading && (
-        <div className="flex items-center gap-2 px-2 py-1 bg-accent/[0.13] shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)]">
+        <div className="flex items-center gap-2 px-2 py-1 bg-accent/[0.13] shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)]">
           <AudioWaveform isActive={!isBuffering} color="rgb(76, 154, 255)" barCount={6} height={12} />
           {isBuffering && (
             <span className="text-[11px] text-accent-text uppercase tracking-[0.04em]">
@@ -178,7 +178,7 @@ export const SpeakerButton: React.FC<SpeakerButtonProps> = ({
 
       {/* Loading indicator */}
       {isLoading && (
-        <div className="flex items-center gap-2 px-2 py-1 bg-accent/[0.13] shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)]">
+        <div className="flex items-center gap-2 px-2 py-1 bg-accent/[0.13] shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)]">
           <Radio className="w-3 h-3 text-accent-text animate-pulse" />
           <span className="text-[11px] text-accent-text uppercase tracking-[0.04em]">
             Streaming
@@ -193,7 +193,7 @@ export const SpeakerButton: React.FC<SpeakerButtonProps> = ({
         className={`
           relative flex h-[30px] w-[30px] items-center justify-center transition-colors duration-150 group
           ${isPlaying
-            ? 'bg-accent/[0.13] text-accent-text shadow-[inset_0_0_0_1px_rgba(76,154,255,0.35)] hover:bg-accent/20'
+            ? 'bg-accent/[0.13] text-accent-text shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.35)] hover:bg-accent/20'
             : 'bg-transparent text-fg-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] hover:bg-white/[0.05] hover:text-fg'
           }
           ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}

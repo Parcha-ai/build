@@ -219,6 +219,13 @@ export function getFirstVisibleTabSession(session: Session, sessions: Session[])
   })[0] || root;
 }
 
+/** A chat row's title in the workspace sidebar: manual name, else the first visible tab's title. */
+export function getSidebarChatDisplayName(session: Session, sessions: Session[]): string {
+  const manualName = manualSessionName(session) || manualSessionName(getRootSession(session, sessions));
+  if (manualName) return manualName;
+  return getSessionDisplayName(getFirstVisibleTabSession(session, sessions));
+}
+
 /** Project labels are stable workspace names; tab ordering and titles cannot rename them. */
 export function getProjectDisplayName(session: Session): string {
   return (hasExplicitProjectName(session) ? session.projectName?.trim() : session.nativeProjectName?.trim())

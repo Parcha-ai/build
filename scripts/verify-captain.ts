@@ -28,6 +28,12 @@ import {
   upsertCaptainLog,
   captainThreadsBySession,
   queuedEntriesDeliveredBy,
+  formatCrewUpdate,
+  parseCrewUpdate,
+  isCaptainNoUpdate,
+  mergeCrewEvents,
+  CAPTAIN_NO_UPDATE,
+  CREW_UPDATE_TAIL_CHARS,
   type CaptainSessionInput,
 } from '../src/shared/utils/captain';
 import type { AgentBusLogEntry } from '../src/shared/types/workspace';
@@ -242,6 +248,34 @@ check('message log: upsert, cap, threads, queued → delivered', () => {
   const prompt = '**Captain (p):** Rebase please\n\n**Captain (p):** Done';
   assert.deepStrictEqual(queuedEntriesDeliveredBy(queued, 't1', prompt).map((e) => e.id), ['q1']);
   assert.deepStrictEqual(queuedEntriesDeliveredBy(queued, 't1', ''), []);
+});
+
+check('crew updates: merge, format, parse, no-update', () => {
+  const now = Date.parse('2026-11-23T12:00:00Z');
+  const events = [
+    { sessionId: 'a', title: 'Fix CI', agent: 'codex/gpt-6-astra', kind: 'permission' as const, detail: 'Bash', at: now - 120_000 },
+    { sessionId: 'b', title: 'Write "docs"', agent: 'claude', kind: 'errored' as const, at: now - 60_000, lastReply: 'x'.repeat(500) + 'END' },
+    { sessionId: 'a', title: 'Fix CI', agent: 'codex/gpt-6-astra', kind: 'finished' as const, at: now - 30_000, lastReply: 'All green.' },
+  ];
+  const merged = mergeCrewEvents(events);
+  assert.deepStrictEqual(merged.map((e) => `${e.sessionId}:${e.kind}`), ['b:errored', 'a:finished'], 'latest event per chat wins');
+  const text = formatCrewUpdate('Proj', events, now);
+  assert.ok(text.startsWith('<crew_update project="Proj"'), 'starts with the tag');
+  assert.ok(text.includes('chats="2"'));
+  assert.ok(text.includes("\"Write 'docs'\""), 'quotes in titles are neutralised');
+  assert.ok(text.includes('last reply: All green.'));
+  assert.ok(text.includes('END') && !text.includes('x'.repeat(CREW_UPDATE_TAIL_CHARS + 1)), 'tail is clipped');
+  assert.ok(text.includes(CAPTAIN_NO_UPDATE));
+  const parsed = parseCrewUpdate(text);
+  assert.strictEqual(parsed?.chats, 2);
+  assert.deepStrictEqual(parsed?.items.map((i) => i.what), ['turn ended with an error', 'finished its turn']);
+  assert.strictEqual(parseCrewUpdate('hello <crew_update>'), null, 'only a leading tag counts');
+  assert.ok(text.includes('id=a'));
+  const permissionOnly = formatCrewUpdate('P', [events[0]], now);
+  assert.ok(permissionOnly.includes('waiting for permission to use Bash'));
+  assert.ok(isCaptainNoUpdate('No update.') && isCaptainNoUpdate(' no update ') && !isCaptainNoUpdate('No update. But X needs you'));
+  const prompt = buildCaptainSystemPrompt({ projectName: 'P', projectPath: '/p', machineName: 'm', hasTools: true });
+  assert.ok(prompt.includes('<crew_update>') && prompt.includes('No update.'), 'prompt explains crew updates');
 });
 
 console.log(`verify-captain: ${passed} checks passed`);

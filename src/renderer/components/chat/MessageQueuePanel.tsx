@@ -86,7 +86,7 @@ export const MessageQueuePanel: React.FC<MessageQueuePanelProps> = ({ sessionId 
                     if (e.key === 'Enter') handleSaveEdit(item.id);
                     if (e.key === 'Escape') { setEditingId(null); setEditText(''); }
                   }}
-                  className="flex-1 bg-ink-3 px-2 py-1 text-[12.5px] text-fg shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] focus:outline-none focus:shadow-[inset_0_0_0_1px_rgba(76,154,255,0.6)]"
+                  className="flex-1 bg-ink-3 px-2 py-1 text-[12.5px] text-fg shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] focus:outline-none focus:shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.6)]"
                   autoFocus
                 />
                 <button

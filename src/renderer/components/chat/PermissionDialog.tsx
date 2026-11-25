@@ -105,7 +105,7 @@ export default function PermissionDialog({ request, onApprove, onDeny, onBuildIt
         </button>
         <button
           onClick={onBuildIt}
-          className="ml-auto flex h-[30px] items-center gap-1.5 px-3 text-[12.5px] text-accent-text transition-colors hover:bg-[rgba(76,154,255,0.13)]"
+          className="ml-auto flex h-[30px] items-center gap-1.5 px-3 text-[12.5px] text-accent-text transition-colors hover:bg-[rgb(var(--accent-rgb)/0.13)]"
           title="Switch to autonomous mode - approve all permissions automatically"
         >
           <Zap size={13} />

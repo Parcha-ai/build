@@ -74,6 +74,8 @@ if (missingPaths.length > 0) {
   console.log('[Electron] Added missing PATH entries:', missingPaths);
 }
 import { registerAuthHandlers } from './ipc/auth.ipc';
+import { registerDotHandlers } from './ipc/dot.ipc';
+import { Q_PANEL_PARTITION } from '../shared/constants/dot';
 import { registerParableHandlers } from './ipc/parable.ipc';
 import { registerSessionHandlers } from './ipc/session.ipc';
 import { registerGitHandlers } from './ipc/git.ipc';
@@ -636,6 +638,18 @@ const createWindow = (): void => {
   mainWindow.webContents.on('did-attach-webview', (event, webviewContents) => {
     console.log('[Main] Webview attached, id:', webviewContents.id);
 
+    // Q panel: ChatGPT follows prefers-color-scheme; force dark for Q only so other webviews keep the system theme.
+    if (webviewContents.session === session.fromPartition(Q_PANEL_PARTITION)) {
+      try {
+        if (!webviewContents.debugger.isAttached()) webviewContents.debugger.attach('1.3');
+        void webviewContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+          features: [{ name: 'prefers-color-scheme', value: 'dark' }],
+        }).catch((error) => console.warn('[Main] Q dark mode emulation failed:', error));
+      } catch (error) {
+        console.warn('[Main] Q dark mode: could not attach debugger:', error);
+      }
+    }
+
     // Configure the actual per-Build-session guest partition. BrowserPreview
     // uses persist:browser-<rootSessionId>, so configuring only the legacy
     // persist:browser session would leave grouped tabs without permissions.
@@ -703,6 +717,19 @@ const createWindow = (): void => {
             }
           }
         };
+      }
+      // Q panel (official chatgpt.com Dot page) behaves like the ChatGPT app:
+      // ChatGPT/OpenAI windows open in-app on Q's session, other links open in the browser.
+      if (webviewContents.session === session.fromPartition(Q_PANEL_PARTITION) && /^https?:\/\//i.test(url)) {
+        let host = '';
+        try { host = new URL(url).hostname; } catch { /* malformed */ }
+        if (/(^|\.)(chatgpt\.com|openai\.com|oaiusercontent\.com)$/i.test(host)) {
+          return {
+            action: 'allow',
+            overrideBrowserWindowOptions: { width: 1000, height: 760, webPreferences: { session: webviewContents.session } },
+          };
+        }
+        void shell.openExternal(url);
       }
       return { action: 'deny' };
     });
@@ -907,6 +934,19 @@ function createNewWindow(): void {
           }
         };
       }
+      // Q panel (official chatgpt.com Dot page) behaves like the ChatGPT app:
+      // ChatGPT/OpenAI windows open in-app on Q's session, other links open in the browser.
+      if (webviewContents.session === session.fromPartition(Q_PANEL_PARTITION) && /^https?:\/\//i.test(url)) {
+        let host = '';
+        try { host = new URL(url).hostname; } catch { /* malformed */ }
+        if (/(^|\.)(chatgpt\.com|openai\.com|oaiusercontent\.com)$/i.test(host)) {
+          return {
+            action: 'allow',
+            overrideBrowserWindowOptions: { width: 1000, height: 760, webPreferences: { session: webviewContents.session } },
+          };
+        }
+        void shell.openExternal(url);
+      }
       return { action: 'deny' };
     });
   });
@@ -1001,6 +1041,7 @@ function registerIPCHandlers(): void {
   registerQueueHandlers(ipcMain);
   registerPomodoroHandlers(ipcMain);
   registerRomaHandlers(ipcMain, broadcastToAll);
+  registerDotHandlers(ipcMain, broadcastToAll);
   registerWorkspaceHandlers(ipcMain);
   registerTaskHandlers(ipcMain);
 
