@@ -669,6 +669,13 @@ export interface BrowserChatInsertPayload {
     tagName: string;
     reactComponent?: string;
   };
+  /** An inline inspector annotation (comment pinned to the element). */
+  annotation?: {
+    comment: string;
+    pin?: number;
+    /** Shift+Enter: send at once instead of adding to the composer. */
+    sendNow?: boolean;
+  };
 }
 
 export interface ArcBrowserProfile {

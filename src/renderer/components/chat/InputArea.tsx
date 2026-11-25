@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
-import { X, Image, FileCode, Target, File, Folder, Brain, Square, Code, Smartphone, RefreshCw, Paperclip, Workflow, MoreHorizontal, Shield, ChevronDown, Check, Plus, ArrowUp, Lightbulb, RadioTower, Zap, FileType, ShieldQuestion, ShieldOff, ShieldX, PencilLine, ClipboardList } from 'lucide-react';
+import { X, Image, FileCode, Target, File, Folder, Brain, Square, Code, Smartphone, RefreshCw, Paperclip, Workflow, MoreHorizontal, Shield, ChevronDown, Check, Plus, ArrowUp, Lightbulb, RadioTower, Zap, FileType, ShieldQuestion, ShieldOff, ShieldX, PencilLine, ClipboardList, MessageSquare } from 'lucide-react';
 import NewChatSettingsRow from './NewChatSettingsRow';
 import { isCaptainSession } from '../../../shared/utils/captain';
+import { annotationChipLabel, annotationOf } from '../../../shared/utils/browser-annotations';
 import { useChatDraftStore } from '../../stores/chat-draft.store';
 import { useSessionStore, type PermissionMode, type ThinkingMode, type EffortLevel, migrateThinkingMode, normalizePermissionModeForModel, getSupportedPermissionModes, supportsEffortLevel } from '../../stores/session.store';
 import { getKnownModelPricing } from '../../../shared/config/model-pricing';
@@ -818,6 +819,15 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     return () => window.removeEventListener('grep-text-edit-active', handleTextEditActive as EventListener);
   }, [sessionId]);
 
+  // Annotation sent with Shift+Enter: submit once the attachment is in state.
+  const autoSubmitRef = useRef(false);
+  const handleSubmitRef = useRef<((planNudgeAction?: 'switch-to-plan' | 'keep-current' | 'suppress') => Promise<void>) | null>(null);
+  useEffect(() => {
+    if (!autoSubmitRef.current) return;
+    autoSubmitRef.current = false;
+    void handleSubmitRef.current?.('suppress');
+  }, [attachments]);
+
   // Listen for insert-chat events from browser preview - adds element context as attachments (chips)
   useEffect(() => {
     interface InsertChatDetail {
@@ -830,9 +840,10 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
         tagName: string;
         reactComponent?: string;
       };
+      annotation?: { comment: string; pin?: number; sendNow?: boolean };
     }
     const handleInsertChat = (event: CustomEvent<InsertChatDetail>) => {
-      const { sessionId: targetSessionId, content, screenshot, elementContext } = event.detail;
+      const { sessionId: targetSessionId, content, screenshot, elementContext, annotation } = event.detail;
       // Accept events from this session OR its root (BrowserPreview uses root session ID)
       const sessions = useSessionStore.getState().sessions;
       const thisSession = sessions.find(s => s.id === sessionId);
@@ -856,6 +867,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
           name: displayName,
           content: elementContext.outerHTML,
           screenshot: screenshot || undefined,
+          ...(annotation ? { metadata: { annotation: annotation.comment, pin: annotation.pin } } : {}),
         } as Attachment);
       } else if (screenshot) {
         // Standalone screenshot (no element context) — e.g., screenshot button
@@ -869,6 +881,11 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       // Add attachments (context shown as chips, no visible text)
       if (newAttachments.length > 0) {
         setAttachments(prev => [...prev, ...newAttachments]);
+      }
+      // Shift+Enter on an annotation: send what's in the composer now.
+      if (annotation?.sendNow) {
+        autoSubmitRef.current = true;
+        return;
       }
 
       // Only set message if there's explicit content (not element metadata)
@@ -1377,6 +1394,13 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     }
 
     const otherAttachments = attachments.filter((a) => a.type !== 'mention');
+    const annotationComments = otherAttachments.map(annotationOf).filter((c): c is string => !!c);
+    if (!fullMessage && annotationComments.length) {
+      // Annotation-only send: the comments are the message.
+      fullMessage = annotationComments.length === 1
+        ? annotationComments[0]
+        : annotationComments.map((comment, index) => `${index + 1}. ${comment}`).join('\n');
+    }
     if (!fullMessage && otherAttachments.some((attachment) => attachment.type === 'file')) {
       fullMessage = 'Use the attached file(s) as input for the current task.';
     }
@@ -1396,9 +1420,14 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     rememberSubmittedInput(message.trim(), fullMessage);
     setMessage('');
     setAttachments([]);
+    if (otherAttachments.some((attachment) => annotationOf(attachment) !== null)) {
+      // The browser clears its annotation pins once they're sent.
+      window.dispatchEvent(new CustomEvent('grep-annotations-sent', { detail: { sessionId } }));
+    }
 
     await sendMessage(sessionId, fullMessage, attachmentsToSend);
   };
+  handleSubmitRef.current = handleSubmit;
 
   const handleStopStreaming = useCallback(() => {
     if (isSending) {
@@ -2227,7 +2256,31 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       {/* Attachments - brutalist badges */}
       {attachments.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
-          {attachments.map((attachment, index) => (
+          {(() => {
+            const notes = attachments.map(annotationOf).filter((c): c is string => c !== null);
+            if (!notes.length) return null;
+            return (
+              <div
+                className="flex items-center gap-1.5 bg-ink-4 py-1 pl-1.5 pr-1 text-[12px] text-fg-2"
+                title={notes.map((note, i) => `${i + 1}. ${note || '(no comment)'}`).join('\n')}
+                data-annotation-chip
+              >
+                <MessageSquare size={12} className="text-fg-3" />
+                <span className="text-[12px] text-fg-2">{annotationChipLabel(notes.length)}</span>
+                <button
+                  onClick={() => {
+                    setAttachments((prev) => prev.filter((a) => annotationOf(a) === null));
+                    window.dispatchEvent(new CustomEvent('grep-annotations-sent', { detail: { sessionId } }));
+                  }}
+                  className="p-0.5 text-fg-4 hover:bg-white/[0.06] hover:text-fg"
+                  title="Remove annotations"
+                >
+                  <X size={10} />
+                </button>
+              </div>
+            );
+          })()}
+          {attachments.map((attachment, index) => annotationOf(attachment) !== null ? null : (
             <div
               key={index}
               className="flex items-center gap-1.5 bg-ink-4 py-1 pl-1.5 pr-1 text-[12px] text-fg-2"

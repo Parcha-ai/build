@@ -2,6 +2,7 @@ import Store from 'electron-store';
 import { EMBEDDED_KEYS } from '../../shared/config/embedded-keys';
 import type { Session } from '../../shared/types';
 import { CachedStore } from '../cached-store';
+import { titleSourceText } from '../../shared/utils/title-source';
 import { getSessionStoreName } from '../store-names';
 
 type UpdateSessionFn = (sessionId: string, updates: Partial<Session>) => Promise<Session>;
@@ -73,8 +74,15 @@ export function getStoredSessionTitle(sessionId: string): string | null {
   return sanitizeSessionTitle(sessionTitleStore.get(`sessionNames.${sessionId}`) as string | undefined);
 }
 
+/** A chat that mirrors or imported a native thread already has that thread's real name. */
+function hasNativeTitle(sessionId: string, session?: Session | null): boolean {
+  if (session?.remoteNativeSessionId && sanitizeSessionTitle(session.name)) return true;
+  return Boolean(sessionTitleStore.get(`harnessState.${sessionId}.codexImportedThreadId`));
+}
+
 export function hasExistingSessionTitle(sessionId: string, session?: Session | null): boolean {
   return Boolean(
+    hasNativeTitle(sessionId, session) ||
     sanitizeSessionTitle(session?.manualName) ||
     session?.manuallyRenamedAt ||
     getStoredSessionTitle(sessionId) ||
@@ -176,7 +184,7 @@ export async function updateInitialSessionTitle(params: {
   userMessage: string;
   updateSession: UpdateSessionFn;
 }): Promise<void> {
-  const userMessage = params.userMessage.trim();
+  const userMessage = titleSourceText(params.userMessage);
   if (!userMessage || CONTINUATION_ONLY_MESSAGE_RE.test(userMessage)) return;
   if (hasExistingSessionTitle(params.sessionId, params.session)) return;
   if (pendingTitleGenerationSessionIds.has(params.sessionId)) return;
@@ -203,7 +211,7 @@ export async function updateDynamicSessionTitle(params: {
   assistantMessage: string;
   updateSession: UpdateSessionFn;
 }): Promise<void> {
-  const userMessage = params.userMessage.trim();
+  const userMessage = titleSourceText(params.userMessage);
   const assistantMessage = params.assistantMessage.trim();
   if (!userMessage || assistantMessage.length < 20) return;
   if (hasExistingSessionTitle(params.sessionId, params.session)) return;

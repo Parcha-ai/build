@@ -27,6 +27,8 @@ export function stripHarnessPreamble(text: string): string {
     if (changed) continue;
     for (const preamble of MODE_PREAMBLES) {
       if (trimmed.startsWith(preamble)) { out = trimmed.slice(preamble.length); changed = true; break; }
+      // Titles and previews cut the preamble off mid-sentence: nothing of the user's is left.
+      if (trimmed.length >= 40 && preamble.startsWith(trimmed.replace(/(\.\.\.|…)$/, ''))) return '';
     }
     if (!changed) out = trimmed;
   }

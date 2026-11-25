@@ -1,3 +1,5 @@
+import { formatAnnotationContext } from '../../../shared/utils/browser-annotations';
+import { getBrowserPartitionId } from '../../../shared/utils/browser-partition';
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import {
   ArrowLeft,
@@ -897,6 +899,25 @@ Use the Edit tool to make the change. The page will reload automatically once yo
             }
           }
 
+          // Inline annotation: attach to the composer (Enter) or send now (Shift+Enter).
+          if (data.type === 'annotation') {
+            const comment = typeof data.comment === 'string' ? data.comment.trim() : '';
+            window.electronAPI.browser.sendChatInsert({
+              sessionId: session.id,
+              content: '',
+              screenshot: screenshotBase64,
+              elementContext: {
+                selector: data.selector,
+                outerHTML: formatAnnotationContext({ comment, pageUrl: url, outerHTML: data.outerHTML, textContent: data.textContent, pin: data.pin }),
+                tagName: data.tagName,
+                reactComponent: data.reactComponent,
+              },
+              annotation: { comment, pin: data.pin, sendNow: data.deliver === 'send' },
+            });
+            if (data.deliver === 'send') setInspectorActive(false);
+            return;
+          }
+
           // Include screenshot in the element data
           const elementWithScreenshot = {
             ...data,
@@ -962,6 +983,8 @@ ${data.textContent ? `**Text Content:** "${data.textContent.slice(0, 100)}${data
       await webview.executeJavaScript(`
         (function() {
           console.log('[GREP] Starting inspector injection...');
+          // A previous injection may still be listening (annotations keep it alive).
+          if (typeof window.__grepInspectorFinish === 'function') window.__grepInspectorFinish();
 
           // Remove existing inspector
           const existing = document.getElementById('grep-inspector');
@@ -1159,11 +1182,107 @@ ${data.textContent ? `**Text Content:** "${data.textContent.slice(0, 100)}${data
             return parts.join(' > ');
           }
 
+          // ─── Inline annotations: click an element, comment, Enter attaches to chat, Shift+Enter sends ───
+          let annotating = null; // { bar, pin } while a comment bar is open
+          window.__grepAnnotationCount = window.__grepAnnotationCount || 0;
+
+          function isOurUi(node) {
+            return !!(node && node.closest && node.closest('#grep-annotation-bar, .grep-annotation-pin'));
+          }
+
+          function closeAnnotationBar(keepPin) {
+            if (!annotating) return;
+            annotating.bar.remove();
+            if (!keepPin) annotating.pin.remove();
+            annotating = null;
+            console.log('GREP_TEXT_EDIT_END:');
+          }
+
+          function openAnnotationBar(el, context, clientX, clientY) {
+            closeAnnotationBar(false);
+            const n = window.__grepAnnotationCount + 1;
+            const pin = document.createElement('div');
+            pin.className = 'grep-annotation-pin';
+            pin.textContent = String(n);
+            pin.style.cssText = 'position:absolute !important;left:' + (clientX + window.scrollX - 11) + 'px !important;top:' + (clientY + window.scrollY - 11) + 'px !important;width:22px !important;height:22px !important;border-radius:11px 11px 11px 2px !important;background:#2F7BF6 !important;color:#fff !important;font:600 11px/22px -apple-system,BlinkMacSystemFont,sans-serif !important;text-align:center !important;z-index:2147483647 !important;box-shadow:0 2px 8px rgba(0,0,0,0.35) !important;pointer-events:none !important;';
+            document.body.appendChild(pin);
+
+            const bar = document.createElement('div');
+            bar.id = 'grep-annotation-bar';
+            bar.style.cssText = 'position:fixed !important;z-index:2147483647 !important;box-sizing:border-box !important;display:flex !important;align-items:center !important;gap:8px !important;width:300px !important;padding:6px 6px 6px 14px !important;background:#262626 !important;border:1px solid rgba(255,255,255,0.08) !important;border-radius:14px !important;box-shadow:0 8px 28px rgba(0,0,0,0.45) !important;font:13px -apple-system,BlinkMacSystemFont,sans-serif !important;';
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.placeholder = 'Add a comment';
+            input.setAttribute('aria-label', 'Annotation');
+            input.style.cssText = 'flex:1 !important;min-width:0 !important;background:transparent !important;border:none !important;outline:none !important;color:#f2f2f2 !important;font:13px -apple-system,BlinkMacSystemFont,sans-serif !important;padding:6px 0 !important;margin:0 !important;box-shadow:none !important;';
+            const done = document.createElement('button');
+            done.type = 'button';
+            done.title = 'Add to chat (Enter) · Send now (Shift+Enter)';
+            done.textContent = '\u2713';
+            done.style.cssText = 'flex:none !important;width:28px !important;height:28px !important;border-radius:14px !important;border:none !important;background:#f2f2f2 !important;color:#111 !important;font:600 14px/28px -apple-system,sans-serif !important;cursor:pointer !important;padding:0 !important;margin:0 !important;';
+            bar.appendChild(input);
+            bar.appendChild(done);
+            document.body.appendChild(bar);
+
+            // Place the bar beside the pin, kept inside the viewport.
+            const barWidth = Math.max(180, Math.min(300, window.innerWidth - 16));
+            bar.style.setProperty('width', barWidth + 'px', 'important');
+            const left = Math.max(8, Math.min(clientX + 16, window.innerWidth - barWidth - 8));
+            const top = clientY + 56 > window.innerHeight ? Math.max(8, clientY - 52) : clientY - 4;
+            bar.style.setProperty('left', left + 'px', 'important');
+            bar.style.setProperty('top', top + 'px', 'important');
+
+            annotating = { bar: bar, pin: pin };
+            console.log('GREP_TEXT_EDIT_START:');
+            setTimeout(function () { input.focus(); }, 0);
+
+            function submit(deliver) {
+              const comment = input.value.trim();
+              closeAnnotationBar(true);
+              window.__grepAnnotationCount = n;
+              const data = Object.assign({}, context, { type: 'annotation', comment: comment, deliver: deliver, pin: n });
+              console.log('GREP_INSPECTOR:' + JSON.stringify(data));
+              if (deliver === 'send') finishInspector();
+            }
+
+            input.addEventListener('keydown', function (evt) {
+              evt.stopPropagation();
+              if (evt.key === 'Enter') {
+                evt.preventDefault();
+                submit(evt.shiftKey ? 'send' : 'attach');
+              } else if (evt.key === 'Escape') {
+                evt.preventDefault();
+                closeAnnotationBar(false);
+              }
+            }, true);
+            ['keyup', 'keypress'].forEach(function (type) {
+              input.addEventListener(type, function (evt) { evt.stopPropagation(); }, true);
+            });
+            done.addEventListener('click', function (evt) {
+              evt.preventDefault();
+              evt.stopPropagation();
+              submit(evt.shiftKey ? 'send' : 'attach');
+            });
+          }
+
+          function finishInspector() {
+            if (window.__grepInspectorFinish === finishInspector) window.__grepInspectorFinish = null;
+            closeAnnotationBar(false);
+            document.body.style.cursor = '';
+            overlay.remove();
+            tooltip.remove();
+            clearTextHighlight();
+            document.removeEventListener('mouseover', handleMove);
+            document.removeEventListener('click', handleClick, true);
+          }
+
           function handleMove(e) {
+            if (annotating || isOurUi(e.target)) return;
             if (!e.target || e.target === document.body || e.target === document.documentElement) return;
 
-            // First, check if we're over a text node
-            const textNode = getTextNodeAtPoint(e.clientX, e.clientY);
+            // Option+hover targets a text node (Option+click edits it in place);
+            // a plain click annotates the element.
+            const textNode = e.altKey ? getTextNodeAtPoint(e.clientX, e.clientY) : null;
 
             if (textNode) {
               // Hovering over text node - show yellow highlight
@@ -1259,10 +1378,21 @@ ${data.textContent ? `**Text Content:** "${data.textContent.slice(0, 100)}${data
           }
 
           function handleClick(e) {
+            // Clicks inside the comment bar belong to it.
+            if (isOurUi(e.target)) return;
             e.preventDefault();
             e.stopPropagation();
+            // A click elsewhere while commenting just dismisses the bar.
+            if (annotating) {
+              closeAnnotationBar(false);
+              return;
+            }
 
-            // Check if we clicked on a text node
+            // Option+click on text edits it in place; any other click annotates.
+            if (hoveredTextNode && !e.altKey) {
+              clearTextHighlight();
+              hoveredTextNode = null;
+            }
             if (hoveredTextNode) {
               console.log('[GREP] Text node clicked:', hoveredTextNode.text);
 
@@ -1411,8 +1541,9 @@ ${data.textContent ? `**Text Content:** "${data.textContent.slice(0, 100)}${data
                 },
               };
 
-              // Send via console.log which will be caught by console-message event
-              console.log('GREP_INSPECTOR:' + JSON.stringify(context));
+              // Ask for a comment; the bar delivers the annotation (inspector stays on).
+              openAnnotationBar(el, context, e.clientX, e.clientY);
+              return;
             }
 
             // Cleanup
@@ -1428,6 +1559,7 @@ ${data.textContent ? `**Text Content:** "${data.textContent.slice(0, 100)}${data
 
           document.addEventListener('mouseover', handleMove);
           document.addEventListener('click', handleClick, true);
+          window.__grepInspectorFinish = finishInspector;
 
           console.log('[GREP] Inspector initialized successfully');
         })();
@@ -1437,6 +1569,20 @@ ${data.textContent ? `**Text Content:** "${data.textContent.slice(0, 100)}${data
       console.error('[BrowserPreview] Failed to inject inspector:', error);
     }
   }, [setSelectedElement, setInspectorActive]);
+
+  // Annotations were sent (or removed) from the composer: drop the pins by
+  // turning the inspector off for this browser.
+  useEffect(() => {
+    const onSent = (event: Event) => {
+      const target = (event as CustomEvent<{ sessionId: string }>).detail?.sessionId;
+      if (!target) return;
+      const sessions = useSessionStore.getState().sessions;
+      if (getBrowserPartitionId(target, sessions) !== getBrowserPartitionId(session.id, sessions)) return;
+      if (useUIStore.getState().sessionInspectorActive[session.id]) setInspectorActive(false);
+    };
+    window.addEventListener('grep-annotations-sent', onSent);
+    return () => window.removeEventListener('grep-annotations-sent', onSent);
+  }, [session.id, setInspectorActive]);
 
   // Handle inspector mode - inject when active, cleanup when inactive
   useEffect(() => {
@@ -1455,9 +1601,13 @@ ${data.textContent ? `**Text Content:** "${data.textContent.slice(0, 100)}${data
       // Remove inspector elements from page
       try {
         webview.executeJavaScript(`
+          if (typeof window.__grepInspectorFinish === 'function') window.__grepInspectorFinish();
           document.body.style.cursor = '';
           document.getElementById('grep-inspector')?.remove();
           document.getElementById('grep-inspector-tooltip')?.remove();
+          document.getElementById('grep-annotation-bar')?.remove();
+          document.querySelectorAll('.grep-annotation-pin').forEach((pin) => pin.remove());
+          window.__grepAnnotationCount = 0;
         `).catch(() => {
           // Ignore promise rejection if page not loaded.
         });
@@ -1781,7 +1931,7 @@ ${data.textContent ? `**Text Content:** "${data.textContent.slice(0, 100)}${data
       {isInspectorActive && (
         <div className="h-8 flex items-center justify-center gap-2 text-accent-text text-[12.5px] bg-[rgba(76,154,255,0.13)] border-b border-[rgba(76,154,255,0.35)]">
           <Target size={14} />
-          <span>Click to select · Hold Shift + drag to select region</span>
+          <span>Click to annotate · Enter adds to chat, Shift+Enter sends · ⌥-click edits text · Shift+drag selects a region</span>
           <button
             onClick={cancelInspector}
             className="ml-2 p-0.5 hover:bg-white/10"

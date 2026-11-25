@@ -1,3 +1,4 @@
+import { stripHarnessPreamble } from '../../shared/utils/harness-preamble';
 import { createHash } from 'crypto';
 import path from 'path';
 import type { RemoteProfile, Session, SSHConfig } from '../../shared/types';
@@ -16,7 +17,7 @@ export async function remoteMetadataToSession(profile: RemoteProfile, row: Remot
  const metadata = await findDesktopProjectMetadata({ host: profile.host, username: profile.username, port: profile.port, cwd: row.cwd, remoteHome });
  const nativeProjectName = metadata?.name || row.projectName;
  return {
-  id: remoteSessionId(sshConfig, row), name: row.title.trim() || `${row.harness} ${row.nativeId.slice(0,8)}`,
+  id: remoteSessionId(sshConfig, row), name: stripHarnessPreamble(row.title).trim() || `${row.harness} ${row.nativeId.slice(0,8)}`,
   projectName: nativeProjectName || path.posix.basename(row.cwd) || row.cwd,
   nativeProjectName, nativeProjectPath: metadata?.projectPath || row.projectPath, nativeProjectPinned: metadata?.pinned ?? row.projectPinned,
   repoPath: row.cwd, worktreePath: row.cwd, branch: row.branch, sshConfig,

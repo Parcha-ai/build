@@ -1498,7 +1498,8 @@ class CodexServiceImpl {
     // Only on the first non-Plan turn after a Plan turn. Threads with no record yet
     // (older releases) get it once, then the marker keeps it off.
     const planMarkerKey = `harnessState.${sessionId}.codexLastTurnPlan`;
-    const lastTurnWasPlan = this.sessionStore.get(planMarkerKey) !== false;
+    // Only a turn Build itself ran in Plan mode needs the note; unknown history doesn't.
+    const lastTurnWasPlan = this.sessionStore.get(planMarkerKey) === true;
     this.sessionStore.set(planMarkerKey, permissionMode === 'plan');
     const promptExecutionMode = preparedNativeThread?.resumeThreadId && permissionMode !== 'plan' && lastTurnWasPlan
       ? {
