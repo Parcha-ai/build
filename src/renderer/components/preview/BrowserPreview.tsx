@@ -1,5 +1,5 @@
 import { formatAnnotationContext } from '../../../shared/utils/browser-annotations';
-import { getBrowserPartitionId } from '../../../shared/utils/browser-partition';
+import { getBrowserPartitionId, getBrowserPartitionName } from '../../../shared/utils/browser-partition';
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import {
   ArrowLeft,
@@ -97,7 +97,7 @@ function DocumentIcon({ docType, className }: { docType: string; className?: str
 interface BrowserPreviewProps {
   session: Session;
   isVisible?: boolean; // Controls visibility without unmounting
-  partitionId?: string; // Root conversation session whose cookies/storage are shared
+  partitionId?: string; // Root conversation session whose tabs are grouped together
   browserTabId?: string; // Independent browser-workspace tab identity
   initialBrowserUrl?: string;
   onBrowserUrlChange?: (url: string) => void;
@@ -122,7 +122,7 @@ export default function BrowserPreview({
   const containerRef = useRef<HTMLDivElement>(null);
   const registeredWebContentsIdRef = useRef<number | null>(null);
   const isVisibleRef = useRef(isVisible);
-  const partitionName = `persist:browser-${partitionId || session.id}`;
+  const partitionName = getBrowserPartitionName(partitionId || session.id);
   const updateSession = useSessionStore((s) => s.updateSession);
 
   useEffect(() => {

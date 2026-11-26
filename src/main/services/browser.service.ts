@@ -5,6 +5,7 @@ import * as os from 'os';
 import { cdpProxyService } from './cdp-proxy.service';
 import type { BrowserFillCredentialsResult } from '../../shared/types';
 import type { OnePasswordCredential } from './onepassword.service';
+import { SHARED_BROWSER_PARTITION } from '../../shared/utils/browser-partition';
 import {
   FIELD_COLLECTOR_SOURCE,
   buildFocusFieldSource,
@@ -107,7 +108,7 @@ export class BrowserService {
         console.log('[Browser Service] webContents verified - URL:', wc.getURL?.() || 'unknown');
 
         const hadSessionBrowser = this.hasSessionWebContents(data.sessionId);
-        this.sessionPartitions.set(data.sessionId, data.partitionName || `persist:browser-${data.sessionId}`);
+        this.sessionPartitions.set(data.sessionId, data.partitionName || SHARED_BROWSER_PARTITION);
         this.rememberWebview(data.sessionId, data.webContentsId, wc);
         console.log('[Browser Service] Registration successful. Total registered sessions:', this.getRegisteredSessions().length);
         console.log('[Browser Service] Active sessions with browsers:', this.getRegisteredSessions());
@@ -141,7 +142,7 @@ export class BrowserService {
   }
 
   getPartitionName(sessionId: string): string {
-    return this.sessionPartitions.get(sessionId) || `persist:browser-${sessionId}`;
+    return this.sessionPartitions.get(sessionId) || SHARED_BROWSER_PARTITION;
   }
 
   private pruneSessionWebContents(sessionId: string): number[] {

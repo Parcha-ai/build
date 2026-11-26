@@ -1,3 +1,4 @@
+import { mergeLegacyBrowserPartitions } from './services/browser-partition-merge.service';
 import { app, BrowserWindow, ipcMain, protocol, session, net, Menu, shell, systemPreferences } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -650,9 +651,8 @@ const createWindow = (): void => {
       }
     }
 
-    // Configure the actual per-Build-session guest partition. BrowserPreview
-    // uses persist:browser-<rootSessionId>, so configuring only the legacy
-    // persist:browser session would leave grouped tabs without permissions.
+    // Configure whichever partition the guest uses (the shared persist:browser
+    // for browser tabs, or a panel's own partition).
     webviewContents.session.setPermissionRequestHandler((_requestingContents, _permission, callback) => {
       callback(true);
     });
@@ -1145,6 +1145,12 @@ app.on('ready', async () => {
   // loads so its host preload (<browser-action-list>) is registered.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   require('./services/chrome-extensions.service').chromeExtensionsService.init();
+  // One-time: fold the old per-chat browser cookie jars into the shared one
+  // before any tab loads (and before cleanup can delete an old jar).
+  await Promise.race([
+    mergeLegacyBrowserPartitions().catch((error) => console.warn('[Main] Browser cookie merge failed:', error)),
+    new Promise((resolve) => setTimeout(resolve, 15_000)),
+  ]);
   createWindow();
   scheduleBrowserPartitionCleanup();
 

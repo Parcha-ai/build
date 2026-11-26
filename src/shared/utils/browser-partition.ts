@@ -1,9 +1,8 @@
 import type { Session } from '../types';
 
 /**
- * Browser tabs in one conversation-fork family share the root session's
- * persistent Electron partition. Using the existing root partition preserves
- * logins from before family sharing was introduced.
+ * Browser tabs in one conversation-fork family are grouped under the root
+ * session's id (tab strip, active tab).
  */
 export function getBrowserPartitionId(sessionId: string, sessions: Session[]): string {
   let currentId = sessionId;
@@ -20,6 +19,14 @@ export function getBrowserPartitionId(sessionId: string, sessions: Session[]): s
   return currentId;
 }
 
-export function getBrowserPartitionName(partitionId: string): string {
-  return `persist:browser-${partitionId}`;
+/**
+ * Every in-app browser tab shares ONE cookie jar, so signing in once works in
+ * every chat. The partition id above still groups tabs per conversation family;
+ * it no longer selects storage. Logins from the old per-chat partitions
+ * (persist:browser-<id>) are merged in once by browser-partition-merge.service.
+ */
+export const SHARED_BROWSER_PARTITION = 'persist:browser';
+
+export function getBrowserPartitionName(_partitionId?: string): string {
+  return SHARED_BROWSER_PARTITION;
 }

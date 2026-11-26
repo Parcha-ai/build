@@ -18,6 +18,9 @@
  * last turn answered the Captain is never reported as stalled: it is parked on
  * the Captain or AJ, and re-waking the Captain only buys a repeat question.
  *
+ * Only the process holding the Captain lease (captain-lease.service) wakes
+ * Captains, so a dev build next to the installed app never doubles them.
+ *
  * Delivery reuses the agent bus's renderer path (CAPTAIN_DELIVER), so the turn
  * queues behind a running Captain turn like any message; without a window it
  * falls back to the main-process queue.
@@ -42,6 +45,7 @@ import { isSessionArchived } from '../../shared/utils/session-archive';
 import { captainService } from './captain.service';
 import { localAgentBusTransport } from './agent-bus.service';
 import { workspaceRegistry } from './workspace-registry.service';
+import { mayDriveCaptain } from './captain-lease.service';
 
 const HOUR_MS = 60 * 60_000;
 
@@ -76,6 +80,7 @@ class CaptainWatchService {
     try {
       for (const project of workspaceRegistry.snapshot().projects) {
         if (project.hidden || !project.captainSessionId || project.captainWatchesCrew === false) continue;
+        if (!mayDriveCaptain(project.id)) continue;
         const captain = captainService.getSession(project.captainSessionId);
         if (!captain || !isCaptainSession(captain) || isSessionArchived(captain)) continue;
         try {
@@ -121,6 +126,7 @@ class CaptainWatchService {
       if (!session || isCaptainSession(session) || isSessionArchived(session)) return;
       const project = captainService.projectOfSession(sessionId);
       if (!project?.captainSessionId || project.captainWatchesCrew === false) return;
+      if (!mayDriveCaptain(project.id)) return;
       const captain = captainService.getSession(project.captainSessionId);
       if (!captain || !isCaptainSession(captain) || isSessionArchived(captain)) return;
       const captainId = captain.id;
@@ -165,6 +171,7 @@ class CaptainWatchService {
 
     const project = workspaceRegistry.getProject(batch.projectId);
     if (!project || project.captainWatchesCrew === false || project.captainSessionId !== captainId) return;
+    if (!mayDriveCaptain(project.id)) return;
     const events = mergeCrewEvents(batch.events);
     await Promise.all(events.map(async (event) => {
       event.lastReply = await captainService.lastAssistantText(event.sessionId).catch(() => undefined);
