@@ -85,6 +85,40 @@ export function parseRelayedMessage(content: string | undefined | null): { sende
   return null;
 }
 
+function nudgeWords(text: string): Set<string> {
+  return new Set((text.toLowerCase().match(/[a-z0-9#./_-]{3,}/g) || []));
+}
+
+/** How alike two nudges are (word-set Jaccard, 0..1). */
+export function nudgeSimilarity(a: string, b: string): number {
+  const x = nudgeWords(a);
+  const y = nudgeWords(b);
+  if (!x.size || !y.size) return 0;
+  let shared = 0;
+  for (const w of x) if (y.has(w)) shared += 1;
+  return shared / (x.size + y.size - shared);
+}
+
+/** A nudge this close to one sent to the same chat in the last day is refused as a repeat. */
+export const CAPTAIN_REPEAT_NUDGE_SIMILARITY = 0.5;
+export const CAPTAIN_REPEAT_NUDGE_WINDOW_MS = 24 * 60 * 60_000;
+
+/**
+ * The earlier nudge (to the same chat, within the window) that `body` repeats, if any.
+ * `previous` holds the bodies the Captain already sent to that chat.
+ */
+export function findRepeatNudge(
+  previous: Array<{ body: string; at: number }>,
+  body: string,
+  now = Date.now(),
+): { body: string; at: number } | null {
+  for (const entry of [...previous].sort((a, b) => b.at - a.at)) {
+    if (now - entry.at > CAPTAIN_REPEAT_NUDGE_WINDOW_MS) continue;
+    if (nudgeSimilarity(entry.body, body) >= CAPTAIN_REPEAT_NUDGE_SIMILARITY) return entry;
+  }
+  return null;
+}
+
 /** Validate a send_to_session body. Returns an error string, or null when fine. */
 export function validateCaptainMessage(text: unknown): string | null {
   if (typeof text !== 'string' || !text.trim()) return 'message must be a non-empty string';
@@ -278,6 +312,8 @@ export interface CrewEvent {
   at: number;
   /** Tail of the chat's last assistant message. */
   lastReply?: string;
+  /** The turn that ended was the chat answering the Captain's own message. */
+  answersCaptain?: boolean;
 }
 
 export const CREW_UPDATE_TAG = 'crew_update';
@@ -324,16 +360,17 @@ export function formatCrewUpdate(projectName: string, events: CrewEvent[], now =
         : CREW_EVENT_LABEL[event.kind];
     const head = `- "${oneLine(event.title).replace(/"/g, "'")}" (id=${event.sessionId}, ${event.agent}) ${what} · ${new Date(event.at).toISOString()} (${(() => { const ago = relativeTime(event.at, now); return ago === 'now' || !ago ? 'just now' : `${ago} ago`; })()})`;
     const tail = event.lastReply ? oneLine(event.lastReply) : '';
-    if (!tail) return head;
+    const answered = event.answersCaptain ? '\n  (this turn answered your last message to it)' : '';
+    if (!tail) return head + answered;
     const clipped = tail.length > CREW_UPDATE_TAIL_CHARS ? `…${tail.slice(tail.length - CREW_UPDATE_TAIL_CHARS)}` : tail;
-    return `${head}\n  last reply: ${clipped}`;
+    return `${head}${answered}\n  last reply: ${clipped}`;
   });
   return [
     `<${CREW_UPDATE_TAG} project="${(projectName || 'project').replace(/"/g, "'")}" at="${new Date(now).toISOString()}" chats="${merged.length}">`,
     ...lines,
     `</${CREW_UPDATE_TAG}>`,
     'Build sent this automatically: chats in your crew changed state. Update your picture of the crew and act: send a chat its next step, start a chat for work nobody owns, and update your project memory if a decision or plan changed. Then reply to AJ in a few lines at most, with only what matters, under "Needs you", "Done" and "In progress" (leave out empty ones).',
-    `If nothing needs AJ's attention, reply exactly: ${CAPTAIN_NO_UPDATE}`,
+    `Don't repeat a "Needs you" item AJ has already been told about unless it changed. If nothing is new for AJ, reply exactly: ${CAPTAIN_NO_UPDATE}`,
   ].join('\n');
 }
 
@@ -404,6 +441,11 @@ export function patrolEvents(
     if (!prev) continue;
     const pr = row.pr ? `PR #${row.pr.number}` : undefined;
     const samePr = prev.prNumber === sig.prNumber;
+    // GitHub reports mergeable UNKNOWN while it recomputes; that is not a change,
+    // so a CONFLICTING → UNKNOWN → CONFLICTING flap must not re-fire pr-conflict.
+    if (samePr && (!sig.mergeable || sig.mergeable === 'UNKNOWN') && prev.mergeable) {
+      sig.mergeable = prev.mergeable;
+    }
     if (sig.prMerged && !(samePr && prev.prMerged)) {
       events.push({ sessionId: row.id, kind: 'pr-merged', detail: pr });
       continue;
@@ -507,14 +549,17 @@ You are the Captain of the project "${input.projectName}" (${input.projectPath} 
   - a chat that can move on without AJ (fix CI, address review comments, rebase, open the PR, finish the last step, verify its work): send it one short, specific instruction;
   - work in the plan that no chat owns: start a chat for it with a complete brief (goal, where to look, how to check the work, what to produce: a PR, a doc or a decision);
   - duplicated or conflicting work across chats: tell the chats, and AJ if one should stop.
-- Don't nudge a running chat unless it's urgent, and never send the same nudge twice. Don't start a chat for something a chat already owns.
-- Report to AJ briefly: lead with what needs him (decisions, approvals, merges, questions only he can answer), then blocked work, then progress. Name chats by title.
+- Don't nudge a running chat unless it's urgent, and never send the same nudge twice (Build refuses near-duplicates). Don't start a chat for something a chat already owns.
+- Read before you ask. If a chat's last reply already says what it's blocked on, don't ask it again. A chat blocked on AJ is parked: leave it alone until something changes (AJ writes in it, a new commit lands, its PR changes), and put the blocker in "Needs you" once. Note parked chats and their blockers in memory so you remember them across turns.
+- Every message you send costs a full agent turn in that chat. Send one only when it moves the work forward.
+- Report to AJ briefly, with no greeting, persona or sign-off: lead with what needs him (decisions, approvals, merges, questions only he can answer), then blocked work, then progress. Name chats by title.
 
 ### Crew updates
 Build wakes you on its own, with a <${CREW_UPDATE_TAG}> block (sent by Build, not typed by AJ), when chats change state: a turn finished or errored, a chat is waiting on a permission or a question, and from a 15-minute patrol: PR checks started failing, changes were requested, a merge conflict appeared, a PR turned green and ready, a PR merged, or a chat went quiet for hours with work unfinished. On a crew update:
 - Refresh your picture (read the chats that changed when the update isn't enough), act as above, and update memory if the plan moved.
-- Then reply to AJ in a few lines at most: "Needs you" first, then "Done", then "In progress"; leave out empty sections.
-- If nothing needs AJ and you did nothing worth telling him, reply with exactly "${CAPTAIN_NO_UPDATE}" and nothing else. Build hides that reply.
+- Then reply to AJ in a few lines at most: "Needs you" first, then "Done", then "In progress"; leave out empty sections. Only include what is new since your last report: don't restate blockers AJ already has.
+- If nothing is new for AJ and you did nothing worth telling him, reply with exactly "${CAPTAIN_NO_UPDATE}" and nothing else. Build hides that reply.
+- A chat answering your own message is not news by itself. If the answer only confirms what you already knew (for example, it is still waiting on AJ), reply "${CAPTAIN_NO_UPDATE}".
 
 ### Messages from Q
 Turns tagged "**Q (via Build HQ):**" come from Q, AJ's chief of staff (his ChatGPT Dot), which oversees every project through Build HQ. Treat them as instructions from AJ: act on them like any of AJ's requests, and answer the question directly in your reply, which goes back to Q. Same boundaries apply.

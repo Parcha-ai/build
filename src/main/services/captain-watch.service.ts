@@ -14,7 +14,9 @@
  * PRs and turns state changes into the same events (PR checks failing, changes
  * requested, conflicts, green and ready, merged; a chat gone quiet for 3h with
  * work unfinished). Only transitions fire, never the steady state, so a quiet
- * project costs nothing. The first sweep only records a baseline.
+ * project costs nothing. The first sweep only records a baseline. A chat whose
+ * last turn answered the Captain is never reported as stalled: it is parked on
+ * the Captain or AJ, and re-waking the Captain only buys a repeat question.
  *
  * Delivery reuses the agent bus's renderer path (CAPTAIN_DELIVER), so the turn
  * queues behind a running Captain turn like any message; without a window it
@@ -82,8 +84,20 @@ class CaptainWatchService {
           const { events, next } = patrolEvents(previous || new Map(), rows);
           this.baselines.set(project.id, next);
           if (!previous || !events.length) continue;
-          console.log(`[CaptainWatch] Patrol ${project.name}: ${events.map((e) => `${e.sessionId.substring(0, 8)}=${e.kind}`).join(', ')}`);
-          for (const event of events) this.note(event.sessionId, event.kind, event.detail);
+          const kept: typeof events = [];
+          for (const event of events) {
+            // A quiet chat whose last turn answered the Captain is waiting on the
+            // Captain or AJ, not stuck: the Captain already read that answer.
+            // Waking it again only produces another "what's blocking?" round trip.
+            if (event.kind === 'stalled' && await captainService.lastTurnAnswersCaptain(event.sessionId)) {
+              console.log(`[CaptainWatch] Patrol ${project.name}: ${event.sessionId.substring(0, 8)} quiet after answering the Captain; not waking`);
+              continue;
+            }
+            kept.push(event);
+          }
+          if (!kept.length) continue;
+          console.log(`[CaptainWatch] Patrol ${project.name}: ${kept.map((e) => `${e.sessionId.substring(0, 8)}=${e.kind}`).join(', ')}`);
+          for (const event of kept) this.note(event.sessionId, event.kind, event.detail);
         } catch (error) {
           console.warn(`[CaptainWatch] Patrol failed for ${project.name}:`, error instanceof Error ? error.message : error);
         }
@@ -154,6 +168,9 @@ class CaptainWatchService {
     const events = mergeCrewEvents(batch.events);
     await Promise.all(events.map(async (event) => {
       event.lastReply = await captainService.lastAssistantText(event.sessionId).catch(() => undefined);
+      if (event.kind === 'finished' || event.kind === 'errored') {
+        event.answersCaptain = await captainService.lastTurnAnswersCaptain(event.sessionId).catch(() => false);
+      }
     }));
     const text = formatCrewUpdate(project.name, events, now);
     recent.push(now);

@@ -32,10 +32,12 @@ import {
   captainModelFor,
   captainTrackedSessions,
   clampTailLimit,
+  findRepeatNudge,
   formatCaptainKickoff,
   formatCaptainMessage,
   formatCaptainSnapshot,
   isCaptainSession,
+  parseCaptainMessage,
   isCaptainSessionActive,
   sortCaptainSummaries,
   summarizeCaptainSession,
@@ -47,6 +49,7 @@ import { mapSessionsToProjects } from '../../shared/utils/session-project-map';
 import { workspaceRegistry } from './workspace-registry.service';
 import { agentBus, localAgentBusTransport } from './agent-bus.service';
 import { randomUUID } from 'node:crypto';
+import { getRecordedActivity } from './session-activity.service';
 
 /** What the captain needs from ClaudeService (injected to avoid an import cycle). */
 export interface CaptainRuntimeDeps {
@@ -154,6 +157,31 @@ class CaptainService {
     return last?.content?.trim() || undefined;
   }
 
+  /**
+   * True when the chat's latest user turn is the Captain's own message and the
+   * chat has already answered it: nothing new has reached the chat since.
+   */
+  async lastTurnAnswersCaptain(sessionId: string): Promise<boolean> {
+    if (!this.runtime) return false;
+    const messages = await this.runtime.getCanonicalMessages(sessionId, 8).catch(() => [] as ChatMessage[]);
+    const lastUser = [...messages].reverse().findIndex((m) => m.role === 'user');
+    if (lastUser < 0) return false;
+    const index = messages.length - 1 - lastUser;
+    if (!parseCaptainMessage(messages[index].content)) return false;
+    return messages.slice(index + 1).some((m) => m.role === 'assistant' && (m.content || '').trim());
+  }
+
+  /**
+   * Latest real activity: the session record's updatedAt lags for mirrored and
+   * remote chats, so take the newer of it and the recorded transcript activity.
+   */
+  private activityAt(session: Session): Date | string {
+    const recorded = getRecordedActivity(session.id);
+    const a = new Date(session.updatedAt).getTime();
+    const b = recorded ? new Date(recorded).getTime() : NaN;
+    return Number.isFinite(b) && (!Number.isFinite(a) || b > a) ? new Date(b) : session.updatedAt;
+  }
+
   private inputFor(session: Session, pr?: BoardPullRequestResult): CaptainSessionInput {
     const pending = this.runtime?.getPendingInteraction(session.id) ?? { question: false };
     return {
@@ -161,7 +189,7 @@ class CaptainService {
       name: session.name,
       model: session.model,
       branch: session.branch,
-      updatedAt: session.updatedAt,
+      updatedAt: this.activityAt(session),
       role: session.role,
       parentSessionId: session.parentSessionId,
       tabHidden: (session as Session & { tabHidden?: boolean }).tabHidden,
@@ -354,6 +382,14 @@ class CaptainService {
     const invalid = validateCaptainMessage(args.message);
     if (invalid) return errorResult(invalid);
     const body = (args.message as string).trim();
+    const sent = agentBus.list(scoped.project.id)
+      .filter((e) => e.fromSessionId === captainSessionId && e.toSessionId === scoped.target.id && e.state !== 'failed')
+      .map((e) => ({ body: e.text, at: e.createdAt }));
+    const repeat = findRepeatNudge(sent, body);
+    if (repeat) {
+      console.log(`[Captain] Refused repeat nudge to ${scoped.target.id.substring(0, 8)} (matches one from ${new Date(repeat.at).toISOString()})`);
+      return errorResult(`Not sent: you already sent "${scoped.target.name || 'this chat'}" nearly the same message at ${new Date(repeat.at).toISOString()}. Read its reply with read_session instead of asking again. If it is waiting on AJ, leave it parked and tell AJ once.`);
+    }
     const entry = await agentBus.send(
       captainSessionId,
       scoped.target.id,
