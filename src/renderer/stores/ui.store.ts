@@ -1,7 +1,14 @@
 import { create } from 'zustand';
 
-// Split ratio: 'equal' = 50/50, 'main-focus' = 2/3 main, 'side-focus' = 2/3 side panel
-type SplitRatio = 'equal' | 'main-focus' | 'side-focus';
+// Split ratio: 'chat-quarter' (default) = 1/4 chat, 3/4 side panel; 'equal' = 50/50;
+// 'main-focus' = 2/3 chat; 'side-focus' = 2/3 side panel.
+type SplitRatio = 'chat-quarter' | 'equal' | 'main-focus' | 'side-focus';
+// Before v0.5.112 dragging the divider measured a box-less wrapper (width 0), so every
+// drag saved 20% or 80%. Those saved splits are noise: drop them once.
+const PANEL_SPLIT_RESET_KEY = 'grep-panel-split-reset-v2';
+const resetLegacyPanelSplits = (() => {
+  try { return localStorage.getItem(PANEL_SPLIT_RESET_KEY) !== '1'; } catch { return false; }
+})();
 
 // Browser viewport mode: 'desktop' = full width, 'mobile' = 375px width (iPhone)
 type ViewportMode = 'desktop' | 'mobile';
@@ -177,7 +184,7 @@ function defaultSessionPanelState(): SessionPanelState {
     isMarkdownPanelOpen: false,
     isHistoryPanelOpen: false,
     isAnalyticsPanelOpen: false,
-    splitRatio: 'equal',
+    splitRatio: 'chat-quarter',
     panelSplitPercent: null,
     viewportMode: 'desktop',
     mobileBrowserHeight: getPersistedMobileBrowserHeight(),
@@ -188,11 +195,12 @@ function normalizeSessionPanelState(value: unknown): SessionPanelState {
   const defaults = defaultSessionPanelState();
   if (!value || typeof value !== 'object') return defaults;
   const candidate = value as Partial<SessionPanelState>;
-  const splitRatio = candidate.splitRatio === 'main-focus' || candidate.splitRatio === 'side-focus'
+  const splitRatio: SplitRatio = candidate.splitRatio === 'main-focus' || candidate.splitRatio === 'side-focus'
+    || (candidate.splitRatio === 'equal' && !resetLegacyPanelSplits)
     ? candidate.splitRatio
-    : 'equal';
+    : 'chat-quarter';
   const viewportMode = candidate.viewportMode === 'mobile' ? 'mobile' : 'desktop';
-  const panelSplitPercent = typeof candidate.panelSplitPercent === 'number' && Number.isFinite(candidate.panelSplitPercent)
+  const panelSplitPercent = !resetLegacyPanelSplits && typeof candidate.panelSplitPercent === 'number' && Number.isFinite(candidate.panelSplitPercent)
     ? Math.max(20, Math.min(80, candidate.panelSplitPercent))
     : null;
   const mobileBrowserHeight = typeof candidate.mobileBrowserHeight === 'number' && Number.isFinite(candidate.mobileBrowserHeight)
@@ -219,11 +227,16 @@ function normalizeSessionPanelState(value: unknown): SessionPanelState {
 function loadSessionPanelStates(): Record<string, SessionPanelState> {
   try {
     const parsed = JSON.parse(localStorage.getItem(SESSION_PANEL_STATES_KEY) || '{}') as Record<string, unknown>;
-    return Object.fromEntries(
+    const states = Object.fromEntries(
       Object.entries(parsed)
         .filter(([sessionId]) => typeof sessionId === 'string' && sessionId.length > 0)
         .map(([sessionId, value]) => [sessionId, normalizeSessionPanelState(value)]),
     );
+    if (resetLegacyPanelSplits) {
+      persistSessionPanelStates(states);
+      try { localStorage.setItem(PANEL_SPLIT_RESET_KEY, '1'); } catch { /* ignore */ }
+    }
+    return states;
   } catch {
     return {};
   }
@@ -442,7 +455,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   isOnboardingOpen: false,
   hasApiKey: null,
   selectedElement: null,
-  splitRatio: 'equal',
+  splitRatio: 'chat-quarter',
   panelSplitPercent: null,
   viewportMode: 'desktop',
   mobileBrowserHeight: getPersistedMobileBrowserHeight(),
@@ -742,7 +755,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   setInspectorActive: (active) => set({ isInspectorActive: active }),
   setSelectedElement: (element) => set({ selectedElement: element }),
   cycleSplitRatio: () => set((state) => {
-    const order: SplitRatio[] = ['equal', 'main-focus', 'side-focus'];
+    const order: SplitRatio[] = ['chat-quarter', 'side-focus', 'equal', 'main-focus'];
     const currentIndex = order.indexOf(state.splitRatio);
     const nextIndex = (currentIndex + 1) % order.length;
     return { splitRatio: order[nextIndex], panelSplitPercent: null };

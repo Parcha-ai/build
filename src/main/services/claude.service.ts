@@ -6630,12 +6630,21 @@ ${bundledPlaybook}`;
           : undefined;
         let codexThreadId = usesNativeCodexThread ? codexService.getThreadId(sessionId) : undefined;
         let shouldBuildCodexContext = true;
+        let catchUpCodexFork = false;
+        // A chat imported from ChatGPT/Codex must keep writing to that thread:
+        // a fresh thread shows up there as a new chat named after this message.
+        const keepsVisibleCodexThread = Boolean(codexThreadId) && codexService.isImportedRemoteThread(sessionId);
 
         if (usesNativeCodexThread) {
-          if (shouldResetNativeHarnessThread('codex', lastHarnessForCodex, pendingHarnessSwitch)) {
+          if (shouldResetNativeHarnessThread('codex', lastHarnessForCodex, pendingHarnessSwitch) && !keepsVisibleCodexThread) {
             console.log(`[Claude Service] ${codexSelectionLabel} selected after ${lastHarnessForCodex}; starting fresh native Codex thread with Build handoff context`);
             codexService.clearThreadId(sessionId);
             codexThreadId = undefined;
+          } else if (shouldResetNativeHarnessThread('codex', lastHarnessForCodex, pendingHarnessSwitch)) {
+            console.log(`[Claude Service] ${codexSelectionLabel} selected after ${lastHarnessForCodex}; keeping ChatGPT thread ${codexThreadId} and sending Build handoff context`);
+          } else if (codexThreadId && codexService.needsForkCatchUp(sessionId)) {
+            console.log(`[Claude Service] ${codexSelectionLabel} resuming ChatGPT thread ${codexThreadId} with the work an old fork did`);
+            catchUpCodexFork = true;
           } else if (codexThreadId) {
             console.log(`[Claude Service] ${codexSelectionLabel} resuming native thread ${codexThreadId} for session ${sessionId.substring(0, 8)}`);
             shouldBuildCodexContext = false;
@@ -6646,9 +6655,11 @@ ${bundledPlaybook}`;
 
         let conversationContext = '';
         if (shouldBuildCodexContext) {
-          const includeCurrentCodexHistory = !codexThreadId;
+          const includeCurrentCodexHistory = !codexThreadId || catchUpCodexFork;
           if (includeCurrentCodexHistory) {
-            console.log('[Claude Service] Codex context includes current harness history because no native Codex thread is available');
+            console.log(catchUpCodexFork
+              ? '[Claude Service] Codex context includes current harness history to catch the ChatGPT thread up on its old fork'
+              : '[Claude Service] Codex context includes current harness history because no native Codex thread is available');
           }
           try {
             conversationContext = await this.buildUnifiedContextForHarness(

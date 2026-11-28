@@ -10,6 +10,7 @@ import { getFirstVisibleTabSession, getSidebarChatDisplayName } from '../../util
 import type { Session } from '../../../shared/types';
 import type { Machine, Project, WorkspaceSnapshot } from '../../../shared/types/workspace';
 import { groupSessionsByProject } from '../../utils/project-grouping';
+import { sidebarActivityMs } from '../../../shared/utils/session-project-map';
 import {
   useWorkspaceStore,
   mapSessionsToProjects,
@@ -48,10 +49,7 @@ function writeCollapseState(state: Record<string, boolean>) {
   }
 }
 
-const sessionTime = (s: Session) => {
-  const t = new Date(s.updatedAt).getTime();
-  return Number.isFinite(t) ? t : 0;
-};
+const sessionTime = (s: Session) => sidebarActivityMs(s);
 const sessionCreated = (s: Session) => {
   const t = new Date(s.createdAt).getTime();
   return Number.isFinite(t) ? t : 0;
@@ -178,10 +176,16 @@ export default function SessionList() {
     return sessions.filter((s) => !isSessionArchived(s) || rootId(s) === activeRoot);
   }, [sessions, activeSessionId]);
 
-  const mapping = useMemo(
-    () => mapSessionsToProjects(listedSessions.filter(s => !s.isStarred), snapshot),
-    [listedSessions, snapshot],
-  );
+  const mapping = useMemo(() => {
+    const result = mapSessionsToProjects(listedSessions.filter(s => !s.isStarred), snapshot);
+    // "Created" is a fixed order: chats inside projects and standalone chats keep their place.
+    if (sort === 'created') {
+      const byCreated = (a: Session, b: Session) => sessionCreated(b) - sessionCreated(a);
+      for (const list of result.byProject.values()) list.sort(byCreated);
+      result.standalone.sort(byCreated);
+    }
+    return result;
+  }, [listedSessions, snapshot, sort]);
   // projectId → every session id in it (incl. forks + starred), for "Mark all as read".
   const allIdsByProject = useMemo(() => {
     const full = mapSessionsToProjects(sessions, snapshot).projectOf;
@@ -198,7 +202,7 @@ export default function SessionList() {
       if (project.hidden) continue;
       const list = mapping.byProject.get(project.id) || [];
       const lastActivity = Math.max(
-        list.length ? sessionTime(list[0]) : 0,
+        list.reduce((latest, session) => Math.max(latest, sessionTime(session)), 0),
         project.lastOpenedAt || 0,
         project.createdAt || 0,
       );

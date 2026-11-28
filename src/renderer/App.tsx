@@ -25,6 +25,7 @@ import { openLinkInAppBrowser } from './utils/open-link-in-browser';
 import BrowserSessionTab from './components/preview/BrowserSessionTab';
 import BrowserPreviewBoundary from './components/preview/BrowserPreviewBoundary';
 import { TopBarControlsContext, SidebarTopStrip } from './components/layout/topbar';
+import { VoiceLiveIndicator } from './components/layout/VoiceLiveIndicator';
 import { startUnreadTracking } from './stores/unread.store';
 import type { BrowserChatInsertPayload } from '../shared/types';
 
@@ -616,6 +617,7 @@ function ElectronApp() {
 
   const topBarControls = (
     <div className="flex flex-shrink-0 items-center gap-3">
+        <VoiceLiveIndicator />
         {/* Panel toggles — ONE segmented group */}
         <div
           className="titlebar-no-drag flex items-center gap-0.5 p-[3px] rounded-[11px] bg-[#181818] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]"

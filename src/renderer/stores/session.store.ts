@@ -1887,14 +1887,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
     // 1. Synchronous state update FIRST (instant UI response)
     set((state) => {
-      // Update the session's updatedAt timestamp when it becomes active
-      const updatedSessions = sessionId
-        ? state.sessions.map(session =>
-            session.id === sessionId
-              ? { ...session, updatedAt: new Date() }
-              : session
-          )
-        : state.sessions;
+      // Opening a chat is not activity: don't touch updatedAt, or the sidebar reorders on every click.
+      const updatedSessions = state.sessions;
 
       // Restore the session's model + permission mode from persisted session data
       const session = sessionId ? state.sessions.find(s => s.id === sessionId) : null;
@@ -1971,7 +1965,6 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     if (hasElectronAPI && sessionId) {
       // 2. Fire-and-forget IPC operations (non-blocking, parallel)
       window.electronAPI.dev.setActiveSession(sessionId);
-      window.electronAPI.sessions.update(sessionId, { updatedAt: new Date() });
 
       const session = get().sessions.find(s => s.id === sessionId);
 
@@ -3183,7 +3176,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     set((state) => ({
       sessions: state.sessions.map(session =>
         session.id === sessionId
-          ? { ...session, updatedAt: now }
+          ? { ...session, updatedAt: now, lastActivityAt: now.toISOString() }
           : session
       ),
       sessionActivity: { ...state.sessionActivity, [sessionId]: 'idle' },

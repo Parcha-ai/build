@@ -671,7 +671,7 @@ async function createRealtimeSession() {
         input: {
           noise_reduction: { type: 'near_field' },
           transcription: {
-            model: 'gpt-4o-mini-transcribe',
+            model: 'gpt-realtime-whisper',
             language: config.language || 'en',
           },
           turn_detection: {

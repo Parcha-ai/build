@@ -3,6 +3,7 @@ import Store from 'electron-store';
 import { EMBEDDED_KEYS } from '../../shared/config/embedded-keys';
 import {
   OPENAI_REALTIME_MODEL,
+  OPENAI_REALTIME_TRANSCRIPTION_MODEL,
   OPENAI_VOICES,
   type OpenAIVoice,
   type RealtimeReasoningEffort,
@@ -379,7 +380,7 @@ export interface RealtimeClientSecretRequestBody {
     audio: {
       input: {
         noise_reduction: { type: 'near_field' };
-        transcription: { model: 'gpt-4o-mini-transcribe'; language?: string };
+        transcription: { model: typeof OPENAI_REALTIME_TRANSCRIPTION_MODEL; language?: string };
         turn_detection: {
           type: 'semantic_vad';
           eagerness: 'auto';
@@ -439,7 +440,7 @@ export function buildRealtimeClientSecretRequest(
         input: {
           noise_reduction: { type: 'near_field' },
           transcription: {
-            model: 'gpt-4o-mini-transcribe',
+            model: OPENAI_REALTIME_TRANSCRIPTION_MODEL,
             ...(language ? { language } : {}),
           },
           turn_detection: {

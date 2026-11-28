@@ -54,10 +54,21 @@ export interface SessionProjectMap {
   projectOf: Map<string, string>;
 }
 
-const sessionTime = (s: Session) => {
-  const t = new Date(s.updatedAt).getTime();
+/**
+ * Sidebar order key: real activity (messages, agent work, native thread time).
+ * Never updatedAt: main stamps it on every record edit (open, status, model, rename),
+ * so using it made chats jump around as they were clicked. Without recorded activity,
+ * fall back to createdAt, which never moves.
+ */
+export function sidebarActivityMs(s: Pick<Session, 'lastActivityAt' | 'createdAt'>): number {
+  return toMs(s.lastActivityAt) || toMs(s.createdAt);
+}
+function toMs(value: unknown): number {
+  if (!value) return 0;
+  const t = new Date(value as string).getTime();
   return Number.isFinite(t) ? t : 0;
-};
+}
+const sessionTime = (s: Session) => sidebarActivityMs(s);
 
 /**
  * Map each session to a registry project:

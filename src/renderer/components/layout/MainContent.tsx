@@ -99,6 +99,7 @@ export default function MainContent() {
   const [isMobileBrowserResizing, setIsMobileBrowserResizing] = useState(false);
   const [isSessionSplitDropActive, setIsSessionSplitDropActive] = useState(false);
   const chatSplitAreaRef = React.useRef<HTMLDivElement>(null);
+  const panelRowRef = React.useRef<HTMLDivElement>(null);
   const previousPrimarySessionIdRef = React.useRef<string | null>(null);
 
   // Set default terminal height when panel opens
@@ -341,6 +342,8 @@ export default function MainContent() {
     }
 
     switch (splitRatio) {
+      case 'chat-quarter':
+        return { main: '25%', side: '75%' };
       case 'main-focus':
         return { main: '66.67%', side: '33.33%' };
       case 'side-focus':
@@ -369,7 +372,9 @@ export default function MainContent() {
     e.stopPropagation();
     setIsPanelResizing(true);
 
-    const container = e.currentTarget.parentElement as HTMLElement;
+    // The handle sits in a display:contents wrapper (no box), so measure the panel row itself.
+    const container = panelRowRef.current;
+    if (!container) return;
 
     // Prevent text selection during drag
     document.body.style.userSelect = 'none';
@@ -518,15 +523,17 @@ export default function MainContent() {
     <div className="flex-1 flex flex-col overflow-hidden relative">
       {designOverlay}
       {/* Main panel area */}
-      <div className="flex-1 flex overflow-hidden">
+      <div ref={panelRowRef} className="flex-1 flex overflow-hidden">
         {/* Primary content - chat or setup progress */}
         {/* In mobile browser mode, use flex-grow to take remaining space */}
         <div
-          className="flex flex-col overflow-hidden min-w-0 bg-ink-2 transition-all duration-200"
+          className={`flex flex-col overflow-hidden min-w-0 bg-ink-2 ${isPanelResizing ? '' : 'transition-all duration-200'}`}
           style={{
             flexBasis: hasSidePanel && !isOverviewActive ? flexBasis.main : '100%',
             flexShrink: 1,
             flexGrow: 1,
+            // Keep the chat readable in narrow windows; the side panel gives way instead.
+            minWidth: hasSidePanel && !isOverviewActive ? 'min(360px, 50%)' : 0,
           }}
         >
           {(isFactoryActive || isAgentViewActive || isCommandCenterActive || isSessionSetup) && (
@@ -599,11 +606,15 @@ export default function MainContent() {
           <div className={isOverviewActive ? 'hidden' : 'contents'}>
             {/* Resize handle with split toggle button */}
             <div
-              className={`w-px flex flex-col items-center bg-line hover:w-4 hover:bg-claude-surface-hover transition-all group cursor-col-resize ${
-                isPanelResizing ? 'w-4 bg-accent/40' : ''
+              className={`relative z-20 w-px flex-shrink-0 flex flex-col items-center group cursor-col-resize ${
+                isPanelResizing ? 'bg-accent' : 'bg-line hover:bg-accent/60'
               }`}
               onMouseDown={handlePanelResizeMouseDown}
+              onDoubleClick={() => setPanelSplitPercent(null)}
+              title="Drag to resize · double-click to reset"
             >
+              {/* Wider invisible grab area; the visible divider stays 1px so nothing shifts on hover. */}
+              <div className="absolute inset-y-0 -left-1 -right-1" aria-hidden="true" />
               {/* Viewport toggle button - appears on hover */}
               <button
                 onMouseDown={(e) => e.stopPropagation()}
@@ -612,7 +623,7 @@ export default function MainContent() {
                   setPanelSplitPercent(null); // Reset any custom drag ratio
                   toggleViewportMode();
                 }}
-                className="p-0.5 my-1 hover:bg-[#262626] text-fg-4 hover:text-fg transition-colors opacity-0 group-hover:opacity-100"
+                className="relative z-10 p-0.5 my-1 bg-ink-1 hover:bg-[#262626] text-fg-4 hover:text-fg transition-colors opacity-0 group-hover:opacity-100"
                 title={getViewportTooltip()}
               >
                 {getViewportIcon()}
@@ -628,12 +639,13 @@ export default function MainContent() {
             {/* In mobile mode with only browser panel, use fixed width for mobile device frame */}
             <div
               data-voice-capture-region="side-panel"
-              className="flex overflow-hidden bg-ink-1 transition-all duration-200"
+              className={`flex overflow-hidden bg-ink-1 ${isPanelResizing ? '' : 'transition-all duration-200'}`}
               style={{
                 flexBasis: (viewportMode === 'mobile' && isBrowserPanelOpen && !isGitPanelOpen && !isEditorOpen && !isExtensionsPanelOpen && !isPlanPanelOpen && !isHtmlPanelOpen && !isMarkdownPanelOpen)
                   ? '420px'  // 375px device + padding + border
                   : flexBasis.side,
-                flexShrink: 0,
+                flexShrink: viewportMode === 'mobile' ? 0 : 1,
+                minWidth: 0,
                 flexGrow: 0,
               }}
             >

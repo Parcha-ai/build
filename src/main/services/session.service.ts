@@ -655,6 +655,9 @@ Only return the title, nothing else.`
               this.store.set(`sessions.${id}`, { ...existing, remoteHarness: incoming.remoteHarness, remoteNativeSessionId: incoming.remoteNativeSessionId, nativeProjectName: incoming.nativeProjectName, nativeProjectPath: incoming.nativeProjectPath, nativeProjectPinned: incoming.nativeProjectPinned });
               continue; // Existing Build ownership is authoritative.
             }
+            // Record the native thread time as activity: the stored updatedAt is later
+            // overwritten by any local edit (status, model, rename) and stops being truthful.
+            noteSessionActivity(id, incoming.updatedAt);
             const priorLabels = this.store.get(`remoteDiscoveryLabels.${id}`) as { name?: string; projectName?: string } | undefined;
             const preserveProject = existing?.projectNameManuallySet || (existing?.projectName && priorLabels?.projectName && existing.projectName !== priorLabels.projectName);
             const session = { ...incoming, ...existing, id, name: existing?.manualName || incoming.name, projectName: preserveProject ? existing.projectName : incoming.projectName, remoteImportedProjectName: incoming.projectName, nativeProjectName: incoming.nativeProjectName, nativeProjectPath: incoming.nativeProjectPath, nativeProjectPinned: incoming.nativeProjectPinned, updatedAt: incoming.updatedAt, sshConfig: incoming.sshConfig };
@@ -761,7 +764,11 @@ Only return the title, nothing else.`
     const allSessions = Array.from(sessionMap.values()).map((session) => {
       // updatedAt is only a real activity signal when discovery set it from the native
       // transcript/thread mtime (local Claude discovery, remote discovery mirrors).
-      const nativeUpdatedAt = session.remoteProfileId || nativeActivityIds.has(session.id) ? session.updatedAt : undefined;
+      // Remote mirrors record their thread time as activity on every sync; their stored
+      // updatedAt is only a fallback for mirrors that have never synced since.
+      const nativeUpdatedAt = nativeActivityIds.has(session.id) || (session.remoteProfileId && !recordedActivity[session.id])
+        ? session.updatedAt
+        : undefined;
       const archive = archiveRecords[session.id];
       return {
         ...session,

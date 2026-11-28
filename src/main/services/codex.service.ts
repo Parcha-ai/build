@@ -1,3 +1,10 @@
+import {
+  CODEX_BUSY_RETRY_MS,
+  codexBusyThreadMessage,
+  codexForkName,
+  codexResumeFailureAction,
+  type CodexForkRepair,
+} from '../../shared/utils/codex-resume';
 import { codexManagerConfigArgs } from './native-manager-workers';
 import Store from 'electron-store';
 import { spawn, ChildProcess } from 'child_process';
@@ -251,7 +258,67 @@ class CodexServiceImpl {
     return this.codexBinaryPath;
   }
 
+  /** The ChatGPT/Codex-visible thread of a chat imported from a remote Codex, if any. */
+  private importedRemoteThreadId(sessionId: string): string | undefined {
+    const record = this.sessionStore.get(`sessions.${sessionId}`) as { remoteHarness?: string; remoteNativeSessionId?: string } | undefined;
+    return record?.remoteHarness === 'codex' && record.remoteNativeSessionId ? record.remoteNativeSessionId : undefined;
+  }
+
+  isImportedRemoteThread(sessionId: string): boolean {
+    return Boolean(this.importedRemoteThreadId(sessionId));
+  }
+
+  private forkRepair(sessionId: string): CodexForkRepair | undefined {
+    return this.sessionStore.get(`harnessState.${sessionId}.codexForkRepair`) as CodexForkRepair | undefined;
+  }
+
+  /** True while the chat's ChatGPT thread still lacks the work an old fork did. */
+  needsForkCatchUp(sessionId: string): boolean {
+    const repair = this.forkRepair(sessionId);
+    return Boolean(repair && !repair.caughtUp);
+  }
+
+  private updateForkRepair(sessionId: string, patch: Partial<CodexForkRepair>): void {
+    const repair = this.forkRepair(sessionId);
+    if (repair) this.sessionStore.set(`harnessState.${sessionId}.codexForkRepair`, { ...repair, ...patch });
+  }
+
+  /** Rename a leftover fork after its chat so it is recognisable in ChatGPT/Codex. Best effort. */
+  private async renameLeftoverFork(sessionId: string, connection: { request: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>> }): Promise<void> {
+    const repair = this.forkRepair(sessionId);
+    if (!repair || repair.renamed) return;
+    const record = this.sessionStore.get(`sessions.${sessionId}`) as { name?: string; title?: string } | undefined;
+    const name = codexForkName(record?.name || record?.title);
+    try {
+      await connection.request('thread/name/set', { threadId: repair.forkThreadId, name });
+      this.updateForkRepair(sessionId, { renamed: true });
+      console.log(`[Codex Service] Renamed leftover fork ${repair.forkThreadId} to "${name}"`);
+    } catch (error) {
+      console.warn(`[Codex Service] Could not rename leftover fork ${repair.forkThreadId}:`, error instanceof Error ? error.message : error);
+    }
+  }
+
   getThreadId(sessionId: string): string | undefined {
+    // A chat imported from Codex always writes to the thread AJ sees in
+    // ChatGPT/Codex. Earlier builds forked a fresh thread when resume failed and
+    // then kept writing there, so the ChatGPT thread silently stopped getting the
+    // work and a new chat named after the first message appeared. Point it back.
+    const visible = this.importedRemoteThreadId(sessionId);
+    if (visible) {
+      const current = this.codexThreadIds.get(sessionId)
+        || this.sessionStore.get(`harnessState.${sessionId}.codexThreadId`) as string | undefined;
+      if (current !== visible) {
+        if (current) {
+          console.log(`[Codex Service] Session ${sessionId.substring(0, 8)} was writing to forked thread ${current}; back to its Codex thread ${visible}`);
+          // The ChatGPT thread missed everything done in the fork: catch it up
+          // on the next turn, and rename the fork so it stops posing as a new chat.
+          this.sessionStore.set(`harnessState.${sessionId}.codexForkRepair`, { forkThreadId: current, renamed: false, caughtUp: false } satisfies CodexForkRepair);
+        }
+        this.codexThreadIds.set(sessionId, visible);
+        this.sessionStore.set(`harnessState.${sessionId}.codexThreadId`, visible);
+      }
+      return visible;
+    }
     const cached = this.codexThreadIds.get(sessionId);
     const stored = cached
       || this.sessionStore.get(`harnessState.${sessionId}.codexThreadId`) as string | undefined;
@@ -952,24 +1019,39 @@ class CodexServiceImpl {
         console.log(`[Codex App Server] Reusing warm thread ${threadId}`);
         logStartupStage('warm thread reused');
       } else if (nativeThread?.resumeThreadId) {
-        let threadResponse: Record<string, unknown>;
-        try {
-          threadResponse = await connection.request('thread/resume', {
-            threadId: nativeThread.resumeThreadId,
-            model: codexModel || null,
-            cwd: workingDir,
-            approvalPolicy,
-            ...(nativeThread.developerInstructions
-              ? { developerInstructions: nativeThread.developerInstructions }
-              : {}),
-          });
-          console.log(`[Codex App Server] Resumed thread ${nativeThread.resumeThreadId}`);
-          logStartupStage('thread resumed');
-        } catch (error) {
-          console.warn('[Codex App Server] Native thread resume failed; starting a fresh thread:', error);
-          this.clearThreadId(sessionId);
-          threadResponse = await connection.request('thread/start', threadParams);
-          logStartupStage('new thread started after resume failure');
+        let threadResponse: Record<string, unknown> | undefined;
+        const resumeParams = {
+          threadId: nativeThread.resumeThreadId,
+          model: codexModel || null,
+          cwd: workingDir,
+          approvalPolicy,
+          ...(nativeThread.developerInstructions
+            ? { developerInstructions: nativeThread.developerInstructions }
+            : {}),
+        };
+        for (let attempt = 0; !threadResponse; attempt++) {
+          try {
+            threadResponse = await connection.request('thread/resume', resumeParams);
+            console.log(`[Codex App Server] Resumed thread ${nativeThread.resumeThreadId}`);
+            logStartupStage('thread resumed');
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            const decision = codexResumeFailureAction(message, attempt, Boolean(this.importedRemoteThreadId(sessionId)));
+            if (decision === 'retry') {
+              console.warn(`[Codex App Server] Thread ${nativeThread.resumeThreadId} is busy (${message}); retrying in ${CODEX_BUSY_RETRY_MS / 1000}s`);
+              await new Promise((resolve) => setTimeout(resolve, CODEX_BUSY_RETRY_MS));
+              continue;
+            }
+            if (decision === 'fail') {
+              // Never fork a chat into a new thread: the work would land in a
+              // chat AJ doesn't track, titled after this message.
+              throw new Error(codexBusyThreadMessage(message));
+            }
+            console.warn('[Codex App Server] Native thread no longer exists; starting a fresh thread:', error);
+            this.clearThreadId(sessionId);
+            threadResponse = await connection.request('thread/start', threadParams);
+            logStartupStage('new thread started after resume failure');
+          }
         }
         const thread = threadResponse.thread as Record<string, unknown> | undefined;
         threadId = typeof thread?.id === 'string' ? thread.id : nativeThread.resumeThreadId;
@@ -989,6 +1071,10 @@ class CodexServiceImpl {
         this.rememberDeveloperInstructions(sessionId, threadId);
       }
 
+      if (threadId === this.importedRemoteThreadId(sessionId)) {
+        await this.renameLeftoverFork(sessionId, connection);
+      }
+
       const turnResponse = await connection.request('turn/start', {
         threadId,
         input: this.toAppServerUserInput(prompt, imagePaths),
@@ -1002,6 +1088,9 @@ class CodexServiceImpl {
       const turnId = typeof turn?.id === 'string' ? turn.id : undefined;
       if (!turnId) {
         throw new Error('Codex app-server did not return a turn id');
+      }
+      if (threadId === this.importedRemoteThreadId(sessionId) && this.needsForkCatchUp(sessionId)) {
+        this.updateForkRepair(sessionId, { caughtUp: true });
       }
 
       activeState = canReuse

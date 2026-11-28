@@ -974,3 +974,49 @@ code, pre, kbd, samp {
 [data-radix-popper-content-wrapper] {
   z-index: 50 !important;
 }
+
+/* App-wide voice pill in the top bar: visible on every view while voice runs. */
+.build-voice-live-pill {
+  display: flex;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 9px;
+  border-radius: 9999px;
+  color: rgb(var(--voice-primary));
+  background: rgba(var(--voice-primary), 0.12);
+  box-shadow: inset 0 0 0 1px rgba(var(--voice-primary), 0.35);
+  font-family: 'Geist', system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.build-voice-live-pill:hover:not(:disabled) {
+  background: rgba(var(--voice-primary), 0.2);
+  box-shadow: inset 0 0 0 1px rgba(var(--voice-primary), 0.55);
+}
+
+.build-voice-live-label {
+  color: #EDEDED;
+}
+
+.build-voice-composer-bars.build-voice-live-bars {
+  height: 12px;
+  gap: 2px;
+}
+
+.build-voice-composer-bars.build-voice-live-bars span {
+  height: 12px;
+  background: rgb(var(--voice-primary));
+}
+
+.build-voice-presence.is-user-speaking .build-voice-live-bars span {
+  animation: build-voice-orb-level 420ms ease-in-out infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .build-voice-live-bars span { animation: none !important; }
+}
