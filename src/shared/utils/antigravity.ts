@@ -193,7 +193,9 @@ export function buildAgyArgs(options: AgyArgsOptions): string[] {
   const args = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
   if (options.modelSlug) args.push('--model', options.modelSlug);
   if (options.conversationId) args.push('--conversation', options.conversationId);
-  if (options.effort && AGY_EFFORTS.has(options.effort)) args.push('--effort', options.effort);
+  // agy rejects --effort next to any --model ("--model X conflicts with --effort=Y"):
+  // the model slug already fixes the effort. Effort only applies to agy's default model.
+  if (!options.modelSlug && options.effort && AGY_EFFORTS.has(options.effort)) args.push('--effort', options.effort);
   if (options.permissions.skipPermissions) args.push('--dangerously-skip-permissions');
   else if (options.permissions.mode) args.push('--mode', options.permissions.mode);
   return args;

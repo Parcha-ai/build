@@ -47,6 +47,8 @@ export interface AntigravityStreamEvent {
     result?: string;
   };
   error?: string;
+  /** agy itself ended the turn (its own error result, or exited with a code): nothing to reattach to. */
+  terminalFailure?: boolean;
   systemInfo?: { tools: string[]; model: string };
   usage?: {
     inputTokens?: number;
@@ -364,11 +366,16 @@ class AntigravityService {
         for (const event of translator.translate(parsed)) {
           if (translator.conversationId) this.rememberConversationId(sessionId, translator.conversationId);
           if (event.type === 'error' && (authRequired || isAgyAuthRequiredOutput(event.error))) {
-            yield { type: 'error', error: AUTH_HINT };
+            yield { type: 'error', error: AUTH_HINT, terminalFailure: true };
+            return;
+          }
+          if (event.type === 'error') {
+            console.warn(`[Antigravity Service] agy reported an error: ${event.error}`);
+            yield { ...this.toStreamEvent(event), terminalFailure: true };
             return;
           }
           yield this.toStreamEvent(event);
-          if (event.type === 'message_complete' || event.type === 'error') return;
+          if (event.type === 'message_complete') return;
         }
       }
     } finally {
@@ -379,7 +386,7 @@ class AntigravityService {
 
     const exitCode = await exitPromise;
     if (authRequired) {
-      yield { type: 'error', error: AUTH_HINT };
+      yield { type: 'error', error: AUTH_HINT, terminalFailure: true };
       return;
     }
     if (!translator.isFinished) {
@@ -388,6 +395,8 @@ class AntigravityService {
         yield {
           type: 'error',
           error: stderrTail || lastDiagnostic || `Antigravity exited before finishing the turn (exit code ${exitCode ?? 'unknown'}).`,
+          // A known exit code means agy is gone; unknown (transport drop) may still be running remotely.
+          terminalFailure: exitCode !== null && exitCode !== undefined,
         };
         return;
       }
