@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { APP_NAME } from '../../shared/constants/brand';
 
 export interface BundledEightyTwentyPlaybook {
   skillFile: string;
@@ -21,7 +22,7 @@ export class EightyTwentyService {
 
   buildSystemContext(skillFile: string, skillContent: string): string {
     return `<build_80_20_playbook source="${skillFile}">
-The application has selected Build's bundled 80/20 planning skill. Follow this embedded playbook exactly. Do not search for, install, or invoke a project or user skill with the same name.
+The application has selected ${APP_NAME}'s bundled 80/20 planning skill. Follow this embedded playbook exactly. Do not search for, install, or invoke a project or user skill with the same name.
 
 ${skillContent.trim()}
 </build_80_20_playbook>`;

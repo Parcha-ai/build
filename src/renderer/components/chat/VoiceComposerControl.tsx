@@ -10,6 +10,7 @@ import {
 } from '../../../shared/types/audio';
 import { APP_VOICE_SESSION_ID } from '../../utils/voice-session-directory';
 import type { RemoteVoiceDeploymentStatus } from '../../../shared/types/realtime-voice';
+import { APP_NAME, APP_SHORT_NAME } from '../../../shared/constants/brand';
 
 interface VoiceComposerControlProps {
   active: boolean;
@@ -61,14 +62,14 @@ const VoiceComposerPresence: React.FC<VoiceComposerPresenceProps> = ({
   const presenceLabel = isConnecting
     ? 'Connecting…'
     : isSpeaking
-      ? 'Build is speaking'
+      ? `${APP_SHORT_NAME} is speaking`
       : isUserSpeaking
         ? 'Listening to you'
         : 'Listening';
   const presenceDetail = activeError
     || (isSpeaking ? agentResponse : '')
     || (isUserSpeaking ? transcript : '')
-    || 'Ask about this tab or any active Build session.';
+    || `Ask about this tab or any active ${APP_NAME} session.`;
   const barScales = useMemo(() => {
     const level = Math.max(0.22, Math.min(1, audioLevel * 3.2));
     return BAR_SHAPES.map((shape) => Math.max(0.18, Math.min(1, level * shape)));
@@ -104,7 +105,7 @@ const VoiceComposerPresence: React.FC<VoiceComposerPresenceProps> = ({
 
       <label
         className="build-voice-composer-picker"
-        title="Change realtime voice. Moneypenny keeps Marin's timbre with Build's modern British secret-agent speaking style."
+        title={`Change realtime voice. Moneypenny keeps Marin's timbre with ${APP_SHORT_NAME}'s modern British secret-agent speaking style.`}
       >
         <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
         <select
@@ -170,7 +171,7 @@ export const VoiceComposerControl = forwardRef<VoiceComposerControlHandle, Voice
         ? 'Connecting to OpenAI Realtime…'
         : isConnected
           ? 'Voice is on — click to disconnect'
-          : 'Talk to Build';
+          : `Talk to ${APP_SHORT_NAME}`;
 
   const toggleVoice = async () => {
     if (disabled || isConnecting || !voiceEnabled) return;
@@ -317,7 +318,7 @@ export const VoiceComposerControl = forwardRef<VoiceComposerControlHandle, Voice
                 </div>
               </div>
               <div className="build-remote-voice-popover-foot">
-                <div className="build-remote-voice-note">Tailnet only. Runs on the SSH host even after Build closes.</div>
+                <div className="build-remote-voice-note">Tailnet only. Runs on the SSH host even after {APP_NAME} closes.</div>
                 <button type="button" className="build-remote-voice-stop" onClick={() => { void stopRemoteVoice(); }}>Stop</button>
               </div>
             </>

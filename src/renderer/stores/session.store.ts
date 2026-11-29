@@ -11,6 +11,7 @@ import { CASCADE_MODE_ID } from '../../shared/config/cascade';
 import { isLegacyGeminiCliModel, migrateLegacyGeminiModel } from '../../shared/utils/antigravity';
 import { getSessionDisplayName, getRemoteSessionProjectKey } from '../utils/session-display';
 import { useChatDraftStore } from './chat-draft.store';
+import { APP_NAME } from '../../shared/constants/brand';
 
 // Check if running in Electron environment
 const hasElectronAPI = typeof window !== 'undefined' && !!window.electronAPI;
@@ -4560,7 +4561,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           const fetched = await window.electronAPI.sessions.get(delivery.toSessionId).catch(() => null);
           if (!fetched) {
             console.warn(`[SessionStore] Captain target ${delivery.toSessionId} is not loaded; dropping message`);
-            ack?.(delivery.id, 'failed', 'Target chat is not loaded in Build');
+            ack?.(delivery.id, 'failed', `Target chat is not loaded in ${APP_NAME}`);
             return;
           }
           if (!get().sessions.some((session) => session.id === fetched.id)) get().addSession(fetched);

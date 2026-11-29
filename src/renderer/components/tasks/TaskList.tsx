@@ -9,6 +9,7 @@ import { selectTaskPreview } from '../../../shared/utils/task-preview';
 import TaskItem from './TaskItem';
 import PomodoroCompletionDialog from './PomodoroCompletionDialog';
 import PomodoroSetupDialog from './PomodoroSetupDialog';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 export default function TaskList({ mode = 'workspace' }: { mode?: 'snapshot' | 'workspace' }) {
   const isSnapshot = mode === 'snapshot';
@@ -292,7 +293,7 @@ export default function TaskList({ mode = 'workspace' }: { mode?: 'snapshot' | '
               type="button"
               onClick={() => pomodoroState.sessionId && setActiveSession(pomodoroState.sessionId)}
               className="min-w-0 flex-1 text-left"
-              title={pomodoroState.sessionId ? 'Open focus session' : 'Outside Build focus'}
+              title={pomodoroState.sessionId ? 'Open focus session' : `Outside ${APP_NAME} focus`}
             >
               <span className="block truncate text-[12px] font-medium text-fg">{pomodoroState.taskTitle}</span>
               <span className="block truncate text-[11px] text-fg-3">{pomodoroState.subtaskTitle}</span>
@@ -310,7 +311,7 @@ export default function TaskList({ mode = 'workspace' }: { mode?: 'snapshot' | '
             </button>
           </div>
           {pomodoroState.external && (
-            <div className="mt-1 text-[10px] uppercase tracking-[0.04em] text-amber/80">Outside Build · menu bar active</div>
+            <div className="mt-1 text-[10px] uppercase tracking-[0.04em] text-amber/80">Outside {APP_NAME} · menu bar active</div>
           )}
         </div>
       )}

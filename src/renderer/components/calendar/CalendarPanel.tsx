@@ -4,6 +4,7 @@ import { useTaskStore } from '../../stores/task.store';
 import { useSessionStore } from '../../stores/session.store';
 import { getSessionDisplayName } from '../../utils/session-display';
 import type { FocusTask } from '../../../shared/types';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 const CALENDAR_URL = 'https://calendar.google.com/calendar/u/0/r/week';
 const pad = (value: number) => String(value).padStart(2, '0');
@@ -71,7 +72,7 @@ export default function CalendarPanel({ onClose }: { onClose: () => void }) {
     const session = sessions.find(candidate => candidate.id === selectedSessionId);
     const colorId = taskColorOverrides[draggedTask.id] || suggestTaskEventColor(draggedTask).colorId;
     const color = EVENT_COLORS.find(candidate => candidate.id === colorId) || EVENT_COLORS[4];
-    const details = [`Build task: ${draggedTask.externalIdentifier || draggedTask.id}`, session ? `Session: ${getSessionDisplayName(session)}` : 'Session: none'].join('\n');
+    const details = [`${APP_NAME} task: ${draggedTask.externalIdentifier || draggedTask.id}`, session ? `Session: ${getSessionDisplayName(session)}` : 'Session: none'].join('\n');
     setMessage(`Scheduling “${draggedTask.title}” at ${start.toLocaleString()}…`);
     try {
       await window.electronAPI.calendar.createEvent({ calendarId: 'primary', title: draggedTask.title, start: start.toISOString(), end: end.toISOString(), colorId, taskId: draggedTask.id, taskIdentifier: draggedTask.externalIdentifier, sessionId: selectedSessionId || undefined });

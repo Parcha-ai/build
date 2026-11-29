@@ -107,6 +107,18 @@ export function resolveRepoFromPath(rawPath: string): ResolvedPath {
 }
 
 export function getSessionProjectKey(session: Session): SessionProjectKey {
+  // AgentRun chats live on their server, filed by repository when they have one.
+  const agentrun = session.agentrunConfig;
+  if (agentrun) {
+    let host = agentrun.serverUrl;
+    try { host = new URL(agentrun.serverUrl).host; } catch { /* keep the raw address */ }
+    return {
+      machineId: `agentrun:${agentrun.serverId}`,
+      machineLabel: host,
+      folderPath: '',
+      projectName: agentrun.repo || 'AgentRun',
+    };
+  }
   const ssh = session.sshConfig;
   const path = session.worktreePath || session.repoPath || ssh?.remoteWorkdir || '';
   const machineId = ssh ? `ssh:${ssh.username}@${ssh.host}` : 'local';

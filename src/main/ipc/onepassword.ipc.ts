@@ -3,6 +3,7 @@ import { IPC_CHANNELS } from '../../shared/constants/channels';
 import type { BrowserFillCredentialsRequest, BrowserFillCredentialsResult } from '../../shared/types';
 import { browserService } from '../services/browser.service';
 import { OnePasswordError, onePasswordService } from '../services/onepassword.service';
+import { APP_NAME } from '../../shared/constants/brand';
 
 /**
  * 1Password IPC is callable only from Build's own app windows: never from a
@@ -17,7 +18,7 @@ function assertAppRenderer(event: IpcMainInvokeEvent): BrowserWindow {
     && frame?.processId === sender.mainFrame.processId
     && frame?.routingId === sender.mainFrame.routingId;
   if (!win || sender.getType() !== 'window' || !fromMainFrame) {
-    throw new Error('1Password is only available from the Build app window.');
+    throw new Error(`1Password is only available from the ${APP_NAME} app window.`);
   }
   return win;
 }

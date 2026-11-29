@@ -16,6 +16,7 @@ import { AGENT_COLORS } from '../../../shared/types';
 import { buildMissingToolCall, getMessageRenderArtifacts, getRenderedBlockText } from '../../../shared/utils/message-rendering';
 import { isTranscriptVisibleToolCall } from '../../../shared/utils/tool-call-transformer';
 import ChatMarkdownLink from './ChatMarkdownLink';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 // Regex to match file paths with optional line numbers
 // Matches: /path/to/file.ext or /path/to/file.ext:123
@@ -305,7 +306,7 @@ function CrewUpdateRow({ update, raw, timestamp }: { update: ParsedCrewUpdate; r
         type="button"
         onClick={() => setOpen((v) => !v)}
         className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-[11.5px] text-fg-4 hover:bg-white/[0.04] hover:text-fg-3"
-        title={open ? 'Hide details' : 'Show what Build sent the Captain'}
+        title={open ? 'Hide details' : `Show what ${APP_NAME} sent the Captain`}
       >
         <Radio size={11} strokeWidth={1.9} className="flex-shrink-0 text-fg-5" />
         <span className="flex-shrink-0 font-medium">{update.kickoff ? 'Captain started · taking the helm' : `Crew update · ${update.chats} chat${update.chats === 1 ? '' : 's'}`}</span>

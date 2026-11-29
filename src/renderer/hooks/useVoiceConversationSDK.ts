@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RealtimeReasoningEffort, RealtimeVoiceOption } from '../../shared/types/audio';
+import { APP_NAME } from '../../shared/constants/brand';
 
 interface ToolCall {
   toolCallId: string;
@@ -261,7 +262,7 @@ export const useVoiceConversationSDK = ({
       });
     } catch (error) {
       isError = true;
-      result = error instanceof Error ? error.message : 'Build tool call failed.';
+      result = error instanceof Error ? error.message : `${APP_NAME} tool call failed.`;
     }
 
     const output = typeof result === 'string' ? result : result.output;

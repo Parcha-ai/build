@@ -13,6 +13,7 @@ import { AlertCircle, Loader2, Puzzle, Trash2 } from 'lucide-react';
 import { useUIStore } from '../../stores/ui.store';
 import { useSessionStore } from '../../stores/session.store';
 import { getBrowserPartitionId } from '../../../shared/utils/browser-partition';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 interface BrowserExtensionSummary {
   id: string;
@@ -284,7 +285,7 @@ export default function BrowserExtensionsBar({
   };
 
   const uninstall = async (extension: BrowserExtensionSummary) => {
-    if (!window.confirm(`Remove ${extension.name} from Build's browser in every session?`)) return;
+    if (!window.confirm(`Remove ${extension.name} from ${APP_NAME}'s browser in every session?`)) return;
     setBusy(extension.id);
     setError(null);
     try {
@@ -335,7 +336,7 @@ export default function BrowserExtensionsBar({
           <div className="border-b border-line px-3 py-2.5">
             <div className="text-[13px] font-semibold tracking-[-0.01em] text-fg">Extensions</div>
             <div className="mt-0.5 text-[11.5px] leading-4 text-fg-4">
-              Chrome extensions for Build's browser, shared by every session.
+              Chrome extensions for {APP_NAME}'s browser, shared by every session.
             </div>
           </div>
 
@@ -420,13 +421,13 @@ export default function BrowserExtensionsBar({
             >
               Browse Chrome Web Store
             </button>
-            <label className="flex items-center gap-1.5 text-fg-4" title="Takes effect after restarting Build">
+            <label className="flex items-center gap-1.5 text-fg-4" title={`Takes effect after restarting ${APP_NAME}`}>
               <input type="checkbox" checked={enabledSetting} onChange={() => void toggleEnabled()} />
               Enabled
             </label>
           </div>
           {enabledSetting !== runtimeEnabled && (
-            <div className="border-t border-line px-3 py-2 text-[11.5px] text-fg-4">Restart Build to apply.</div>
+            <div className="border-t border-line px-3 py-2 text-[11.5px] text-fg-4">Restart {APP_NAME} to apply.</div>
           )}
         </div>,
         document.body,

@@ -1,3 +1,4 @@
+import type { AgentRunSessionConfig } from './agentrun';
 // Core Types for Build
 
 // OpenClaw Gateway configuration
@@ -187,6 +188,7 @@ export interface Session {
   /** 'captain' = the project's coordinator chat; hidden from session lists and the Factory board. */
   role?: 'captain';
   openclawConfig?: OpenClawConfig; // Present if this is an OpenClaw Gateway session
+  agentrunConfig?: AgentRunSessionConfig; // Present when this chat's turns run on an AgentRun server
   managedJobId?: string; // Shared Job Room / managed-work identifier for this tab group
   managedAgentRole?: ManagedAgentRole; // Each sibling session is one independently-running agent tab
   managedAgentLabel?: string;
@@ -1219,4 +1221,5 @@ export interface DownloadSessionConfig {
 
 // Export audio types
 export * from './audio';
+export * from './agentrun';
 export * from './realtime-voice';

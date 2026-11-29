@@ -2,6 +2,7 @@ import { IpcMain, app, shell, dialog, BrowserWindow } from 'electron';
 import { execFile } from 'child_process';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 import { SettingsService } from '../services/settings.service';
+import { APP_NAME } from '../../shared/constants/brand';
 
 // Track the detached browser window
 let browserWindow: BrowserWindow | null = null;
@@ -75,7 +76,7 @@ export function registerSettingsHandlers(ipcMain: IpcMain): void {
   }) => {
     const sourceWindow = BrowserWindow.fromWebContents(event.sender);
     if (!sourceWindow || sourceWindow.isDestroyed()) {
-      throw new Error('The active Build window is unavailable for capture.');
+      throw new Error(`The active ${APP_NAME} window is unavailable for capture.`);
     }
 
     const contentBounds = sourceWindow.getContentBounds();
@@ -112,7 +113,7 @@ export function registerSettingsHandlers(ipcMain: IpcMain): void {
       dataUrl: `data:image/jpeg;base64,${jpeg.toString('base64')}`,
       width,
       height,
-      target: captureRect ? (requestedRegion?.target || 'open panel') : 'full Build window',
+      target: captureRect ? (requestedRegion?.target || 'open panel') : `full ${APP_NAME} window`,
     };
   });
 

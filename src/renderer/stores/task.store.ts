@@ -13,6 +13,7 @@ import {
 } from '../../shared/utils/roma-mapping';
 
 import { linearTaskService } from '../services/linear-task.service';
+import { APP_NAME } from '../../shared/constants/brand';
 
 /**
  * Where the to-dos live:
@@ -615,7 +616,7 @@ export const useTaskStore = create<TaskState>((set, get) => {
   startPomodoro: async (taskId, plan) => {
     const task = get().tasks.find(candidate => candidate.id === taskId);
     if (!task) throw new Error('Task not found');
-    if (!plan.external && !plan.sessionId) throw new Error('Choose a Build session or Outside Build');
+    if (!plan.external && !plan.sessionId) throw new Error(`Choose a ${APP_NAME} session or Outside ${APP_NAME}`);
     const subtaskTitle = plan.subtaskTitle.trim();
     if (!subtaskTitle) throw new Error('Describe the one subtask for this focus slot');
 

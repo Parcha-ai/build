@@ -8,6 +8,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type { ArcBrowserProfile, ArcCookieImportResult } from '../../../shared/types';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 interface ArcImportMenuProps {
   partitionId: string;
@@ -132,7 +133,7 @@ export default function ArcImportMenu({ partitionId, onImported }: ArcImportMenu
             <div>
               <div className="text-[13px] font-semibold tracking-[-0.01em] text-fg">Import from Arc</div>
               <div className="mt-0.5 text-[11.5px] leading-4 text-fg-4">
-                Copies cookies and sign-ins into this Build browser profile. Arc stays unchanged.
+                Copies cookies and sign-ins into this {APP_NAME} browser profile. Arc stays unchanged.
               </div>
             </div>
             <button

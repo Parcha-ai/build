@@ -1,4 +1,5 @@
 import * as http from 'node:http';
+import { APP_NAME } from '../../shared/constants/brand';
 
 type DesignToolResult = {
   content: Array<{ type: 'text'; text: string }>;
@@ -92,7 +93,7 @@ class DesignMcpHttpService {
       this.send(response, message.id, {
         tools: [{
           name: 'DesignMode',
-          description: 'Start Build DesignMode for this session with a complete visual design brief.',
+          description: `Start ${APP_NAME} DesignMode for this session with a complete visual design brief.`,
           inputSchema: {
             type: 'object',
             properties: { brief: { type: 'string', description: 'The complete visual design brief.' } },

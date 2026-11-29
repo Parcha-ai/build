@@ -55,6 +55,7 @@ import { codexService } from './codex.service';
 import { designService } from './design.service';
 import { designMcpHttpService } from './design-mcp-http.service';
 import { openclawService } from './openclaw.service';
+import { agentRunService } from './agentrun/agentrun.service';
 import { jobRoomService } from './job-room.service';
 import { getCursorCliService } from './cursor-cli.service';
 import { getCursorService } from './cursor.service';
@@ -94,6 +95,7 @@ import { ClaudePersistentInput } from './claude-persistent-input';
 import { filterParableClaudeArguments } from '../utils/parable-claude-args';
 import { parseSlashWorkflowInvocation, slashWorkflowService } from './slash-workflow.service';
 import { normalizeRemoteWorkdir } from '../../shared/utils/remote-workdir';
+import { APP_NAME } from '../../shared/constants/brand';
 
 const STREAM_DEBUG = process.env.GREP_DEBUG_STREAMING === '1';
 const ATTACHMENT_ONLY_PROMPT = 'Use the attached file(s) as input for the current task. Continue from the existing session context and the latest user request instead of asking me to restate the task.';
@@ -353,7 +355,7 @@ export class ClaudeService {
     canReattach: boolean,
   ): string {
     if (canReattach) {
-      return `Connection to the remote Claude turn was interrupted (${errorMessage}). If the turn is still running on the remote, Build will reattach automatically and continue streaming.`;
+      return `Connection to the remote Claude turn was interrupted (${errorMessage}). If the turn is still running on the remote, ${APP_NAME} will reattach automatically and continue streaming.`;
     }
 
     if (/process exited with code\s+66\b/i.test(errorMessage)) {
@@ -988,9 +990,9 @@ export class ClaudeService {
   // The Anthropic API caches from the start of the prompt, so keeping this prefix
   // byte-identical across messages avoids cache misses.
   private static readonly STATIC_SYSTEM_PROMPT = `
-## Build Agent
+## ${APP_NAME} Agent
 
-You are the Build agent, an AI development assistant running inside the Build desktop application. You have access to a browser preview panel via MCP tools (build-browser) that allows you to test changes you make to web applications in real-time.
+You are the ${APP_NAME} agent, an AI development assistant running inside the ${APP_NAME} application. You have access to a browser preview panel via MCP tools (build-browser) that allows you to test changes you make to web applications in real-time.
 
 ### Browser Testing Capabilities
 
@@ -2405,7 +2407,7 @@ ${planContent}
 
     const parts = [
       '<build_session_continuity>',
-      'This is the same Build session, not a new conversation. Treat this block as authoritative over any earlier assistant message claiming missing context, no briefing, or no prior thread.',
+      `This is the same ${APP_NAME} session, not a new conversation. Treat this block as authoritative over any earlier assistant message claiming missing context, no briefing, or no prior thread.`,
       `Session: ${sessionName}`,
       session.branch ? `Branch: ${session.branch}` : '',
       remotePath ? `Working directory: ${remotePath}` : '',
@@ -2418,7 +2420,7 @@ ${planContent}
 
     return parts.length > 18000
       ? truncateMiddlePreservingTail(parts, 18000, {
-        marker: '\n\n[... middle of Build session continuity context truncated ...]\n\n',
+        marker: `\n\n[... middle of ${APP_NAME} session continuity context truncated ...]\n\n`,
         tailRatio: 0.4,
       })
       : parts;
@@ -2720,7 +2722,7 @@ ${planContent}
         : 'Modify files only if needed to apply the requested refinement. Keep edits minimal and verify the result when practical.';
     const leadContextLimit = stage.trigger === 'after-plan' ? 12000 : 24000;
 
-    return `You are continuing a Build agent turn for a scoped ${stage.tier} follow-up.
+    return `You are continuing a ${APP_NAME} agent turn for a scoped ${stage.tier} follow-up.
 
 Before starting work, read all CLAUDE.md files in the project — the root CLAUDE.md, ~/.claude/CLAUDE.md (user instructions), and any .claude/ directory files. These contain critical project conventions, build commands, and constraints you must follow.
 
@@ -3258,7 +3260,7 @@ ${leadContent.slice(0, leadContextLimit)}
   private getJobRoomMcpServer(sessionId: string) {
     const readJobRoom = tool(
       'ReadJobRoom',
-      'Read the shared Build Job Room used by Q and the other agents in this managed session. Use it before coordinating work or changing a shared interface.',
+      `Read the shared ${APP_NAME} Job Room used by Q and the other agents in this managed session. Use it before coordinating work or changing a shared interface.`,
       {},
       async () => {
         const currentSession = this.sessionStore.get(`sessions.${sessionId}`) as Session | undefined;
@@ -4757,6 +4759,7 @@ ${leadContent.slice(0, leadContextLimit)}
   // Handle permission responses from the renderer
   handlePermissionResponse(response: { requestId: string; approved: boolean; modifiedInput?: Record<string, unknown>; alwaysApprove?: boolean }): void {
     console.log('[Claude Service] handlePermissionResponse called:', response.requestId, 'approved:', response.approved, 'alwaysApprove:', response.alwaysApprove);
+    if (agentRunService.handlePermissionResponse(response)) return;
     const pending = this.pendingPermissions.get(response.requestId);
     if (pending) {
       console.log('[Claude Service] Found pending permission, resolving...');
@@ -5007,7 +5010,7 @@ Original request:
 ${state.originalRequest}
 
 ${firstTurn
-    ? 'Follow the embedded Build 80/20 playbook. Present 2-3 credible first slices with one recommendation, then end this turn with exactly one AskUserQuestion choice. Do not run a discovery interview first.'
+    ? `Follow the embedded ${APP_NAME} 80/20 playbook. Present 2-3 credible first slices with one recommendation, then end this turn with exactly one AskUserQuestion choice. Do not run a discovery interview first.`
     : 'The user has answered the 80/20 choice. Stop interviewing, preserve that selection, and produce the compact execution handoff now.'}
 
 Choice progress: ${completedTurns}/${AUTO_PLANNING_MIN_DISCOVERY_TURNS}. First slice confirmed: ${state.scopeChoiceConfirmed ? 'yes' : 'no'}.
@@ -5023,7 +5026,7 @@ Requirements:
   2. "Smallest Implementation" — no more than three implementation steps for only that slice.
   3. "Not Now" — everything deliberately deferred, without implementation tasks.
   4. "Execution Handoff" — only the minimal touchpoints, main risk, and focused verification needed for the first slice.
-- Build's ExitPlanMode/Plan Panel is the single final approval gate. Do not ask for a second final approval inside the skill; call ExitPlanMode with the complete reviewed document.
+- ${APP_NAME}'s ExitPlanMode/Plan Panel is the single final approval gate. Do not ask for a second final approval inside the skill; call ExitPlanMode with the complete reviewed document.
 - Never invoke office-hours, secondary strategy reviews, or a separate /spec workflow from this automatic gate.
 </auto_build_preflight_spec>
 
@@ -5578,7 +5581,7 @@ ${bundledPlaybook}`;
     // Check both manual sessions and discovered sessions (discovered sessions may not be in sessions.*)
     const session = (this.sessionStore.get(`sessions.${sessionId}`) as Session | undefined)
       || (this.sessionStore.get(`discoveredSessions.${sessionId}`) as Session | undefined);
-    const sessionName = session?.name || 'Build';
+    const sessionName = session?.name || APP_NAME;
     console.log('[Claude Service] startRemoteControl for:', sessionId, 'found:', !!session, 'ssh:', !!session?.sshConfig);
 
     // For SSH sessions, run remote-control on the remote machine via SSH
@@ -6588,6 +6591,15 @@ ${bundledPlaybook}`;
       // stale or missing: never resume an old native harness thread across a
       // real harness boundary.
       const pendingHarnessSwitch = this.consumePendingHarnessSwitch(sessionId, selectedModel);
+
+      // Route to AgentRun when this chat's turns run on an AgentRun server
+      if (session.agentrunConfig) {
+        console.log(`[Claude Service] Routing to AgentRun: ${session.agentrunConfig.serverUrl} agent=${session.agentrunConfig.agentId}`);
+        for await (const event of agentRunService.streamAsChat(sessionId, userMessage, session.agentrunConfig)) {
+          yield event as StreamEvent;
+        }
+        return;
+      }
 
       // Route to OpenClaw when session has openclawConfig
       if (session.openclawConfig) {
@@ -9366,7 +9378,7 @@ Begin by creating the task structure now.
             'All delegated agents and background commands have finished. Inspect their final results now, continue the original workflow, complete every requested action, verify the outcome, and only then give the user the final result. Do not return another status-only handoff.',
           );
           if (!continued) {
-            throw new Error('Background work finished, but Build could not resume the parent turn for synthesis.');
+            throw new Error(`Background work finished, but ${APP_NAME} could not resume the parent turn for synthesis.`);
           }
         }
 
@@ -10642,6 +10654,7 @@ Begin by creating the task structure now.
     // Also kill any active external harness process for this session.
     codexService.cancel(sessionId);
     openclawService.cancel(sessionId);
+    agentRunService.cancel(sessionId);
     getCursorService().cancel(sessionId);
     getCursorCliService().cancel(sessionId);
     getGeminiService().cancel(sessionId);

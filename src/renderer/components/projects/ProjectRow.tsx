@@ -13,6 +13,7 @@ import { AnchoredPopover, ConfirmDialog, ConnectionDot, MenuItem, connectionLabe
 import { CaptainModelMenu } from './ProjectView';
 import { captainModelFor } from '../../../shared/utils/captain';
 import { formatModelLabel } from '../../../shared/utils/model-labels';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 const PROJECT_SESSION_LIMIT = 5;
 
@@ -292,7 +293,7 @@ export default function ProjectRow({
       {confirmRemove && (
         <ConfirmDialog
           title={`Remove ${project.name}?`}
-          body="This only removes the project from Build. Files and existing chats won't be deleted."
+          body={`This only removes the project from ${APP_NAME}. Files and existing chats won't be deleted.`}
           confirmLabel="Remove project"
           danger
           onCancel={() => setConfirmRemove(false)}

@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { APP_NAME } from '../../shared/constants/brand';
 
 export interface BundledAdhdOutputPlaybook {
   skillFile: string;
@@ -9,7 +10,7 @@ export interface BundledAdhdOutputPlaybook {
 
 const OUTPUT_CONTRACT_MARKER = '<build_default_output_contract';
 const FALLBACK_OUTPUT_CONTRACT = `${OUTPUT_CONTRACT_MARKER} id="i-have-adhd" source="embedded-fallback" priority="default">
-This is Build's default response presentation contract for every user-facing agent. Apply it on every turn and pass it into every delegated or sub-agent prompt. Do not announce the contract.
+This is ${APP_NAME}'s default response presentation contract for every user-facing agent. Apply it on every turn and pass it into every delegated or sub-agent prompt. Do not announce the contract.
 
 Always respond to the user in ASD-STE100, also known as Simplified Technical English. Use short, direct sentences and consistent words. Keep code, identifiers, quoted text, and required technical terms unchanged.
 
@@ -50,7 +51,7 @@ export class AdhdOutputService {
 
   buildSystemContext(skillFile: string, skillContent: string): string {
     return `${OUTPUT_CONTRACT_MARKER} id="i-have-adhd" source="${skillFile}" priority="default">
-This is Build's default response presentation contract for every user-facing agent. Apply it on every turn and pass it into every delegated or sub-agent prompt. Do not announce or describe the contract unless the user asks.
+This is ${APP_NAME}'s default response presentation contract for every user-facing agent. Apply it on every turn and pass it into every delegated or sub-agent prompt. Do not announce or describe the contract unless the user asks.
 
 Always respond to the user in ASD-STE100, also known as Simplified Technical English. Use short, direct sentences and consistent words. Keep code, identifiers, quoted text, and required technical terms unchanged.
 

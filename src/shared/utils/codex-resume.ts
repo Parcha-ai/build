@@ -1,3 +1,4 @@
+import { APP_NAME } from '../constants/brand';
 /**
  * What to do when Codex refuses to resume a chat's thread.
  *
@@ -30,9 +31,9 @@ export function codexResumeFailureAction(message: string, attempt: number, impor
 
 export function codexBusyThreadMessage(message: string): string {
   return isCodexThreadBusy(message)
-    ? 'This chat is busy in another Codex client (likely open and running in ChatGPT/Codex on that machine), so Build could not write to it. '
-      + 'Build will not fork it into a new chat. Send again once its turn there has finished.'
-    : `Codex could not resume this chat's thread: ${message}. Build will not fork it into a new chat.`;
+    ? `This chat is busy in another Codex client (likely open and running in ChatGPT/Codex on that machine), so ${APP_NAME} could not write to it. `
+      + `${APP_NAME} will not fork it into a new chat. Send again once its turn there has finished.`
+    : `Codex could not resume this chat's thread: ${message}. ${APP_NAME} will not fork it into a new chat.`;
 }
 
 /** A chat imported from Codex that an older Build forked into a new thread. */

@@ -25,6 +25,8 @@ import type {
   InstalledPlugin,
   MarketplacePlugin,
   OpenClawConfig,
+  AgentRunServer,
+  AgentRunCreateSessionInput,
   FocusTask,
   GoogleCalendarEvent,
   LegacyCalendarPomodoroState,
@@ -1306,6 +1308,17 @@ const electronAPI = {
   openclaw: {
     createSession: (data: { name: string; openclawConfig: OpenClawConfig }): Promise<Session> =>
       ipcRenderer.invoke(IPC_CHANNELS.OPENCLAW_CREATE_SESSION, data),
+  },
+
+  agentrun: {
+    listServers: (): Promise<AgentRunServer[]> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_LIST_SERVERS),
+    addServer: (data: { url: string; label?: string }): Promise<AgentRunServer> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_ADD_SERVER, data),
+    removeServer: (serverId: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_REMOVE_SERVER, serverId),
+    refreshServer: (serverId: string): Promise<AgentRunServer> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_REFRESH_SERVER, serverId),
+    signIn: (data: { serverId: string; password: string }): Promise<AgentRunServer> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_SIGN_IN, data),
+    useApiKey: (data: { serverId: string; apiKey: string }): Promise<AgentRunServer> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_USE_API_KEY, data),
+    signOut: (serverId: string): Promise<AgentRunServer | undefined> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_SIGN_OUT, serverId),
+    createSession: (input: AgentRunCreateSessionInput): Promise<Session> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_CREATE_SESSION, input),
   },
 
   jobRoom: {

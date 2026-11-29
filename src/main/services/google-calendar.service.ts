@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import Store from 'electron-store';
 import type { GoogleCalendarEvent, LegacyCalendarPomodoroState } from '../../shared/types';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
+import { APP_NAME } from '../../shared/constants/brand';
 
 type Tokens = { access_token: string; refresh_token?: string; expires_at: number };
 type Calendar = { id: string; summary: string; backgroundColor?: string };
@@ -63,7 +64,7 @@ export class GoogleCalendarService {
         const url = new URL(request.url || '/', redirectUri);
         if (url.pathname !== '/oauth/google') return;
         clearTimeout(timeout);
-        response.end('<h2>Google Calendar connected. You can return to Build.</h2>');
+        response.end(`<h2>Google Calendar connected. You can return to ${APP_NAME}.</h2>`);
         server.close();
         if (url.searchParams.get('state') !== state) return reject(new Error('Google OAuth state mismatch'));
         const value = url.searchParams.get('code');

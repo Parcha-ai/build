@@ -12,6 +12,7 @@ import { jobRoomService } from './job-room.service';
 import { CachedStore } from '../cached-store';
 import { getSessionStoreName } from '../store-names';
 import { sshService } from './ssh.service';
+import { APP_NAME } from '../../shared/constants/brand';
 
 type OpenClawMessage =
   | { role: 'system' | 'user'; content: string }
@@ -25,16 +26,16 @@ interface OpenClawToolCall {
 }
 
 const TASK_TOOLS = [
-  { type: 'function', function: { name: 'list_tasks', description: 'List the shared tasks visible in Build.', parameters: { type: 'object', properties: {}, additionalProperties: false } } },
-  { type: 'function', function: { name: 'create_task', description: 'Create a task in the shared Build task list.', parameters: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'], additionalProperties: false } } },
+  { type: 'function', function: { name: 'list_tasks', description: `List the shared tasks visible in ${APP_NAME}.`, parameters: { type: 'object', properties: {}, additionalProperties: false } } },
+  { type: 'function', function: { name: 'create_task', description: `Create a task in the shared ${APP_NAME} task list.`, parameters: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'], additionalProperties: false } } },
   { type: 'function', function: { name: 'update_task', description: 'Update a shared task. Use list_tasks first to get its id.', parameters: { type: 'object', properties: { task_id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['pending', 'active', 'done'] }, responsibility: { type: 'string', enum: ['mine', 'delegated', 'shared', 'unknown'] }, due_at: { type: ['string', 'null'], description: 'ISO-8601 date/time or null.' }, manually_pinned: { type: 'boolean' } }, required: ['task_id'], additionalProperties: false } } },
-  { type: 'function', function: { name: 'archive_task', description: 'Archive/remove a task from the shared Build task list.', parameters: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'], additionalProperties: false } } },
+  { type: 'function', function: { name: 'archive_task', description: `Archive/remove a task from the shared ${APP_NAME} task list.`, parameters: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'], additionalProperties: false } } },
   { type: 'function', function: { name: 'add_task_step', description: 'Add a step/subtask to a shared task.', parameters: { type: 'object', properties: { task_id: { type: 'string' }, title: { type: 'string' } }, required: ['task_id', 'title'], additionalProperties: false } } },
 ] as const;
 
 const JOB_ROOM_TOOLS = [
-  { type: 'function', function: { name: 'read_job_room', description: 'Read the shared coordination room for this managed Build session, including its objective, findings, questions, decisions, handoffs and artifacts.', parameters: { type: 'object', properties: {}, additionalProperties: false } } },
-  { type: 'function', function: { name: 'post_job_room_entry', description: 'Post a durable coordination entry for the other agents working in this Build session.', parameters: { type: 'object', properties: { type: { type: 'string', enum: ['finding', 'decision', 'question', 'answer', 'blocker', 'handoff', 'artifact', 'status'] }, body: { type: 'string' }, addressed_to: { type: 'array', items: { type: 'string' } } }, required: ['type', 'body'], additionalProperties: false } } },
+  { type: 'function', function: { name: 'read_job_room', description: `Read the shared coordination room for this managed ${APP_NAME} session, including its objective, findings, questions, decisions, handoffs and artifacts.`, parameters: { type: 'object', properties: {}, additionalProperties: false } } },
+  { type: 'function', function: { name: 'post_job_room_entry', description: `Post a durable coordination entry for the other agents working in this ${APP_NAME} session.`, parameters: { type: 'object', properties: { type: { type: 'string', enum: ['finding', 'decision', 'question', 'answer', 'blocker', 'handoff', 'artifact', 'status'] }, body: { type: 'string' }, addressed_to: { type: 'array', items: { type: 'string' } } }, required: ['type', 'body'], additionalProperties: false } } },
 ] as const;
 
 const sessionStore = new CachedStore({ name: getSessionStoreName() });
@@ -56,7 +57,7 @@ async function executeTaskTool(name: string, input: Record<string, unknown>, ses
       addressedTo: Array.isArray(input.addressed_to) ? input.addressed_to.map(String) : undefined,
     });
   }
-  if (!linearTaskService.isConfigured()) throw new Error('Linear tasks are not connected in Build settings');
+  if (!linearTaskService.isConfigured()) throw new Error(`Linear tasks are not connected in ${APP_NAME} settings`);
   if (name === 'list_tasks') return linearTaskService.listTasks();
   if (name === 'create_task') return linearTaskService.createTask(String(input.title || ''), 'Created by OpenClaw');
   if (name === 'update_task') {

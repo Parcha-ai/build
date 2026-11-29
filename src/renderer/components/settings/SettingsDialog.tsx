@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { X, Eye, EyeOff, Check, Loader2, Search, Download, Sparkles, Settings, Key, History, AlertCircle, ExternalLink, Terminal, Copy, Bot, RefreshCw, BookOpen, Server } from 'lucide-react';
+import { X, Eye, EyeOff, Check, Loader2, Search, Download, Sparkles, Settings, Key, History, AlertCircle, ExternalLink, Terminal, Copy, Bot, RefreshCw, BookOpen, Server, Cloud } from 'lucide-react';
 import { DEFAULT_IN_APP_BROWSER_URL_PATTERNS } from '../../../shared/utils/browser-routing';
 import { useUIStore } from '../../stores/ui.store';
 import { useAudioStore } from '../../stores/audio.store';
@@ -10,6 +10,7 @@ import AntigravitySignIn from './AntigravitySignIn';
 import AccentColorPicker from './AccentColorPicker';
 import LinearTaskSettings from './LinearTaskSettings';
 import RemoteSettings from './RemoteSettings';
+import AgentRunSettings from './AgentRunSettings';
 import {
   getRealtimeVoiceLabel,
   OPENAI_REALTIME_MODEL,
@@ -23,8 +24,9 @@ import {
 import { PARABLE_MODE_ID } from '../../../shared/config/parable';
 import { CASCADE_MODE_ID } from '../../../shared/config/cascade';
 import { stripTerminalControlSequences } from '../../../shared/utils/remote-workdir';
+import { APP_NAME } from '../../../shared/constants/brand';
 
-type TabId = 'general' | 'connections' | 'remotes' | 'autoBuild' | 'parable' | 'agents' | 'releases';
+type TabId = 'general' | 'connections' | 'remotes' | 'agentrun' | 'autoBuild' | 'parable' | 'agents' | 'releases';
 
 type ProviderStatus = {
   installed?: boolean;
@@ -389,6 +391,7 @@ const TABS: TabConfig[] = [
   { id: 'general', label: 'General', icon: <Settings size={14} /> },
   { id: 'connections', label: 'Connections', icon: <Server size={14} /> },
   { id: 'remotes', label: 'Remotes', icon: <Terminal size={14} /> },
+  { id: 'agentrun', label: 'AgentRun', icon: <Cloud size={14} /> },
   { id: 'autoBuild', label: 'Auto Build', icon: <Sparkles size={14} /> },
   { id: 'parable', label: 'Parable', icon: <BookOpen size={14} /> },
   { id: 'agents', label: 'Agents', icon: <Bot size={14} /> },
@@ -1059,7 +1062,7 @@ export default function SettingsDialog() {
               Enable Voice Conversation
             </label>
             <p className="text-[12px] text-fg-4 mt-1">
-              Conversational speech-to-speech that can steer Build while you keep talking. AI-generated voice.
+              Conversational speech-to-speech that can steer {APP_NAME} while you keep talking. AI-generated voice.
             </p>
           </div>
           <Toggle
@@ -1664,7 +1667,7 @@ export default function SettingsDialog() {
         {/* Info section */}
         <div className="border-t border-line pt-4">
           <p className="text-[12px] text-claude-text-secondary">
-            Select <span className="text-accent-text font-semibold">Auto Build</span> from the model picker in any session. Build injects transcripts, project instructions, agents, and skills into CLI harnesses where possible.
+            Select <span className="text-accent-text font-semibold">Auto Build</span> from the model picker in any session. {APP_NAME} injects transcripts, project instructions, agents, and skills into CLI harnesses where possible.
           </p>
         </div>
       </div>
@@ -1788,7 +1791,7 @@ export default function SettingsDialog() {
                 <h3 className="text-[14px] font-semibold tracking-tight text-fg">Claude Code, multi-model cast</h3>
               </div>
               <p className="mt-1 break-words text-[12px] text-claude-text-secondary">
-                Claude Code stays the harness. Parable routes its parent and named agents through a user-owned loopback proxy to native subscription OAuth; Build does not copy provider tokens or reimplement the proxy.
+                Claude Code stays the harness. Parable routes its parent and named agents through a user-owned loopback proxy to native subscription OAuth; {APP_NAME} does not copy provider tokens or reimplement the proxy.
               </p>
             </div>
             <div className={`shrink-0 flex items-center gap-1.5 border px-2 py-1 text-[11px] font-mono ${
@@ -1859,7 +1862,7 @@ export default function SettingsDialog() {
         {!parableStatus?.configured ? (
           <section className="space-y-3 border-t border-line pt-4">
             <p className="text-[12px] text-claude-text-secondary">
-              Install Parable and build its pinned local proxy. Build will then guide you through each selected subscription here. Provider credentials remain private files owned by Parable's proxy.
+              Install Parable and build its pinned local proxy. {APP_NAME} will then guide you through each selected subscription here. Provider credentials remain private files owned by Parable's proxy.
             </p>
             <div className="flex gap-2">
               <button
@@ -1896,7 +1899,7 @@ export default function SettingsDialog() {
         ) : !parableStatus.ready ? (
           <section className="space-y-3 border-t border-line pt-4">
             <p className="text-[12px] text-claude-text-secondary">
-              Connect each selected subscription above. Build opens the provider authorization page and tracks completion here; Parable's proxy owns the OAuth exchange, refresh tokens, and private credential records.
+              Connect each selected subscription above. {APP_NAME} opens the provider authorization page and tracks completion here; Parable's proxy owns the OAuth exchange, refresh tokens, and private credential records.
             </p>
             {parableAuthRun.running && (
               <div className="space-y-3 border border-amber/30 bg-amber/5 p-3">
@@ -1968,7 +1971,7 @@ export default function SettingsDialog() {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h4 className="text-[11px] font-medium uppercase tracking-[0.04em] text-fg-4">Models and routing</h4>
-                <p className="text-[11px] text-claude-text-secondary">Configure the cast and routing here. Build validates and writes parable.toml for you.</p>
+                <p className="text-[11px] text-claude-text-secondary">Configure the cast and routing here. {APP_NAME} validates and writes parable.toml for you.</p>
               </div>
               <button
                 type="button"
@@ -2064,7 +2067,7 @@ export default function SettingsDialog() {
 
             <details className="border border-line bg-ink-1 p-3">
               <summary className="cursor-pointer text-[12px] font-medium text-fg-2-secondary">Advanced TOML</summary>
-              <p className="my-2 text-[11px] text-claude-text-secondary">The normal controls above cover the current Parable schema. Use this only for future fields that this Build version does not know yet.</p>
+              <p className="my-2 text-[11px] text-claude-text-secondary">The normal controls above cover the current Parable schema. Use this only for future fields that this {APP_NAME} version does not know yet.</p>
               <textarea value={parableToml} onChange={(event) => setParableToml(event.target.value)} spellCheck={false} rows={18} className="w-full resize-y border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] bg-ink-term p-3 font-mono text-[12px] leading-relaxed text-claude-text focus:ring-1 focus:ring-accent/50 focus:outline-none" />
               <button type="button" onClick={() => void saveToml()} disabled={isSavingParableToml} className="mt-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] h-7 px-2 text-[12px] text-fg-2 hover:bg-claude-surface-hover">Validate and save raw TOML</button>
             </details>
@@ -2204,7 +2207,7 @@ export default function SettingsDialog() {
                     onClick={() => void runSetup()}
                     disabled={setupRunning}
                     className="shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] flex items-center gap-1.5 h-7 px-2 text-[12px] text-fg-2 hover:bg-claude-surface-hover disabled:opacity-50"
-                    title={`Install ${label} inside Build`}
+                    title={`Install ${label} inside ${APP_NAME}`}
                   >
                     {setupRunning ? <Loader2 size={12} className="animate-spin" /> : <Terminal size={12} />}
                     {setupRunning ? 'Installing…' : 'Install'}
@@ -2466,7 +2469,7 @@ export default function SettingsDialog() {
         ),
         keyHelp: (
           <>
-            After installation, start <span className="text-claude-text">prime-agent</span> once and use <span className="text-claude-text">/login</span>. Build then resumes the same private Prime Agent sessions.
+            After installation, start <span className="text-claude-text">prime-agent</span> once and use <span className="text-claude-text">/login</span>. {APP_NAME} then resumes the same private Prime Agent sessions.
           </>
         ),
       }),
@@ -2505,7 +2508,7 @@ export default function SettingsDialog() {
           className="w-full flex items-center justify-center gap-2 h-9 px-4 bg-fg text-ink-0 text-[13px] font-semibold hover:bg-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <Check size={13} />
-          Continue to Build
+          Continue to {APP_NAME}
         </button>
       </div>
     );
@@ -2664,7 +2667,7 @@ export default function SettingsDialog() {
           handleDebouncedChange={handleDebouncedChange}
         />
         <p className="text-[12px] text-fg-4">
-          Enables GLM 5.2 in both Claude Code proxy mode and Codex CLI mode. Build uses Z.AI&apos;s Anthropic-compatible endpoint for Claude Code and OpenAI-compatible endpoint for Codex.{' '}
+          Enables GLM 5.2 in both Claude Code proxy mode and Codex CLI mode. {APP_NAME} uses Z.AI&apos;s Anthropic-compatible endpoint for Claude Code and OpenAI-compatible endpoint for Codex.{' '}
           <a
             href="#"
             onClick={(e) => {
@@ -2832,6 +2835,8 @@ export default function SettingsDialog() {
         return <ConnectionsSettings />;
       case 'remotes':
         return <RemoteSettings />;
+      case 'agentrun':
+        return <AgentRunSettings />;
       case 'autoBuild':
         return renderAutoBuildTab();
       case 'parable':

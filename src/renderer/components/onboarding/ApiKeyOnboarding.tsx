@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Key, Eye, EyeOff, ExternalLink, Check, AlertCircle, Loader2, ChevronDown, ChevronUp, Terminal, Copy } from 'lucide-react';
 import { useUIStore } from '../../stores/ui.store';
-import buildLogo from '../../../../assets/build-logo.svg';
+import appLogo from '../../../../assets/agentrun-desktop-icon.svg';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 // Provider icons inline (no external assets needed)
 const ClaudeIcon = ({ size = 18 }: { size?: number }) => (
@@ -183,10 +184,10 @@ export default function ApiKeyOnboarding() {
         {/* Header */}
         <div className="p-6 pb-4 border-b border-line">
           <div className="flex items-center gap-3 mb-1">
-            <img src={buildLogo} alt="Build" className="w-10 h-10 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)]" />
+            <img src={appLogo} alt={APP_NAME} className="w-10 h-10 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)]" />
             <div>
               <h2 className="text-[18px] font-semibold tracking-tight text-fg">
-                Welcome to Build
+                Welcome to {APP_NAME}
               </h2>
               <p className="text-[13px] text-fg-3">
                 AI-powered development environment
@@ -298,7 +299,7 @@ export default function ApiKeyOnboarding() {
               className="w-full h-9 flex items-center justify-center gap-2 px-4 bg-fg text-ink-0 text-[13px] font-semibold hover:bg-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Check size={14} />
-              Continue to Build
+              Continue to {APP_NAME}
             </button>
           </div>
         )}
@@ -307,7 +308,7 @@ export default function ApiKeyOnboarding() {
         <div className="px-6 py-3 bg-ink-1 border-t border-line">
           <p className="text-[12px] text-fg-4 text-center">
             {anyLoggedIn
-              ? 'Build uses installed CLI credentials when available and tracks harness readiness locally.'
+              ? `${APP_NAME} uses installed CLI credentials when available and tracks harness readiness locally.`
               : 'Sign in or add an API key to at least one agent to continue.'}
           </p>
         </div>
@@ -438,7 +439,7 @@ function ProviderRow({
                 onClick={() => void handleSetup()}
                 disabled={setupRunning}
                 className="flex items-center gap-1.5 h-7 px-2 text-[12px] text-fg-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] hover:bg-claude-surface-hover disabled:opacity-40"
-                title={`Install ${label} inside Build`}
+                title={`Install ${label} inside ${APP_NAME}`}
               >
                 {setupRunning ? <Loader2 size={12} className="animate-spin" /> : <Terminal size={12} />}
                 {setupRunning ? 'Installing…' : 'Install'}

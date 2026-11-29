@@ -6,6 +6,7 @@ import { useUIStore } from '../../stores/ui.store';
 import { cloneSupplementalMessages, useSessionStore } from '../../stores/session.store';
 import SSHConfigForm from './SSHConfigForm';
 import type { GitHubRepo, SSHConfig, RemoteWorktreeConfig } from '../../../shared/types';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 interface NewSessionDialogProps {
   isOpen: boolean;
@@ -763,7 +764,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                           Q · Hermes Manager
                         </h4>
                         <p className="text-[12.5px] text-fg-3">
-                          Connect Build to the persistent Q session on m
+                          Connect {APP_NAME} to the persistent Q session on m
                         </p>
                       </div>
                     </div>
@@ -828,7 +829,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                 {/* Hermes manager config */}
                 <div className="space-y-4">
                   <p className="text-[12.5px] text-fg-3" style={{ letterSpacing: '0.05em' }}>
-                    Connect directly to Q. Build retrieves Q's short-lived credential over your existing SSH access to m.
+                    Connect directly to Q. {APP_NAME} retrieves Q's short-lived credential over your existing SSH access to m.
                   </p>
 
                   <div>
@@ -906,7 +907,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                 {/* Teleport Session UI */}
                 <div className="space-y-4">
                   <p className="text-[13px] text-fg-3">
-                    Enter a session ID from claude.ai/code to import that conversation into Build.
+                    Enter a session ID from claude.ai/code to import that conversation into {APP_NAME}.
                   </p>
 
                   <div>

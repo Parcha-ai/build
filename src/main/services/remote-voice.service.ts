@@ -11,6 +11,7 @@ import { AudioService } from './audio.service';
 import { REMOTE_BUILD_CLI_SOURCE } from './remote-build-cli-source';
 import { sshService } from './ssh.service';
 import { getVoiceMemoryService } from './voice-memory.service';
+import { APP_NAME, APP_SHORT_NAME } from '../../shared/constants/brand';
 
 const REMOTE_SERVER_PORT = 42_780;
 const REMOTE_VOICE_SERVE_PORT = 8_443;
@@ -45,7 +46,7 @@ const REMOTE_VOICE_HTML = String.raw`<!doctype html>
   <meta name="theme-color" content="#090a0e">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>Build Remote Agent</title>
+  <title>${APP_NAME} Remote Agent</title>
   <style>
     :root { color-scheme:dark; --app-height:100dvh; --bg:#090a0e; --panel:#111218; --panel-2:#17181f; --line:#292a33; --text:#f3f0eb; --muted:#8b8d98; --faint:#62646f; --amber:#d97757; --violet:#b979ff; --mint:#49d69a; }
     * { box-sizing:border-box; }
@@ -186,13 +187,13 @@ const REMOTE_VOICE_HTML = String.raw`<!doctype html>
   <div class="ambient"></div>
   <div class="app">
     <header class="topbar">
-      <div class="identity"><div class="mark">B</div><div class="identity-copy"><div class="product">Build Remote Agent</div><div id="session">Connecting to Build…</div><div id="host"></div></div></div>
+      <div class="identity"><div class="mark">A</div><div class="identity-copy"><div class="product">${APP_NAME} Remote Agent</div><div id="session">Connecting to ${APP_NAME}…</div><div id="host"></div></div></div>
       <div class="connection" aria-live="polite"><span class="connection-dot"></span><span id="status">Ready</span></div>
     </header>
     <main class="conversation" id="conversation">
       <section class="welcome" id="welcome">
         <div class="welcome-orb" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8"/></svg></div>
-        <h1>Your Build session, wherever you are.</h1>
+        <h1>Your ${APP_NAME} session, wherever you are.</h1>
         <p>Type or talk naturally. I have this session's context and can inspect status, answer questions, navigate tabs, and continue the work.</p>
         <div class="suggestions">
           <button class="suggestion" type="button" data-prompt="What is the latest status in this session?"><strong>Catch me up</strong><span>Get the latest work and blockers</span></button>
@@ -200,14 +201,14 @@ const REMOTE_VOICE_HTML = String.raw`<!doctype html>
           <button class="suggestion" type="button" data-prompt="Summarize what changed most recently and what you recommend next."><strong>What changed?</strong><span>Review recent progress and next steps</span></button>
         </div>
       </section>
-      <section class="messages" id="messages" role="log" aria-label="Conversation with Build"></section>
+      <section class="messages" id="messages" role="log" aria-label="Conversation with ${APP_SHORT_NAME}"></section>
     </main>
     <footer class="composer-dock">
       <div class="composer-inner">
         <div id="error" role="alert"></div>
         <div class="composer-meta"><span id="hint">Chat is ready · tap the microphone for voice</span><div class="session-controls"><button id="mute" type="button" disabled>Mute</button><button id="end" type="button" disabled>Disconnect</button></div></div>
         <form class="composer" id="chat-form">
-          <textarea id="chat-input" aria-label="Message Build" autocomplete="off" enterkeyhint="send" maxlength="12000" rows="1" placeholder="Message Build…"></textarea>
+          <textarea id="chat-input" aria-label="Message ${APP_SHORT_NAME}" autocomplete="off" enterkeyhint="send" maxlength="12000" rows="1" placeholder="Message ${APP_SHORT_NAME}…"></textarea>
           <div class="composer-actions">
             <button id="orb" class="voice-button" type="button" aria-label="Start voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8"/></svg></button>
             <span class="voice-label">Voice</span><span class="composer-spacer"></span>
@@ -227,7 +228,7 @@ const REMOTE_VOICE_HTML = String.raw`<!doctype html>
     var chatForm=document.getElementById('chat-form'),chatInput=document.getElementById('chat-input'),chatSend=document.getElementById('chat-send');
     var mute=document.getElementById('mute'),end=document.getElementById('end');
     function setViewportHeight(){document.documentElement.style.setProperty('--app-height',(window.visualViewport?window.visualViewport.height:window.innerHeight)+'px');}
-    function setState(name,detail){document.body.classList.remove('listening','speaking');if(name)document.body.classList.add(name);status.textContent=detail;orb.setAttribute('aria-label',name==='listening'?'Voice is listening':name==='speaking'?'Build is speaking':'Start voice');}
+    function setState(name,detail){document.body.classList.remove('listening','speaking');if(name)document.body.classList.add(name);status.textContent=detail;orb.setAttribute('aria-label',name==='listening'?'Voice is listening':name==='speaking'?'${APP_SHORT_NAME} is speaking':'Start voice');}
     function readyLabel(){return microphoneActive?(muted?'Muted':'Listening'):'Chat ready';}
     function setGenerating(value){responseActive=value;document.body.classList.toggle('generating',value);syncDraftState();}
     function syncDraftState(){var hasDraft=Boolean(chatInput.value.trim());document.body.classList.toggle('has-draft',hasDraft);chatSend.setAttribute('aria-label',responseActive&&!hasDraft?'Stop response':'Send message');}
@@ -238,7 +239,7 @@ const REMOTE_VOICE_HTML = String.raw`<!doctype html>
     }
     function renderRichText(target,text){
       target.replaceChildren();target.setAttribute('data-raw',text||'');
-      if(!text){var typing=document.createElement('div');typing.className='typing';typing.setAttribute('aria-label','Build is thinking');for(var d=0;d<3;d++)typing.append(document.createElement('i'));target.append(typing);return;}
+      if(!text){var typing=document.createElement('div');typing.className='typing';typing.setAttribute('aria-label','${APP_SHORT_NAME} is thinking');for(var d=0;d<3;d++)typing.append(document.createElement('i'));target.append(typing);return;}
       var lines=text.split('\n'),i=0,tick3=String.fromCharCode(96).repeat(3);
       while(i<lines.length){var current=lines[i];if(!current.trim()){i++;continue;}
         if(current.slice(0,3)===tick3){var code=[],language=current.slice(3).trim();i++;while(i<lines.length&&lines[i].slice(0,3)!==tick3){code.push(lines[i]);i++;}if(i<lines.length)i++;var pre=document.createElement('pre'),codeNode=document.createElement('code');if(language)codeNode.setAttribute('data-language',language);codeNode.textContent=code.join('\n');pre.append(codeNode);target.append(pre);continue;}
@@ -253,20 +254,20 @@ const REMOTE_VOICE_HTML = String.raw`<!doctype html>
     function line(who,words,forceNew){
       var rows=messages.querySelectorAll('.message'),last=rows[rows.length-1],row,content;
       if(!forceNew&&last&&last.getAttribute('data-who')===who){row=last;content=row.querySelector('.rich-text');}
-      else{row=document.createElement('article');row.className='message';row.setAttribute('data-who',who);var avatar=document.createElement('div');avatar.className='avatar';avatar.textContent=who==='You'?'Y':'B';var main=document.createElement('div');main.className='message-main';var label=document.createElement('div');label.className='message-label';label.textContent=who;var card=document.createElement('div');card.className='message-card';content=document.createElement('div');content.className='rich-text';card.append(content);main.append(label,card);if(who==='Build'){var actions=document.createElement('div');actions.className='message-actions';var copy=document.createElement('button');copy.type='button';copy.className='copy-message';copy.textContent='Copy';copy.onclick=function(){navigator.clipboard.writeText(content.getAttribute('data-raw')||'').then(function(){copy.textContent='Copied';setTimeout(function(){copy.textContent='Copy';},1200);}).catch(function(){});};actions.append(copy);main.append(actions);}row.append(avatar,main);messages.append(row);}
+      else{row=document.createElement('article');row.className='message';row.setAttribute('data-who',who);var avatar=document.createElement('div');avatar.className='avatar';avatar.textContent=who==='You'?'Y':'A';var main=document.createElement('div');main.className='message-main';var label=document.createElement('div');label.className='message-label';label.textContent=who;var card=document.createElement('div');card.className='message-card';content=document.createElement('div');content.className='rich-text';card.append(content);main.append(label,card);if(who==='${APP_SHORT_NAME}'){var actions=document.createElement('div');actions.className='message-actions';var copy=document.createElement('button');copy.type='button';copy.className='copy-message';copy.textContent='Copy';copy.onclick=function(){navigator.clipboard.writeText(content.getAttribute('data-raw')||'').then(function(){copy.textContent='Copied';setTimeout(function(){copy.textContent='Copy';},1200);}).catch(function(){});};actions.append(copy);main.append(actions);}row.append(avatar,main);messages.append(row);}
       renderRichText(content,words||'');welcome.hidden=true;scrollToLatest();return row;
     }
     function send(outgoing){if(dc&&dc.readyState==='open')dc.send(JSON.stringify(outgoing));}
     function remember(role,content){if(!content||!content.trim())return;fetch('/api/memory',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({entry:{role:role,content:content}})}).catch(function(){});}
     function createResponse(){if(responseActive){responsePending=true;return;}setGenerating(true);send({type:'response.create'});}
     function cancelResponse(){if(!responseActive)return;responsePending=false;send({type:'response.cancel'});setGenerating(false);setState('',readyLabel());}
-    function toolLabel(name){var labels={steer_build:'Sending work to Build',DesignMode:'Starting DesignMode',get_build_status:'Reading session status',respond_to_build_question:'Responding to Build question',review_build_plan:'Reviewing Build plan',list_build_sessions:'Finding active sessions',switch_build_session:'Switching Build session',switch_build_tab:'Switching Build tab',rename_build_tab:'Renaming Build tab',fork_build_session:'Starting parallel work',start_new_build_tab:'Starting a new Build tab',inspect_build_screen:'Inspecting the Build screen',control_build_ui:'Controlling the Build interface'};return labels[name]||('Using '+String(name||'Build tool').replaceAll('_',' '));}
+    function toolLabel(name){var labels={steer_build:'Sending work to ${APP_SHORT_NAME}',DesignMode:'Starting DesignMode',get_build_status:'Reading session status',respond_to_build_question:'Responding to question',review_build_plan:'Reviewing plan',list_build_sessions:'Finding active sessions',switch_build_session:'Switching session',switch_build_tab:'Switching tab',rename_build_tab:'Renaming tab',fork_build_session:'Starting parallel work',start_new_build_tab:'Starting a new tab',inspect_build_screen:'Inspecting the ${APP_NAME} screen',control_build_ui:'Controlling the ${APP_NAME} interface'};return labels[name]||('Using '+String(name||'${APP_SHORT_NAME} tool').replaceAll('_',' '));}
     function toolActivity(item,state,detail){var callId=item.call_id||item.id||item.item_id;if(!callId)return;var row=toolRows.get(callId);if(!row){row=document.createElement('div');row.className='activity';row.setAttribute('data-call-id',callId);var icon=document.createElement('span');icon.className='activity-icon';var copy=document.createElement('div');copy.className='activity-copy';var title=document.createElement('strong');title.textContent=toolLabel(item.name);var sub=document.createElement('span');copy.append(title,sub);row.append(icon,copy);messages.append(row);toolRows.set(callId,row);welcome.hidden=true;}row.setAttribute('data-state',state);row.querySelector('.activity-icon').textContent=state==='done'?'✓':state==='error'?'!':'';row.querySelector('.activity-copy span').textContent=detail||(state==='running'?'Working…':state==='done'?'Complete':'Could not complete');scrollToLatest();}
-    function removeEmptyBuildMessage(){var empty=messages.querySelectorAll('.message[data-who="Build"] .rich-text[data-raw=""]');var last=empty[empty.length-1];if(last&&last.closest('.message'))last.closest('.message').remove();}
+    function removeEmptyBuildMessage(){var empty=messages.querySelectorAll('.message[data-who="${APP_SHORT_NAME}"] .rich-text[data-raw=""]');var last=empty[empty.length-1];if(last&&last.closest('.message'))last.closest('.message').remove();}
     async function runTool(item){
       if(!item.call_id||handled.has(item.call_id))return;handled.add(item.call_id);var params={};try{params=JSON.parse(item.arguments||'{}');}catch(_){}var ok=true,result;
-      try{var response=await fetch('/api/tool',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({toolCallId:item.call_id,toolName:item.name,parameters:params})});var payload=await response.json();if(!response.ok||!payload.success)throw new Error(payload.error||'Build tool failed');result=payload.result;}catch(e){ok=false;result=e.message||'Build tool failed';}
-      toolActivity(item,ok?'done':'error',ok?'Complete':String(result||'Build tool failed'));var output=typeof result==='string'?result:result.output;send({type:'conversation.item.create',item:{type:'function_call_output',call_id:item.call_id,output:JSON.stringify({ok:ok,result:output})}});if(ok&&result&&typeof result!=='string'&&result.inputImageDataUrl)send({type:'conversation.item.create',item:{type:'message',role:'user',content:[{type:'input_image',image_url:result.inputImageDataUrl}]}});createResponse();
+      try{var response=await fetch('/api/tool',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({toolCallId:item.call_id,toolName:item.name,parameters:params})});var payload=await response.json();if(!response.ok||!payload.success)throw new Error(payload.error||'${APP_SHORT_NAME} tool failed');result=payload.result;}catch(e){ok=false;result=e.message||'${APP_SHORT_NAME} tool failed';}
+      toolActivity(item,ok?'done':'error',ok?'Complete':String(result||'${APP_SHORT_NAME} tool failed'));var output=typeof result==='string'?result:result.output;send({type:'conversation.item.create',item:{type:'function_call_output',call_id:item.call_id,output:JSON.stringify({ok:ok,result:output})}});if(ok&&result&&typeof result!=='string'&&result.inputImageDataUrl)send({type:'conversation.item.create',item:{type:'message',role:'user',content:[{type:'input_image',image_url:result.inputImageDataUrl}]}});createResponse();
     }
     async function submitChat(text){
       if(!text)return;chatSend.disabled=true;error.textContent='';if(!connected)await connect(false);chatSend.disabled=false;if(!connected){chatInput.value=text;resizeInput();chatInput.focus();return;}if(responseActive)cancelResponse();line('You',text,true);remember('user',text);send({type:'conversation.item.create',item:{type:'message',role:'user',content:[{type:'input_text',text:text}]}});setState('','Thinking…');createResponse();
@@ -276,9 +277,9 @@ const REMOTE_VOICE_HTML = String.raw`<!doctype html>
       else if(e.type==='input_audio_buffer.speech_stopped'){setGenerating(true);setState('','Thinking…');}
       else if(e.type==='conversation.item.input_audio_transcription.delta'){userText+=e.delta||'';line('You',userText,!userMessageStarted);userMessageStarted=true;}
       else if(e.type==='conversation.item.input_audio_transcription.completed'){userText=e.transcript||userText;line('You',userText,!userMessageStarted);userMessageStarted=true;remember('user',userText);}
-      else if(e.type==='response.created'){setGenerating(true);agentText='';agentMessageStarted=true;line('Build','',true);setState('speaking','Build is responding');}
-      else if(e.type==='response.output_audio_transcript.delta'||e.type==='response.output_text.delta'){agentText+=e.delta||'';line('Build',agentText,!agentMessageStarted);agentMessageStarted=true;}
-      else if(e.type==='response.output_audio_transcript.done'||e.type==='response.output_text.done'){agentText=e.transcript||agentText;line('Build',agentText,!agentMessageStarted);agentMessageStarted=true;}
+      else if(e.type==='response.created'){setGenerating(true);agentText='';agentMessageStarted=true;line('${APP_SHORT_NAME}','',true);setState('speaking','${APP_SHORT_NAME} is responding');}
+      else if(e.type==='response.output_audio_transcript.delta'||e.type==='response.output_text.delta'){agentText+=e.delta||'';line('${APP_SHORT_NAME}',agentText,!agentMessageStarted);agentMessageStarted=true;}
+      else if(e.type==='response.output_audio_transcript.done'||e.type==='response.output_text.done'){agentText=e.transcript||agentText;line('${APP_SHORT_NAME}',agentText,!agentMessageStarted);agentMessageStarted=true;}
       else if(e.type==='response.output_item.added'&&e.item&&e.item.type==='function_call')toolActivity(e.item,'running','Working…');
       else if(e.type==='response.output_item.done'&&e.item&&e.item.type==='function_call')runTool(e.item);
       else if(e.type==='output_audio_buffer.stopped'||e.type==='output_audio_buffer.cleared')setState('',readyLabel());
@@ -301,7 +302,7 @@ const REMOTE_VOICE_HTML = String.raw`<!doctype html>
     }
     async function connect(withMicrophone){
       if(connected){if(withMicrophone&&!microphoneActive)await enableMicrophone();return;}if(connecting)return;connecting=true;error.textContent='';orb.disabled=true;setState('','Connecting…');
-      try{var bootResponse=await fetch('/api/bootstrap',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});var boot=await bootResponse.json();if(!bootResponse.ok||!boot.success||!boot.clientSecret)throw new Error(boot.error||'Build did not provide a Realtime session');applyRuntimeStatus(boot);pc=new RTCPeerConnection();audioTransceiver=pc.addTransceiver('audio',{direction:'sendrecv'});if(withMicrophone){stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});var inputTrack=stream.getAudioTracks()[0];if(!inputTrack)throw new Error('No microphone was available');await audioTransceiver.sender.replaceTrack(inputTrack);microphoneActive=true;}audio=document.createElement('audio');audio.autoplay=true;audio.style.display='none';document.body.appendChild(audio);pc.ontrack=function(x){audio.srcObject=x.streams[0];audio.play().catch(function(){});};dc=pc.createDataChannel('oai-events');dc.onmessage=function(x){try{event(JSON.parse(String(x.data)));}catch(_){}};var opened=new Promise(function(resolve,reject){var timer=setTimeout(function(){reject(new Error('Realtime connection timed out'));},15000);dc.onopen=function(){clearTimeout(timer);resolve();};dc.onerror=function(){clearTimeout(timer);reject(new Error('Realtime data channel failed'));};});var offer=await pc.createOffer();await pc.setLocalDescription(offer);var answer=await fetch('https://api.openai.com/v1/realtime/calls',{method:'POST',headers:{Authorization:'Bearer '+boot.clientSecret,'Content-Type':'application/sdp'},body:offer.sdp});if(!answer.ok)throw new Error('OpenAI Realtime handshake failed ('+answer.status+')');await pc.setRemoteDescription({type:'answer',sdp:await answer.text()});await opened;connected=true;connecting=false;document.body.classList.add('connected');mute.disabled=!microphoneActive;end.disabled=false;orb.disabled=false;setState(microphoneActive?'listening':'',readyLabel());hint.textContent=microphoneActive?'Speak or type · interrupt anytime':'Connected for chat · tap the microphone for voice';pc.onconnectionstatechange=function(){if(pc&&['failed','disconnected','closed'].indexOf(pc.connectionState)>=0&&connected){void disconnect().then(function(){fail('Remote Agent connection was lost');});}};}catch(e){await disconnect();fail(e.message||'Could not start Remote Agent');}
+      try{var bootResponse=await fetch('/api/bootstrap',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});var boot=await bootResponse.json();if(!bootResponse.ok||!boot.success||!boot.clientSecret)throw new Error(boot.error||'${APP_NAME} did not provide a Realtime session');applyRuntimeStatus(boot);pc=new RTCPeerConnection();audioTransceiver=pc.addTransceiver('audio',{direction:'sendrecv'});if(withMicrophone){stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});var inputTrack=stream.getAudioTracks()[0];if(!inputTrack)throw new Error('No microphone was available');await audioTransceiver.sender.replaceTrack(inputTrack);microphoneActive=true;}audio=document.createElement('audio');audio.autoplay=true;audio.style.display='none';document.body.appendChild(audio);pc.ontrack=function(x){audio.srcObject=x.streams[0];audio.play().catch(function(){});};dc=pc.createDataChannel('oai-events');dc.onmessage=function(x){try{event(JSON.parse(String(x.data)));}catch(_){}};var opened=new Promise(function(resolve,reject){var timer=setTimeout(function(){reject(new Error('Realtime connection timed out'));},15000);dc.onopen=function(){clearTimeout(timer);resolve();};dc.onerror=function(){clearTimeout(timer);reject(new Error('Realtime data channel failed'));};});var offer=await pc.createOffer();await pc.setLocalDescription(offer);var answer=await fetch('https://api.openai.com/v1/realtime/calls',{method:'POST',headers:{Authorization:'Bearer '+boot.clientSecret,'Content-Type':'application/sdp'},body:offer.sdp});if(!answer.ok)throw new Error('OpenAI Realtime handshake failed ('+answer.status+')');await pc.setRemoteDescription({type:'answer',sdp:await answer.text()});await opened;connected=true;connecting=false;document.body.classList.add('connected');mute.disabled=!microphoneActive;end.disabled=false;orb.disabled=false;setState(microphoneActive?'listening':'',readyLabel());hint.textContent=microphoneActive?'Speak or type · interrupt anytime':'Connected for chat · tap the microphone for voice';pc.onconnectionstatechange=function(){if(pc&&['failed','disconnected','closed'].indexOf(pc.connectionState)>=0&&connected){void disconnect().then(function(){fail('Remote Agent connection was lost');});}};}catch(e){await disconnect();fail(e.message||'Could not start Remote Agent');}
     }
     orb.onclick=function(){void connect(true);};end.onclick=disconnect;mute.onclick=function(){if(!stream)return;muted=!muted;stream.getAudioTracks().forEach(function(t){t.enabled=!muted;});mute.textContent=muted?'Unmute':'Mute';setState('',muted?'Muted':'Listening');};
     chatInput.addEventListener('input',resizeInput);chatInput.addEventListener('keydown',function(keyEvent){if(keyEvent.key==='Enter'&&!keyEvent.shiftKey&&!keyEvent.isComposing){keyEvent.preventDefault();chatForm.requestSubmit();}});
@@ -492,7 +493,7 @@ export class RemoteVoiceService {
         sessionId: deployment.status.sessionId,
         sessionName: deployment.status.sessionName,
         host: deployment.status.host,
-        error: 'This SSH host is serving a different Build session. Deploy Remote Agent again from this tab.',
+        error: `This SSH host is serving a different ${APP_NAME} session. Deploy Remote Agent again from this tab.`,
       };
     }
     if (this.active !== deployment) return this.active?.status || this.deployingStatus || { active: false };
@@ -664,7 +665,7 @@ export class RemoteVoiceService {
 
     const session = (this.sessionStore.get(`sessions.${sessionId}`)
       || this.sessionStore.get(`discoveredSessions.${sessionId}`)) as Session | undefined;
-    if (!session) throw new Error('The selected Build session no longer exists.');
+    if (!session) throw new Error(`The selected ${APP_NAME} session no longer exists.`);
     if (!session.sshConfig) throw new Error('Remote Voice currently supports SSH sessions. Open an SSH tab and try again.');
 
     if (this.active) await this.stop();

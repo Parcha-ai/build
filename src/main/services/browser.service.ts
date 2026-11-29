@@ -16,6 +16,7 @@ import {
   type LoginFieldDescriptor,
   type LoginFieldPlan,
 } from './onepassword-match';
+import { APP_NAME } from '../../shared/constants/brand';
 
 export interface BrowserSnapshot {
   url: string;
@@ -1226,7 +1227,7 @@ export class BrowserService {
       siteMismatch: true,
       itemSites: describeItemSites(urls),
       error: urls.length === 0
-        ? `This login has no website saved, so Build won't fill it on ${startIdentity.host} automatically.`
+        ? `This login has no website saved, so ${APP_NAME} won't fill it on ${startIdentity.host} automatically.`
         : `This login is saved for ${describeItemSites(urls).join(', ')}, not ${startIdentity.host}.`,
     });
     if (!options.allowSiteMismatch && !isPageAllowedForItem(listedItemUrls, startUrl)) return mismatch(listedItemUrls);
