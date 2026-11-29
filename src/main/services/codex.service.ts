@@ -3,8 +3,10 @@ import {
   codexBusyThreadMessage,
   codexForkName,
   codexResumeFailureAction,
+  isCodexThreadBusy,
   type CodexForkRepair,
 } from '../../shared/utils/codex-resume';
+import { CODEX_DAEMON_PROXY_ARGS, connectCodexDaemonOverStdio } from './codex-daemon-transport';
 import { codexManagerConfigArgs } from './native-manager-workers';
 import Store from 'electron-store';
 import { spawn, ChildProcess } from 'child_process';
@@ -175,11 +177,39 @@ interface ActiveCodexAppServer {
   assetCleanups: Array<() => Promise<void>>;
   serverKey: string;
   idleTimer?: ReturnType<typeof setTimeout>;
+  /** Connected to the host's managed Codex daemon instead of a Build-owned app-server. */
+  viaDaemon?: boolean;
+}
+
+const CODEX_TERMINAL_FAILURE = Symbol('codexTerminalFailure');
+function markCodexTerminalFailure(error: Error): void {
+  (error as Error & { [CODEX_TERMINAL_FAILURE]?: boolean })[CODEX_TERMINAL_FAILURE] = true;
+}
+function isCodexTerminalFailure(error: unknown): boolean {
+  return Boolean(error && (error as { [CODEX_TERMINAL_FAILURE]?: boolean })[CODEX_TERMINAL_FAILURE]);
+}
+
+/** The thread's writer lock is held by another Codex client; try the host's daemon. */
+class CodexThreadHeldElsewhereError extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+    this.name = 'CodexThreadHeldElsewhereError';
+  }
+}
+
+/** No managed Codex daemon answered on the host. */
+class CodexDaemonUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CodexDaemonUnavailableError';
+  }
 }
 
 class CodexServiceImpl {
   private activeProcesses: Map<string, { process: ChildProcess; abortController: AbortController }> = new Map();
   private activeAppServers: Map<string, ActiveCodexAppServer> = new Map();
+  /** Threads whose writer lock belongs to a managed Codex daemon (ChatGPT remote control). */
+  private daemonOwnedThreads = new Set<string>();
   private codexBinaryPath: string | null = null;
   private codexThreadIds: Map<string, string> = new Map();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -197,6 +227,12 @@ class CodexServiceImpl {
     }
     if (state.idleTimer) clearTimeout(state.idleTimer);
     console.log(`[Codex App Server] Retiring server for ${sessionId.substring(0, 8)} (${reason})`);
+    if (state.viaDaemon && state.turnId) {
+      // The daemon owns the turn: dropping our proxy would leave it running.
+      state.connection
+        .request('turn/interrupt', { threadId: state.threadId, turnId: state.turnId }, 5_000)
+        .catch((error) => console.warn('[Codex Daemon] turn/interrupt failed:', error instanceof Error ? error.message : error));
+    }
     state.connection.endInput();
     state.connection.dispose(new Error(`Codex app-server retired: ${reason}`));
     state.process.kill('SIGTERM');
@@ -863,6 +899,8 @@ class CodexServiceImpl {
     imagePaths: string[] = [],
     executionMode?: CodexExecutionMode,
     nativeThread?: CodexNativeThreadOptions,
+    viaDaemon = false,
+    waitWhenBusy = false,
   ): AsyncGenerator<CodexJsonEvent> {
     const startupStartedAt = Date.now();
     const logStartupStage = (stage: string) => {
@@ -883,9 +921,13 @@ class CodexServiceImpl {
     // stdio:// is the app-server default across Codex CLI versions. --stdio
     // was added later and makes older-but-supported remote CLIs (for example
     // 0.124.0) exit immediately with "unexpected argument '--stdio'".
-    const args = ['app-server'];
-    this.appendProviderConfigArgs(args, codexModel);
-    args.push(...codexManagerConfigArgs(executionMode?.policy?.workflow));
+    // Daemon mode relays to the host's running app-server, which keeps its own
+    // config; model, cwd, approvals and sandbox still travel per request.
+    const args = viaDaemon ? [...CODEX_DAEMON_PROXY_ARGS] : ['app-server'];
+    if (!viaDaemon) {
+      this.appendProviderConfigArgs(args, codexModel);
+      args.push(...codexManagerConfigArgs(executionMode?.policy?.workflow));
+    }
     const env: Record<string, string> = { ...process.env as Record<string, string> };
     this.applyProviderEnv(env, apiKey, codexModel);
     Object.assign(env, executionMode?.policy?.env || {});
@@ -897,6 +939,7 @@ class CodexServiceImpl {
       codexModel: codexModel || '',
       ssh: sshConfig ? [sshConfig.host, sshConfig.port, sshConfig.username] : null,
       providerArgs: args,
+      viaDaemon,
       providerCredential: apiKey || '',
       policyEnvironment: executionMode?.policy?.env || {},
     });
@@ -924,6 +967,17 @@ class CodexServiceImpl {
     const abortController = canReuse ? pooled!.abortController : new AbortController();
     const child: ChildProcess | SpawnedProcess = canReuse
       ? pooled!.process
+      : sshConfig && viaDaemon
+        // The turn lives in the daemon, so the relay must not become a
+        // detached bridge job that recovery would mistake for a live turn.
+        ? sshService.createConnectionOwnedCommandProcess(sessionId, sshConfig, {
+            command: 'codex',
+            args,
+            cwd: workingDir,
+            env: processEnv,
+            signal: abortController.signal,
+            closeStdinOnEnd: true,
+          })
       : sshConfig
         ? sshService.createDetachedCommandProcess(sessionId, sshConfig, {
             command: 'codex',
@@ -966,7 +1020,12 @@ class CodexServiceImpl {
       });
     }
 
-    const connection = canReuse ? pooled!.connection : new CodexAppServerConnection(stdin, stdout);
+    const connectionStreams = !canReuse && viaDaemon
+      ? connectCodexDaemonOverStdio(stdin, stdout)
+      : { input: stdin, output: stdout };
+    const connection = canReuse
+      ? pooled!.connection
+      : new CodexAppServerConnection(connectionStreams.input, connectionStreams.output);
     if (!canReuse) {
       child.once('exit', (code, signal) => {
         const diagnostic = connection.getDiagnostics() || stderrDiagnostic.trim();
@@ -989,6 +1048,15 @@ class CodexServiceImpl {
           await sshService.setDetachedBridgeJobIdle(sessionId, sshConfig, child.remoteBridgeJobDir, false);
         }
         logStartupStage('warm connection ready');
+      } else if (viaDaemon) {
+        try {
+          await connection.initialize();
+        } catch (error) {
+          throw new CodexDaemonUnavailableError(
+            `No Codex daemon answered: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        logStartupStage('daemon initialized');
       } else {
         await connection.initialize();
         logStartupStage('initialized');
@@ -1037,6 +1105,11 @@ class CodexServiceImpl {
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             const decision = codexResumeFailureAction(message, attempt, Boolean(this.importedRemoteThreadId(sessionId)));
+            if (!viaDaemon && !waitWhenBusy && attempt === 0 && isCodexThreadBusy(message)) {
+              // Usually the host's managed daemon (ChatGPT remote control) has
+              // the thread loaded and keeps its writer lock indefinitely.
+              throw new CodexThreadHeldElsewhereError(message);
+            }
             if (decision === 'retry') {
               console.warn(`[Codex App Server] Thread ${nativeThread.resumeThreadId} is busy (${message}); retrying in ${CODEX_BUSY_RETRY_MS / 1000}s`);
               await new Promise((resolve) => setTimeout(resolve, CODEX_BUSY_RETRY_MS));
@@ -1104,6 +1177,7 @@ class CodexServiceImpl {
             sshConfig,
             assetCleanups: [],
             serverKey,
+            viaDaemon,
           };
       activeState.threadId = threadId;
       activeState.turnId = turnId;
@@ -1132,6 +1206,10 @@ class CodexServiceImpl {
         // same app-server connection as the root. Filtering only turn/started
         // lets a child's final agentMessage and turn/completed terminate the
         // visible Build turn before the root has integrated the result.
+        // A daemon connection can also carry other loaded threads' traffic.
+        const notificationThreadId = typeof message.params?.threadId === 'string' ? message.params.threadId : undefined;
+        if (notificationThreadId && notificationThreadId !== activeState.threadId) continue;
+
         const notificationTurnId = getCodexAppServerMessageTurnId(message);
         if (notificationTurnId && notificationTurnId !== activeState.turnId) {
           console.log(
@@ -1175,7 +1253,8 @@ class CodexServiceImpl {
       if (!terminalEventSeen) {
         throw new Error(pendingAppServerError || 'Codex app-server ended before the active turn completed');
       }
-    } catch (error) {
+    } catch (caught) {
+      let error = caught;
       // Detached SSH startup failures arrive on the process emitter while the
       // JSON-RPC reader only sees stdout close. Preserve the actionable launch
       // error (bad cwd, missing CLI, bridge failure) instead of replacing it
@@ -1185,8 +1264,11 @@ class CodexServiceImpl {
         && error instanceof Error
         && /app-server (?:output|connection) closed|app-server is not writable/i.test(error.message)
       ) {
-        throw processError;
+        error = processError;
       }
+      // Before turn/start was accepted no remote turn exists, so SSH recovery
+      // has nothing to reattach to: the failure must reach the chat.
+      if (!activeState && error instanceof Error) markCodexTerminalFailure(error);
       throw error;
     } finally {
       for (const cleanup of activeState?.assetCleanups || []) {
@@ -1215,6 +1297,57 @@ class CodexServiceImpl {
         if (activeState && stillOwned) this.activeAppServers.delete(sessionId);
         connection.endInput();
         connection.dispose();
+      }
+    }
+  }
+
+  /**
+   * Run an app-server turn, moving to the host's managed Codex daemon when it
+   * holds the thread's writer lock. Nothing has been yielded when either
+   * handoff error is thrown, so retrying on the other transport is safe.
+   */
+  private async *runCodexAppServerTurn(
+    sessionId: string,
+    prompt: string,
+    workingDir: string,
+    apiKey: string | undefined,
+    sshConfig: SSHConfig | undefined,
+    codexModel: string | undefined,
+    imagePaths: string[],
+    executionMode: CodexExecutionMode | undefined,
+    nativeThread: CodexNativeThreadOptions,
+  ): AsyncGenerator<CodexJsonEvent> {
+    const threadId = nativeThread.resumeThreadId;
+    const run = (viaDaemon: boolean) => this.spawnCodexAppServer(
+      sessionId, prompt, workingDir, apiKey, sshConfig, codexModel, imagePaths, executionMode, nativeThread, viaDaemon,
+    );
+    if (threadId && this.daemonOwnedThreads.has(threadId)) {
+      try {
+        yield* run(true);
+        return;
+      } catch (error) {
+        if (!(error instanceof CodexDaemonUnavailableError)) throw error;
+        console.warn(`[Codex Daemon] ${error.message}; using Build's own app-server for ${threadId}`);
+        this.daemonOwnedThreads.delete(threadId);
+      }
+    }
+    try {
+      yield* run(false);
+    } catch (error) {
+      if (!(error instanceof CodexThreadHeldElsewhereError) || !threadId) throw error;
+      console.log(`[Codex Daemon] Thread ${threadId} is held by another Codex client (${error.reason}); sending this turn through the host's Codex daemon`);
+      this.daemonOwnedThreads.add(threadId);
+      try {
+        yield* run(true);
+      } catch (daemonError) {
+        if (!(daemonError instanceof CodexDaemonUnavailableError)) throw daemonError;
+        this.daemonOwnedThreads.delete(threadId);
+        // No daemon: the lock belongs to some other client. Wait it out.
+        console.warn(`[Codex Daemon] ${daemonError.message}; waiting for thread ${threadId} instead`);
+        yield* this.spawnCodexAppServer(
+          sessionId, prompt, workingDir, apiKey, sshConfig, codexModel, imagePaths, executionMode,
+          nativeThread, false, true,
+        );
       }
     }
   }
@@ -1625,7 +1758,7 @@ class CodexServiceImpl {
     // queued messages can steer the active turn. One-off Codex tool calls keep
     // the simpler exec transport.
     const eventSource = preparedNativeThread?.persistThread
-      ? this.spawnCodexAppServer(
+      ? this.runCodexAppServerTurn(
           sessionId,
           safePrompt,
           workingDir,
@@ -1649,7 +1782,11 @@ class CodexServiceImpl {
       if ((error as Error).name === 'AbortError') {
         yield { type: 'complete' };
       } else {
-        yield { type: 'error', error: error instanceof Error ? error.message : String(error) };
+        yield {
+          type: 'error',
+          error: error instanceof Error ? error.message : String(error),
+          terminalFailure: isCodexTerminalFailure(error),
+        };
       }
     } finally {
       await preparedAssets.cleanup().catch((error) => {

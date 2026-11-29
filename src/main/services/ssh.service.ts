@@ -2353,6 +2353,19 @@ done
     };
   }
 
+  /**
+   * A remote command that lives only as long as this SSH connection, with no
+   * detached bridge job. For relays (e.g. `codex app-server proxy`) whose work
+   * survives elsewhere: a stranded bridge job would look like a live turn.
+   */
+  createConnectionOwnedCommandProcess(
+    sessionId: string,
+    config: SSHConfig,
+    options: RemoteCommandProcessOptions
+  ): SpawnedProcess {
+    return this.createDirectCommandProcess(sessionId, config, options);
+  }
+
   private createDirectCommandProcess(
     sessionId: string,
     config: SSHConfig,

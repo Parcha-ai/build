@@ -3092,6 +3092,17 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     };
     if (!suppressUserMessage && !alreadyInChat) {
       state.addMessage(sessionId, userMessage);
+    } else if (alreadyInChat) {
+      // A queued message was echoed when it was typed. Now that it actually
+      // sends, move it after the reply it waited for.
+      set((current) => ({
+        messages: {
+          ...current.messages,
+          [sessionId]: (current.messages[sessionId] || []).map((candidate) =>
+            candidate.id === userMessage.id ? { ...candidate, timestamp: submittedAt } : candidate),
+        },
+      }));
+      state = get();
     }
 
     let backendActiveQuery = false;

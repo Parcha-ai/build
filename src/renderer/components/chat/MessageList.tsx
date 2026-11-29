@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { FileCode, Image, Loader2, Target } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import MessageBubble from './MessageBubble';
 import HtmlArtifactLink from './HtmlArtifactLink';
 import ToolCallCard from './ToolCallCard';
@@ -23,75 +23,6 @@ interface QueuedMessage {
   timestamp: number;
 }
 
-interface QueuedAttachment {
-  type?: string;
-  name: string;
-  content?: string;
-  screenshot?: string;
-}
-
-function queuedAttachment(value: unknown): QueuedAttachment | null {
-  if (!value || typeof value !== 'object') return null;
-  const candidate = value as Record<string, unknown>;
-  if (typeof candidate.name !== 'string' || !candidate.name.trim()) return null;
-  return {
-    type: typeof candidate.type === 'string' ? candidate.type : undefined,
-    name: candidate.name,
-    content: typeof candidate.content === 'string' ? candidate.content : undefined,
-    screenshot: typeof candidate.screenshot === 'string' ? candidate.screenshot : undefined,
-  };
-}
-
-function attachmentImageSource(attachment: QueuedAttachment): string | null {
-  const imageData = attachment.type === 'image'
-    ? attachment.content
-    : attachment.type === 'dom_element'
-      ? attachment.screenshot
-      : undefined;
-  if (!imageData) return null;
-  return imageData.startsWith('data:') ? imageData : `data:image/png;base64,${imageData}`;
-}
-
-function QueuedAttachmentChips({ attachments }: { attachments?: unknown[] }) {
-  const visibleAttachments = (attachments || [])
-    .map(queuedAttachment)
-    .filter((attachment): attachment is QueuedAttachment => Boolean(attachment));
-  if (visibleAttachments.length === 0) return null;
-
-  return (
-    <div className="mt-2 flex flex-wrap gap-1.5" data-testid="queued-attachment-chips">
-      {visibleAttachments.map((attachment, index) => {
-        const imageSource = attachmentImageSource(attachment);
-        const Icon = attachment.type === 'dom_element'
-          ? Target
-          : attachment.type === 'image'
-            ? Image
-            : FileCode;
-        return (
-          <div
-            key={`${attachment.name}-${index}`}
-            className="flex max-w-[240px] items-center gap-1.5 overflow-hidden bg-ink-4 pr-2 text-[11px] text-fg-2"
-            title={attachment.name}
-          >
-            {imageSource ? (
-              <img
-                src={imageSource}
-                alt=""
-                className="h-8 w-10 shrink-0 border-r border-white/[0.07] bg-black/30 object-cover"
-              />
-            ) : (
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center border-r border-white/[0.07]">
-                <Icon size={12} className="text-fg-3" />
-              </span>
-            )}
-            <Icon size={10} className="shrink-0 text-fg-4" />
-            <span className="truncate font-mono">{attachment.name}</span>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
 
 interface MessageListProps {
   sessionId?: string;
@@ -162,10 +93,6 @@ export default function MessageList({
   const activeSessionId = useSessionStore((state) => state.activeSessionId);
   const getAgentColor = useSessionStore((state) => state.getAgentColor);
   const effectiveSessionId = sessionId || activeSessionId || undefined;
-  const activeStreamModel = useSessionStore(useCallback((state) => {
-    if (!effectiveSessionId) return undefined;
-    return state.activeStreamModel[effectiveSessionId];
-  }, [effectiveSessionId]));
   const htmlRenderMode = useSessionStore(useCallback((state) => {
     if (!effectiveSessionId) return 'md';
     return state.htmlRenderMode[effectiveSessionId]
@@ -173,9 +100,6 @@ export default function MessageList({
       || 'md';
   }, [effectiveSessionId]));
   const renderHtmlResponse = htmlRenderMode === 'html';
-  const queuedMessagesWillSteer = isStreaming && Boolean(
-    activeStreamModel?.startsWith('codex:') || activeStreamModel?.startsWith('claude'),
-  );
 
   // Create a map for quick lookup of current tool call state by ID
   const toolCallMap = React.useMemo(() => {
@@ -185,6 +109,8 @@ export default function MessageList({
     }
     return map;
   }, [currentToolCalls]);
+
+  const queuedIds = React.useMemo(() => new Set(queuedMessages.map((queued) => queued.id)), [queuedMessages]);
 
   // Sort messages by timestamp, show setup system messages but filter other system messages
   const sortedMessages = React.useMemo(() => {
@@ -196,11 +122,14 @@ export default function MessageList({
         if (msg.role === 'system' && msg.id?.startsWith('setup-')) {
           return true;
         }
+        // A queued message shows only in the composer's queue panel, not as a
+        // bubble above the turn it is waiting for.
+        if (msg.role === 'user' && queuedIds.has(msg.id)) return false;
         // Filter out other system messages
         return msg.role !== 'system';
       })
       .sort(compareVisibleMessages);
-  }, [messages]);
+  }, [messages, queuedIds]);
 
   // Check if we have any content to show (either messages, streaming content, or streaming tool calls)
   const hasStreamingContent = isStreaming && (streamContent || (streamingToolCalls && streamingToolCalls.length > 0));
@@ -556,39 +485,8 @@ export default function MessageList({
         </div>
       )}
 
-      {/* Queued messages - show as pending user messages */}
-      {queuedMessages.length > 0 && (
-        <div className="mt-4 space-y-2">
-          {queuedMessages.map((queuedMsg, index) => (
-            <div
-              key={queuedMsg.id}
-              className="ml-auto flex max-w-[440px] items-start gap-2.5 rounded-[18px] bg-[#262626]/60 px-3.5 py-2.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)]"
-            >
-              <div className="flex-shrink-0">
-                <div className="flex h-5 w-5 items-center justify-center bg-ink-4">
-                  <span className="font-mono text-[11px] text-fg-2">{index + 1}</span>
-                </div>
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="text-[11px] uppercase text-fg-4" style={{ letterSpacing: '0.04em' }}>
-                    QUEUED
-                  </span>
-                  <span className="text-[11px] text-fg-5">
-                    {queuedMessagesWillSteer ? 'Will steer current response' : 'Will send after current response'}
-                  </span>
-                </div>
-                <p className="text-[14px] leading-[1.55] text-fg-2 break-words" style={{ overflowWrap: 'anywhere' }}>
-                  {queuedMsg.message.length > 200
-                    ? `${queuedMsg.message.slice(0, 200)}...`
-                    : queuedMsg.message}
-                </p>
-                <QueuedAttachmentChips attachments={queuedMsg.attachments} />
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+      {/* Queued messages live in the composer's queue panel (edit, reorder,
+          steer) until they send; repeating them here showed each one twice. */}
 
       {/* Loading indicator - only show when streaming but no content yet */}
       {isStreaming && !hasStreamingContent && (() => {

@@ -1,6 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import { X, Layers, ArrowUp, Pencil, Check } from 'lucide-react';
 import { useSessionStore } from '../../stores/session.store';
+import { QueuedAttachmentChips } from './QueuedAttachmentChips';
 
 const EMPTY_QUEUE: never[] = [];
 
@@ -106,9 +107,12 @@ export const MessageQueuePanel: React.FC<MessageQueuePanelProps> = ({ sessionId 
               </div>
             ) : (
               <>
-                <span className="flex-1 text-fg-2 leading-[18px] break-words whitespace-pre-wrap">
-                  {item.message}
-                </span>
+                <div className="flex-1 min-w-0">
+                  <span className="text-fg-2 leading-[18px] break-words whitespace-pre-wrap">
+                    {item.message}
+                  </span>
+                  <QueuedAttachmentChips attachments={item.attachments as unknown[] | undefined} />
+                </div>
 
                 {/* Compact action icons */}
                 <div className="flex-shrink-0 flex items-center gap-0.5 opacity-50 hover:opacity-100 transition-opacity">
