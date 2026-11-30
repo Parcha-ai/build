@@ -49,3 +49,27 @@ export function codexForkName(chatName: string | undefined): string {
   const name = (chatName || '').trim() || 'Untitled chat';
   return `${name} (old Build fork)`;
 }
+
+/**
+ * True when an app-server notification announces a thread other than the chat's
+ * own (a delegated agent's). `thread/started` names its thread in
+ * `params.thread.id`, not `params.threadId`, so the usual root filter misses it.
+ */
+export function isOtherThreadStart(
+  method: string | undefined,
+  params: Record<string, unknown> | undefined,
+  activeThreadId: string | undefined,
+): boolean {
+  if (method !== 'thread/started') return false;
+  const thread = params?.thread as Record<string, unknown> | undefined;
+  return typeof thread?.id === 'string' && thread.id !== activeThreadId;
+}
+
+/**
+ * A chat imported from Codex is back on its own thread after writing elsewhere.
+ * Only a thread where one of the chat's turns actually ran holds work the Codex
+ * thread missed; any other recorded id (a delegated agent's) needs no catch-up.
+ */
+export function strayThreadNeedsCatchUp(strayThreadId: string | undefined, lastTurnThreadId: string | undefined): boolean {
+  return Boolean(strayThreadId) && strayThreadId === lastTurnThreadId;
+}

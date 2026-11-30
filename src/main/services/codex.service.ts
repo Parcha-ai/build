@@ -4,6 +4,8 @@ import {
   codexForkName,
   codexResumeFailureAction,
   isCodexThreadBusy,
+  isOtherThreadStart,
+  strayThreadNeedsCatchUp,
   type CodexForkRepair,
 } from '../../shared/utils/codex-resume';
 import { CODEX_DAEMON_PROXY_ARGS, connectCodexDaemonOverStdio } from './codex-daemon-transport';
@@ -344,7 +346,12 @@ class CodexServiceImpl {
       const current = this.codexThreadIds.get(sessionId)
         || this.sessionStore.get(`harnessState.${sessionId}.codexThreadId`) as string | undefined;
       if (current !== visible) {
-        if (current) {
+        const lastTurnThread = this.sessionStore.get(`harnessState.${sessionId}.codexLastTurnThreadId`) as string | undefined;
+        if (current && !strayThreadNeedsCatchUp(current, lastTurnThread)) {
+          // Earlier builds saved a delegated agent's thread as the chat's own. No
+          // turn of this chat ran there, so the Codex thread missed nothing.
+          console.log(`[Codex Service] Session ${sessionId.substring(0, 8)} had stray thread ${current} recorded; back to its Codex thread ${visible} (nothing to catch up)`);
+        } else if (current) {
           console.log(`[Codex Service] Session ${sessionId.substring(0, 8)} was writing to forked thread ${current}; back to its Codex thread ${visible}`);
           // The ChatGPT thread missed everything done in the fork: catch it up
           // on the next turn, and rename the fork so it stops posing as a new chat.
@@ -1162,6 +1169,7 @@ class CodexServiceImpl {
       if (!turnId) {
         throw new Error('Codex app-server did not return a turn id');
       }
+      this.sessionStore.set(`harnessState.${sessionId}.codexLastTurnThreadId`, threadId);
       if (threadId === this.importedRemoteThreadId(sessionId) && this.needsForkCatchUp(sessionId)) {
         this.updateForkRepair(sessionId, { caughtUp: true });
       }
@@ -1209,6 +1217,11 @@ class CodexServiceImpl {
         // A daemon connection can also carry other loaded threads' traffic.
         const notificationThreadId = typeof message.params?.threadId === 'string' ? message.params.threadId : undefined;
         if (notificationThreadId && notificationThreadId !== activeState.threadId) continue;
+        // thread/started names its thread in params.thread.id, so the check above
+        // misses it. A delegated agent's thread/started must not become the chat's
+        // thread: the next turn would treat the chat as forked and resend its whole
+        // history to "catch up" the real thread.
+        if (isOtherThreadStart(message.method, message.params, activeState.threadId)) continue;
 
         const notificationTurnId = getCodexAppServerMessageTurnId(message);
         if (notificationTurnId && notificationTurnId !== activeState.turnId) {
@@ -1810,10 +1823,15 @@ class CodexServiceImpl {
   ): AsyncGenerator<CodexStreamEvent> {
     const agentMessages = new CodexAgentMessageBuffer();
     const streamedAgentMessageIds = new Set<string>();
+    let rootThreadSeen = false;
 
     for await (const event of eventSource) {
-      if (options.persistThread && options.sessionId && event.type === 'thread.started' && event.thread_id) {
-        this.rememberThreadId(options.sessionId, event.thread_id);
+      if (event.type === 'thread.started' && event.thread_id) {
+        // Later thread.started events belong to delegated agents, not this chat.
+        if (options.persistThread && options.sessionId && !rootThreadSeen) {
+          this.rememberThreadId(options.sessionId, event.thread_id);
+        }
+        rootThreadSeen = true;
       }
 
       if (event.type === 'item.delta' && event.item?.type === 'agent_message' && event.item.text) {
