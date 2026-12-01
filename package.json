@@ -1,7 +1,7 @@
 {
   "name": "agentrun-desktop",
   "productName": "AgentRun Desktop",
-  "version": "0.5.114",
+  "version": "0.5.116",
   "description": "AgentRun Desktop: run coding agents on your AgentRun server, locally or over SSH, with multi-session chat, live browser preview and code search",
   "main": ".webpack/main",
   "scripts": {
