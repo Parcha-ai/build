@@ -25,9 +25,9 @@ const offlineElectronCacheRoot = process.env.GREP_ELECTRON_CACHE_ROOT || path.jo
 const skipElectronChecksums = process.env.GREP_SKIP_ELECTRON_CHECKSUMS === '1';
 const skipNotarization = process.env.GREP_SKIP_NOTARIZE === '1';
 
-// App identity. AgentRun Desktop is its own app (own bundle id and data
+// App identity. AgentRun Build is its own app (own bundle id and data
 // folder), so it installs beside Build without either touching the other.
-const APP_NAME = 'AgentRun Desktop';
+const APP_NAME = 'AgentRun Build';
 const APP_BUNDLE = `${APP_NAME}.app`;
 
 const config: ForgeConfig = {
@@ -36,8 +36,8 @@ const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
     name: APP_NAME,
-    executableName: 'agentrun-desktop',
-    appBundleId: 'com.parcha.agentrun-desktop',
+    executableName: 'agentrun-build',
+    appBundleId: 'com.parcha.agentrun-build',
     // macOS icon - AgentRun chevron on a dark squircle
     icon: './assets/agentrun-desktop-icon',
     // macOS specific

@@ -152,7 +152,7 @@ class UpdateService {
    * Check GitHub for the latest release and notify if newer.
    */
   async checkForUpdates(): Promise<UpdateInfo | null> {
-    // Parcha-ai/build publishes Build. AgentRun Desktop has no release channel
+    // Parcha-ai/build publishes Build. AgentRun Build has no release channel
     // yet, so offering those downloads would swap it back to Build.
     if (app.getName() !== 'Build') return null;
     try {

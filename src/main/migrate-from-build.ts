@@ -1,5 +1,7 @@
 /**
- * First launch of AgentRun Desktop: copy Build's data into this app's folder.
+ * First launch of AgentRun Build: copy the previous app's data into this
+ * app's folder. AgentRun Desktop (this app's earlier name) wins over Build
+ * when both exist, since it holds the newer chats.
  *
  * Runs when this module is imported, and index.ts imports it first. Several
  * services open their electron-store as soon as they are imported; if the copy
@@ -8,16 +10,22 @@
  */
 import { app } from 'electron';
 
+/** Earlier names of this app, newest first. */
+const PREVIOUS_APP_DIRS = ['AgentRun Desktop', 'Build'];
+
 export function migrateFromBuild(): void {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const fs = require('fs');
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const pathModule = require('path');
   const newDir = app.getPath('userData');
-  const oldDir = pathModule.join(pathModule.dirname(newDir), 'Build');
   const marker = pathModule.join(newDir, '.migrated-from-build');
-  if (process.env.GREP_DEV_USER_DATA || oldDir === newDir || !fs.existsSync(oldDir) || fs.existsSync(marker)) return;
-  console.log('[Migration] Copying Build data from', oldDir, '→', newDir);
+  if (process.env.GREP_DEV_USER_DATA || fs.existsSync(marker)) return;
+  const oldDir = PREVIOUS_APP_DIRS
+    .map((name) => pathModule.join(pathModule.dirname(newDir), name))
+    .find((dir: string) => dir !== newDir && fs.existsSync(pathModule.join(dir, 'claudette-sessions.json')));
+  if (!oldDir) return;
+  console.log('[Migration] Copying data from', oldDir, '→', newDir);
   fs.mkdirSync(newDir, { recursive: true });
   for (const entry of fs.readdirSync(oldDir)) {
     // Every store (claudette-*.json, build-*.json, …), skipping backups and logs.
@@ -38,14 +46,14 @@ export function migrateFromBuild(): void {
       console.error(`[Migration] Failed to copy ${dir}:`, err);
     }
   }
-  fs.writeFileSync(marker, new Date().toISOString());
-  // The Grep Build migration below looks beside this folder; Build's data is newer.
+  fs.writeFileSync(marker, `${new Date().toISOString()} from ${oldDir}`);
+  // The Grep Build migration in index.ts looks beside this folder; this data is newer.
   fs.writeFileSync(pathModule.join(newDir, '.migrated-from-grep-build'), new Date().toISOString());
-  console.log('[Migration] Build data copied');
+  console.log('[Migration] Data copied from', oldDir);
 }
 
 try {
   migrateFromBuild();
 } catch (error) {
-  console.error('[Migration] Copying Build data failed:', error);
+  console.error('[Migration] Copying the previous app\'s data failed:', error);
 }
