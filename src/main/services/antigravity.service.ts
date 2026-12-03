@@ -2,6 +2,7 @@ import { spawn, execFile, ChildProcess } from 'child_process';
 import * as readline from 'readline';
 import * as os from 'os';
 import { terminateProcessTree } from '../utils/process-tree';
+import { waitForProcessEnd } from '../utils/process-exit';
 import type { ChatMessage, SSHConfig } from '../../shared/types';
 import { sshService } from './ssh.service';
 import type { SpawnedProcess } from './ssh.service';
@@ -304,21 +305,16 @@ class AntigravityService {
       return;
     }
 
+    // A process that never starts (e.g. SSH to the host times out) emits only
+    // 'error', never 'exit'; remember it so the turn ends with that reason.
+    let processError: Error | null = null;
     child.once('error', (error: NodeJS.ErrnoException) => {
       if (error.code !== 'ABORT_ERR') console.warn('[Antigravity Service] Process error:', error);
+      processError = error;
     });
     this.activeProcesses.set(sessionId, { process: child, remote: Boolean(sshConfig) });
 
-    const exitPromise = new Promise<number | null>((resolve) => {
-      let settled = false;
-      const settle = (code: number | null) => {
-        if (settled) return;
-        settled = true;
-        resolve(code);
-      };
-      child.once('exit', (code) => settle(code));
-      if (child.exitCode !== null) settle(child.exitCode);
-    });
+    const exitPromise = waitForProcessEnd(child);
 
     // agy blocks for up to 60s on an interactive OAuth prompt when it is not
     // signed in. Detect that on stderr and stop immediately with a clear hint.
@@ -392,11 +388,15 @@ class AntigravityService {
     if (!translator.isFinished) {
       const stderrTail = stderrOutput.split('\n').map((l) => l.trim()).filter(Boolean).pop();
       if (eventCount === 0 || (exitCode !== null && exitCode !== 0)) {
+        const startError = processError as Error | null;
         yield {
           type: 'error',
-          error: stderrTail || lastDiagnostic || `Antigravity exited before finishing the turn (exit code ${exitCode ?? 'unknown'}).`,
+          error: stderrTail || lastDiagnostic
+            || (startError && eventCount === 0 ? `Antigravity could not start: ${startError.message}` : '')
+            || `Antigravity exited before finishing the turn (exit code ${exitCode ?? 'unknown'}).`,
           // A known exit code means agy is gone; unknown (transport drop) may still be running remotely.
-          terminalFailure: exitCode !== null && exitCode !== undefined,
+          // A process that never started has nothing left to recover.
+          terminalFailure: (exitCode !== null && exitCode !== undefined) || Boolean(startError && eventCount === 0),
         };
         return;
       }

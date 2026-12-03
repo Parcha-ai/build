@@ -8,6 +8,7 @@ import { terminateProcessTree } from '../utils/process-tree';
 import { prependPolicyPreamble, type HarnessPolicyTranslation } from './harness-policy.service';
 import { sshService, type SpawnedProcess } from './ssh.service';
 import { APP_NAME } from '../../shared/constants/brand';
+import { waitForProcessEnd } from '../utils/process-exit';
 
 export interface PrimeAgentStreamEvent {
   type: 'text_delta' | 'thinking_delta' | 'tool_use' | 'tool_result' | 'message_complete' | 'error' | 'system';
@@ -221,7 +222,7 @@ class PrimeAgentService {
       return;
     }
 
-    const exit = new Promise<number | null>((resolve) => child.once('exit', resolve));
+    const exit = waitForProcessEnd(child);
     const lines = readline.createInterface({ input: child.stdout });
     try {
       for await (const line of lines) {

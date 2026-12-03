@@ -10,6 +10,7 @@ import type { SpawnedProcess } from './ssh.service';
 import { findUsableLocalExecutable } from '../utils/local-executable';
 import { prependPolicyPreamble, type HarnessPolicyTranslation } from './harness-policy.service';
 import { APP_NAME } from '../../shared/constants/brand';
+import { waitForProcessEnd } from '../utils/process-exit';
 
 export interface OpenCodeStreamEvent {
   type: 'text_delta' | 'thinking_delta' | 'tool_use' | 'tool_result' | 'message_complete' | 'error' | 'system';
@@ -386,16 +387,7 @@ class OpenCodeService {
     this.activeProcesses.set(sessionId, { process: child, abortController, remote: Boolean(sshConfig) });
     this.lastAssistantTextBySession.delete(sessionId);
 
-    const exitPromise = new Promise<number | null>((resolve) => {
-      let settled = false;
-      const settle = (code: number | null) => {
-        if (settled) return;
-        settled = true;
-        resolve(code);
-      };
-      child.once('exit', (code) => settle(code));
-      if (child.exitCode !== null) settle(child.exitCode);
-    });
+    const exitPromise = waitForProcessEnd(child);
 
     let stderrOutput = '';
     if ('stderr' in child && child.stderr) {
