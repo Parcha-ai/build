@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { APP_NAME } from '../../shared/constants/brand';
 
 export interface PreparedCascadeRuntime {
   skillDir: string;
@@ -43,7 +44,7 @@ export class CascadeService {
     return `<cascade_mode>
 Cascade workflow mode is active for this turn. It is an evidence-gated development workflow layered over the model and harness the user selected.
 
-Treat the user's Cascade toggle as an explicit invocation of the exact Build-managed Cascade playbook and templates embedded below. A personal skill named \`cascade\` may also be installed; it is not this mode's runtime. Do not search for or invoke another Cascade playbook.
+Treat the user's Cascade toggle as an explicit invocation of the exact ${APP_NAME}-managed Cascade playbook and templates embedded below. A personal skill named \`cascade\` may also be installed; it is not this mode's runtime. Do not search for or invoke another Cascade playbook.
 
 Operational contract:
 - Inspect the repository, current HEAD, and existing \`docs/LOOP_CHAIN_*.md\` plus \`docs/evidence/\` before choosing PLAN, ADVANCE, or TAKEOVER.

@@ -9,7 +9,7 @@
  *
  * The lease lives in ~/.build/captain-lease.json as { pid, packaged, at }. The
  * installed app always wins; a dev build only holds it while no installed app is
- * alive (by lease, or any running /Applications/Build.app). Dev can still drive throwaway projects listed in
+ * alive (by lease, or any running /Applications/Build.app, AgentRun Desktop.app or AgentRun Build.app). Dev can still drive throwaway projects listed in
  * BUILD_DEV_CAPTAIN_PROJECTS (comma-separated project ids).
  */
 import { app } from 'electron';
@@ -34,14 +34,14 @@ function readLease(): CaptainLeaseRecord | null {
 
 /**
  * An installed Build that predates the lease never writes the file, so a dev
- * build also yields to any running /Applications/Build.app process.
+ * build also yields to any running /Applications/Build.app, AgentRun Desktop.app or AgentRun Build.app process.
  */
 let installedCheck = { at: 0, pid: 0 };
 function runningInstalledAppPid(): number {
   if (Date.now() - installedCheck.at < 60_000) return installedCheck.pid;
   let pid = 0;
   try {
-    const out = execFileSync('pgrep', ['-f', '/Applications/Build.app/Contents/MacOS/'], { encoding: 'utf8', timeout: 3000 });
+    const out = execFileSync('pgrep', ['-f', '/Applications/(Build|AgentRun Desktop|AgentRun Build)\\.app/Contents/MacOS/'], { encoding: 'utf8', timeout: 3000 });
     pid = Number(out.split('\n').map((line) => line.trim()).find(Boolean)) || 0;
   } catch { /* none running */ }
   installedCheck = { at: Date.now(), pid };

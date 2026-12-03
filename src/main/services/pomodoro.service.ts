@@ -5,6 +5,7 @@ import { IPC_CHANNELS } from '../../shared/constants/channels';
 import type { PomodoroStartRequest, PomodoroState, PomodoroUIRequest } from '../../shared/types';
 import { DEFAULT_POMODORO_MINUTES, formatPomodoroTime } from '../../shared/utils/pomodoro';
 import buildIconPath from '../../../assets/build-icon.png';
+import { APP_NAME } from '../../shared/constants/brand';
 
 const DEFAULT_DURATION_SECONDS = DEFAULT_POMODORO_MINUTES * 60;
 
@@ -198,7 +199,7 @@ class PomodoroService {
     if (!icon.isEmpty()) icon = icon.resize({ width: 16, height: 16, quality: 'best' });
     if (process.platform === 'darwin' && !icon.isEmpty()) icon.setTemplateImage(true);
     this.tray = new Tray(icon);
-    this.tray.setToolTip('Build Pomodoro');
+    this.tray.setToolTip(`${APP_NAME} Pomodoro`);
     this.tray.on('click', () => this.show());
   }
 
@@ -209,7 +210,7 @@ class PomodoroService {
     this.tray.setTitle(active ? ` ${time}` : '');
     this.tray.setToolTip(active
       ? `${this.state.subtaskTitle || this.state.taskTitle || 'Pomodoro'} — ${time}`
-      : 'Build Pomodoro');
+      : `${APP_NAME} Pomodoro`);
 
     const template: Electron.MenuItemConstructorOptions[] = active ? [
       { label: this.state.taskTitle || 'Current task', enabled: false },
@@ -219,7 +220,7 @@ class PomodoroService {
       ...(this.state.status === 'running' ? [{ label: 'Pause', click: () => this.pause() }] : []),
       ...(this.state.status === 'paused' ? [{ label: 'Resume', click: () => this.resume() }] : []),
       {
-        label: this.state.sessionId ? 'Open focus session' : 'Open Build',
+        label: this.state.sessionId ? 'Open focus session' : `Open ${APP_NAME}`,
         click: () => this.openBuild({
           action: 'open-active',
           taskId: this.state.taskId,
@@ -232,7 +233,7 @@ class PomodoroService {
         label: 'Start first task…',
         click: () => this.openBuild({ action: 'start-first' }),
       },
-      { label: 'Open Build', click: () => this.openBuild({ action: 'open-active' }) },
+      { label: `Open ${APP_NAME}`, click: () => this.openBuild({ action: 'open-active' }) },
     ];
     this.tray.setContextMenu(Menu.buildFromTemplate(template));
   }

@@ -7,6 +7,7 @@ import * as net from 'net';
 import * as http from 'http';
 import { sshService } from './ssh.service';
 import type { SSHConfig } from '../../shared/types';
+import { APP_NAME } from '../../shared/constants/brand';
 
 // Extensions synced between the local design mirror and a remote SSH
 // workspace. Design artifacts are text (self-contained HTML); binaries are
@@ -201,7 +202,7 @@ export class DesignService {
 
     const body = JSON.stringify({
       baseDir: workspaceDir,
-      name: sessionName ? `Build: ${sessionName}` : `Build session ${sessionId.slice(0, 8)}`,
+      name: sessionName ? `${APP_NAME}: ${sessionName}` : `${APP_NAME} session ${sessionId.slice(0, 8)}`,
       orchestratorWorkspace: {
         kind: 'scratch',
         sourceLabel: `build-session:${sessionId}`,
@@ -426,7 +427,7 @@ export class DesignService {
         : workspace.workspaceDir;
       return [
         '## Design Session Context',
-        `The user ran DesignMode for this Build session. Design files live in ${filesLocation} — read them directly when working with the designs. Files: ${files.join(', ') || '(none yet)'}`,
+        `The user ran DesignMode for this ${APP_NAME} session. Design files live in ${filesLocation} — read them directly when working with the designs. Files: ${files.join(', ') || '(none yet)'}`,
         '',
         body,
       ].join('\n');

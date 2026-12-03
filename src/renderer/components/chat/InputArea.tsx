@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
+import FloatingAboveAnchor from './FloatingAboveAnchor';
 import { X, Image, FileCode, Target, File, Folder, Brain, Square, Code, Smartphone, RefreshCw, Paperclip, Workflow, MoreHorizontal, Shield, ChevronDown, Check, Plus, ArrowUp, Lightbulb, RadioTower, Zap, FileType, ShieldQuestion, ShieldOff, ShieldX, PencilLine, ClipboardList, MessageSquare } from 'lucide-react';
 import NewChatSettingsRow from './NewChatSettingsRow';
 import { isCaptainSession } from '../../../shared/utils/captain';
@@ -637,6 +638,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     hoverHarnessTimer.current = setTimeout(() => setHoverHarness(key), 120);
   }, []);
   const modelDropdownRef = useRef<HTMLDivElement>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
 
   // Effort level selector state
   const [showEffortDropdown, setShowEffortDropdown] = useState(false);
@@ -741,7 +743,8 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   // Close model dropdown on outside click
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (modelDropdownRef.current && !modelDropdownRef.current.contains(event.target as Node)) {
+      if (modelDropdownRef.current && !modelDropdownRef.current.contains(event.target as Node)
+        && !modelMenuRef.current?.contains(event.target as Node)) {
         setShowModelDropdown(false);
         if (hoverHarnessTimer.current) clearTimeout(hoverHarnessTimer.current);
       }
@@ -2621,9 +2624,9 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
               const activeModels = groups[activeHarness] || [];
 
               return (
-                <div className="absolute bottom-full right-0 mb-2 flex items-end z-50">
+                <FloatingAboveAnchor ref={modelMenuRef} anchor={modelDropdownRef.current} className="flex items-end">
                   {/* Level 1: Harness list */}
-                  <div className="build-composer-menu min-w-40">
+                  <div className="build-composer-menu min-w-40 max-h-[var(--menu-max-h)] overflow-y-auto">
                     {/* Auto Build mode — intelligent routing */}
                     {autoModel && (
                       <>
@@ -2697,7 +2700,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
                     })}
                   </div>
                   {/* Level 2: Models for selected harness */}
-                  <div className="build-composer-menu -ml-px min-w-52 max-h-72 overflow-y-auto">
+                  <div className="build-composer-menu -ml-px min-w-52 max-h-[min(18rem,var(--menu-max-h))] overflow-y-auto">
                     <div className="build-composer-menu-label sticky top-0 bg-ink-3">
                       {groupLabels[activeHarness]} Models
                     </div>
@@ -2722,7 +2725,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
                       );
                     })}
                   </div>
-                </div>
+                </FloatingAboveAnchor>
               );
             })()}
             </div>

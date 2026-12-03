@@ -30,6 +30,7 @@ import {
   isZaiGlmCodexModel,
 } from '../../shared/config/zai-glm';
 import { ANTIGRAVITY_DEFAULT_MODEL, migrateLegacyGeminiModel } from '../../shared/utils/antigravity';
+import { APP_NAME } from '../../shared/constants/brand';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const settingsStore = new Store({ name: 'claudette-settings' }) as any;
@@ -1928,7 +1929,7 @@ function buildOrchestrationHandoff(
   ].filter(Boolean).join('\n');
 
   return [
-    'Operate as the user-facing Build agent for this turn.',
+    `Operate as the user-facing ${APP_NAME} agent for this turn.`,
     'This internal scope exists only to coordinate work. Do not mention internal coordination, sequencing, or follow-up handoffs unless the user explicitly asks.',
     requestedTier !== leadTier ? `The user asked for ${requestedTier.toUpperCase()} work; begin with ${leadTier.toUpperCase()} scope first.` : '',
     '',

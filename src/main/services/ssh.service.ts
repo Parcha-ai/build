@@ -20,6 +20,7 @@ import {
 import { normalizeRemoteWorkdir } from '../../shared/utils/remote-workdir';
 import { buildRemoteWorktreeCommand, parseRemoteWorktreeResult, type RemoteWorktreeResult } from './remote-worktree';
 import { machineSecrets } from './machine-secrets.service';
+import { APP_NAME } from '../../shared/constants/brand';
 
 // ─── Connection config (auth) ───────────────────────────────────────────────
 
@@ -657,7 +658,7 @@ export class SSHService {
       this.remoteCliCapabilitiesCache.delete(this.getRemoteCliCapabilitiesCacheKey(config));
       const capabilities = await this.detectRemoteCliCapabilities(setupSessionId, config, { force: true });
       if (!capabilities[harness]) {
-        throw new Error(`${setup.label} installation completed, but Build cannot find its command on the remote PATH.`);
+        throw new Error(`${setup.label} installation completed, but ${APP_NAME} cannot find its command on the remote PATH.`);
       }
       return { success: true, output, capabilities };
     } finally {

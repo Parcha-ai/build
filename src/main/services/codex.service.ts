@@ -47,6 +47,7 @@ import {
   normalizeCodexFileChanges,
   type CodexFileChange,
 } from './codex-file-change';
+import { APP_NAME } from '../../shared/constants/brand';
 
 const STREAM_DEBUG = process.env.GREP_DEBUG_STREAMING === '1';
 // Codex prompts are streamed over stdin locally and through the detached SSH
@@ -814,7 +815,7 @@ class CodexServiceImpl {
         connection.respond(message.id, { action: 'cancel', content: null, _meta: null });
         return;
       default:
-        connection.respondError(message.id, `Build does not handle Codex app-server request ${message.method}`);
+        connection.respondError(message.id, `${APP_NAME} does not handle Codex app-server request ${message.method}`);
     }
   }
 

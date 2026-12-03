@@ -15,6 +15,7 @@ import { isTranscriptVisibleToolCall } from '../../../shared/utils/tool-call-tra
 import type { StreamEvent } from '../../stores/session.store';
 import { extractHtml, isHtmlResponse } from '../../utils/htmlDetector';
 import ChatMarkdownLink from './ChatMarkdownLink';
+import { APP_SHORT_NAME } from '../../../shared/constants/brand';
 
 interface QueuedMessage {
   id: string;
@@ -509,7 +510,7 @@ export default function MessageList({
         return (
           <div className="live-thinking-cluster flex items-center gap-2.5 text-[13px]">
             <div className="live-thinking-indicator status-pulse h-[7px] w-[7px] flex-shrink-0 rounded-full bg-accent" />
-            <span className="text-shimmer font-medium">Build is thinking...</span>
+            <span className="text-shimmer font-medium">{APP_SHORT_NAME} is thinking...</span>
           </div>
         );
       })()}

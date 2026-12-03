@@ -1,3 +1,5 @@
+// Must stay the first import: copies Build's stores before any module opens one.
+import './migrate-from-build';
 import { mergeLegacyBrowserPartitions } from './services/browser-partition-merge.service';
 import { app, BrowserWindow, ipcMain, protocol, session, net, Menu, shell, systemPreferences } from 'electron';
 import * as path from 'path';
@@ -83,6 +85,7 @@ import { registerGitHandlers } from './ipc/git.ipc';
 import { registerTerminalHandlers } from './ipc/terminal.ipc';
 import { registerClaudeHandlers , claudeService } from './ipc/claude.ipc';
 import { registerSettingsHandlers } from './ipc/settings.ipc';
+import { applySavedZoom, stepAppZoom } from './ui-zoom';
 import { registerDevHandlers } from './ipc/dev.ipc';
 import { registerFsHandlers } from './ipc/fs.ipc';
 import { registerAudioHandlers } from './ipc/audio.ipc';
@@ -99,6 +102,7 @@ import { registerPluginHandlers } from './ipc/plugin.ipc';
 import { registerCodexHandlers } from './ipc/codex.ipc';
 import { registerDesignHandlers } from './ipc/design.ipc';
 import { registerOpenClawHandlers } from './ipc/openclaw.ipc';
+import { registerAgentRunHandlers } from './ipc/agentrun.ipc';
 import { registerAnalyticsHandlers } from './ipc/analytics.ipc';
 import { registerQueueHandlers } from './ipc/queue.ipc';
 import { registerTaskHandlers } from './ipc/tasks.ipc';
@@ -356,6 +360,7 @@ const createWindow = (): void => {
   claudeService.setMainWindow(mainWindow);
   console.log('[Main] Main window reference set for Claude service');
   installMainRendererNavigationGuard(mainWindow);
+  applySavedZoom(mainWindow);
 
   const sendAppShortcutToFocusedWindow = (action: string) => {
     const target = BrowserWindow.getFocusedWindow() || mainWindow;
@@ -433,9 +438,11 @@ const createWindow = (): void => {
         // Removed 'reload' and 'forceReload' - we handle CMD+R ourselves
         { role: 'toggleDevTools' },
         { type: 'separator' },
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
+        // Text size for the whole app, remembered across launches (ui-zoom.ts).
+        { label: 'Actual Size', accelerator: 'CommandOrControl+0', click: () => stepAppZoom(0) },
+        { label: 'Zoom In', accelerator: 'CommandOrControl+=', click: () => stepAppZoom(1) },
+        { label: 'Zoom In', accelerator: 'CommandOrControl+Plus', click: () => stepAppZoom(1), visible: false, acceleratorWorksWhenHidden: true },
+        { label: 'Zoom Out', accelerator: 'CommandOrControl+-', click: () => stepAppZoom(-1) },
         { type: 'separator' },
         { role: 'togglefullscreen' },
       ],
@@ -781,6 +788,7 @@ function createNewWindow(): void {
   (win as any).__preloadPath = MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY;
   allWindows.add(win);
   installMainRendererNavigationGuard(win);
+  applySavedZoom(win);
 
   win.webContents.once('did-finish-load', () => {
     void maybeRunRendererCdpScript(win);
@@ -1037,6 +1045,7 @@ function registerIPCHandlers(): void {
   registerCodexHandlers(ipcMain);
   registerDesignHandlers(ipcMain);
   registerOpenClawHandlers(ipcMain);
+  registerAgentRunHandlers(ipcMain);
   registerAnalyticsHandlers(ipcMain);
   registerQueueHandlers(ipcMain);
   registerPomodoroHandlers(ipcMain);
@@ -1127,6 +1136,12 @@ function migrateFromGrepBuild(): void {
   fs.writeFileSync(migrationMarker, new Date().toISOString());
   console.log('[Migration] Complete');
 }
+
+/**
+ * AgentRun Build is Build renamed, with its own data folder so the two can
+ * run side by side. On its first launch, copy Build's settings, projects and
+ * chats so nothing is lost. Build's own folder is only read, never changed.
+ */
 
 // This method will be called when Electron has finished initialization
 app.on('ready', async () => {

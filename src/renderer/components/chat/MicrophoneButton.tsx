@@ -26,6 +26,7 @@ import {
 import { getBrowserPartitionId } from '../../../shared/utils/browser-partition';
 import type { Attachment, ChatMessage, Session } from '../../../shared/types';
 import type { RemoteVoiceToolCall } from '../../../shared/types/realtime-voice';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 const EMPTY_MESSAGES: never[] = [];
 const VOICE_SCREENSHOT_TTL_MS = 2 * 60 * 1_000;
@@ -194,7 +195,7 @@ VOICE-ACCESSIBLE BUILD SIDEBAR SESSIONS AND THEIR TABS:
 ${describeVoiceSessionDirectory(liveState, { maxGroups: 6, maxTabsPerGroup: 4 })}
 
 RECENT BUILD CONVERSATION:
-${messageSummary || 'No Build messages yet.'}`;
+${messageSummary || `No ${APP_NAME} messages yet.`}`;
 }
 
 function normalizeVoiceBrowserUrl(rawUrl: string): string {
@@ -229,7 +230,7 @@ async function renameBuildTabForVoice(
 
   const state = useSessionStore.getState();
   const session = state.sessions.find((candidate) => candidate.id === tabId);
-  if (!session) throw new Error(`Build tab ${tabId} is no longer available.`);
+  if (!session) throw new Error(`${APP_NAME} tab ${tabId} is no longer available.`);
   const previousName = getSessionDisplayName(session);
 
   // A proactive voice title is housekeeping, not permission to replace the
@@ -282,7 +283,7 @@ async function createFreshVoiceBuildTab(
   useUIStore.getState().closeNewSessionDialog();
   const state = useSessionStore.getState();
   const sourceSession = state.sessions.find((candidate) => candidate.id === sourceSessionId);
-  if (!sourceSession) throw new Error('The active Build session is no longer available.');
+  if (!sourceSession) throw new Error(`The active ${APP_NAME} session is no longer available.`);
 
   let rootId = sourceSessionId;
   let walk: Session | undefined = sourceSession;
@@ -304,7 +305,7 @@ async function createFreshVoiceBuildTab(
     });
   } else {
     const repoPath = workspaceSession.worktreePath || workspaceSession.repoPath;
-    if (!repoPath) throw new Error('The active Build session has no reusable workspace path.');
+    if (!repoPath) throw new Error(`The active ${APP_NAME} session has no reusable workspace path.`);
     newSession = await window.electronAPI.dev.createSession({
       name: tabName,
       repoPath,
@@ -341,7 +342,7 @@ async function createFreshVoiceBuildTab(
   await nextState.setActiveSession(newSession.id);
   useUIStore.getState().closeNewSessionDialog();
   if (useSessionStore.getState().activeSessionId !== newSession.id) {
-    throw new Error('Build created the fresh tab but could not focus it.');
+    throw new Error(`${APP_NAME} created the fresh tab but could not focus it.`);
   }
   await useSessionStore.getState().sendMessage(newSession.id, instruction, attachments);
   return newSession;
@@ -394,10 +395,10 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
         : '';
       const resolveAddressedTab = () => {
         const tabId = requestedTargetTabId || targetSessionId;
-        if (!tabId) throw new Error('No Build tab is available for this request.');
+        if (!tabId) throw new Error(`No ${APP_NAME} tab is available for this request.`);
         const location = getVoiceTabLocation(tabId, liveState);
         if (!location) {
-          throw new Error(`Build tab ${tabId} is not active, favorited, working, or recent enough for voice access.`);
+          throw new Error(`${APP_NAME} tab ${tabId} is not active, favorited, working, or recent enough for voice access.`);
         }
         return location;
       };
@@ -439,7 +440,7 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
         const location = getVoiceTabLocation(requestedTargetTabId, currentState);
         if (!location) {
           announcedUpdateReplyTargetsRef.current.delete(requestedTargetTabId);
-          throw new Error(`The announced Build tab ${requestedTargetTabId} is no longer voice-accessible.`);
+          throw new Error(`The announced ${APP_NAME} tab ${requestedTargetTabId} is no longer voice-accessible.`);
         }
         if (currentState.activeSessionId !== requestedTargetTabId) {
           pendingVoiceVisualContextRef.current = null;
@@ -451,7 +452,7 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
           });
           await Promise.resolve(currentState.setActiveSession(requestedTargetTabId));
           if (useSessionStore.getState().activeSessionId !== requestedTargetTabId) {
-            throw new Error(`Build could not focus ${location.label} before acting on the update reply.`);
+            throw new Error(`${APP_NAME} could not focus ${location.label} before acting on the update reply.`);
           }
         }
         return location;
@@ -493,7 +494,7 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
         const answers = resolveVoiceQuestionAnswers(request, responses);
         await useSessionStore.getState().answerQuestion(addressed.tab.id, answers);
         if (useSessionStore.getState().pendingQuestion[addressed.tab.id]?.requestId === request.requestId) {
-          throw new Error('Build did not accept the spoken question response. The question is still pending.');
+          throw new Error(`${APP_NAME} did not accept the spoken question response. The question is still pending.`);
         }
         return JSON.stringify({
           submitted: true,
@@ -531,7 +532,7 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
           throw new Error('review_build_plan action must be read, approve, or reject.');
         }
         if (useSessionStore.getState().pendingPlanApproval[addressed.tab.id]?.requestId === request.requestId) {
-          throw new Error(`Build did not ${action} the plan. It is still awaiting approval.`);
+          throw new Error(`${APP_NAME} did not ${action} the plan. It is still awaiting approval.`);
         }
         return JSON.stringify({
           completed: true,
@@ -583,7 +584,7 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
           const destination = requestedTab
             ? `tab "${requestedTab}"${sessionName ? ` in sidebar session "${sessionName}"` : ''}`
             : `sidebar session "${sessionName}"`;
-          throw new Error(`I could not uniquely resolve the Build ${destination}.${choices}`);
+          throw new Error(`I could not uniquely resolve the ${APP_NAME} ${destination}.${choices}`);
         }
         if (targetSessionId !== resolved.match.tab.id) {
           pendingVoiceVisualContextRef.current = null;
@@ -599,7 +600,7 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
         });
         await Promise.resolve(liveState.setActiveSession(resolved.match.tab.id));
         if (useSessionStore.getState().activeSessionId !== resolved.match.tab.id) {
-          throw new Error(`Build did not switch to ${resolved.match.label}; the UI kept the previous tab active.`);
+          throw new Error(`${APP_NAME} did not switch to ${resolved.match.label}; the UI kept the previous tab active.`);
         }
         return JSON.stringify({
           switched: true,
@@ -620,7 +621,7 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
           : undefined;
         const requireActiveSession = () => {
           if (!targetSessionId || !activeSession) {
-            throw new Error(`The ${action || 'requested'} action requires an active Build session.`);
+            throw new Error(`The ${action || 'requested'} action requires an active ${APP_NAME} session.`);
           }
           return { sessionId: targetSessionId, session: activeSession };
         };
@@ -705,7 +706,7 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
             if (!ui.isAgentViewActive) ui.toggleAgentView();
             return JSON.stringify({ completed: true, action });
           default:
-            throw new Error(`Unsupported Build UI action: ${action || 'missing action'}.`);
+            throw new Error(`Unsupported ${APP_NAME} UI action: ${action || 'missing action'}.`);
         }
       }
 
@@ -726,7 +727,7 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
           target: sidePanel ? 'open right-side panel' : 'open terminal panel',
         } : undefined);
         if (!capture.dataUrl.startsWith('data:image/')) {
-          throw new Error('Build captured an invalid screen image.');
+          throw new Error(`${APP_NAME} captured an invalid screen image.`);
         }
         const ui = useUIStore.getState();
         const activeSession = targetSessionId
@@ -816,7 +817,7 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
       }
 
       if (!targetSessionId) {
-        throw new Error('No Build chat is active. Open a session before asking me to change or inspect it.');
+        throw new Error(`No ${APP_NAME} chat is active. Open a session before asking me to change or inspect it.`);
       }
 
       if (toolName === 'fork_build_session') {
@@ -831,7 +832,7 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
         const { pendingVisualContext, visualAttachments } = prepareVisualAttachments();
         const sourceWasStreaming = Boolean(liveState.isStreaming[targetSessionId]);
         const forkedSession = await liveState.createForkFromCurrent(instruction, visualAttachments);
-        if (!forkedSession) throw new Error('Build could not create the conversation fork.');
+        if (!forkedSession) throw new Error(`${APP_NAME} could not create the conversation fork.`);
         const tabRename = await renameBuildTabForVoice(forkedSession.id, tabName, false);
         clearDeliveredVisual(pendingVisualContext);
         return JSON.stringify({
@@ -892,7 +893,7 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
           const expectedLocation = getVoiceTabLocation(expectedVisibleTabId, liveState);
           const currentLocation = targetSessionId ? getVoiceTabLocation(targetSessionId, liveState) : null;
           throw new Error(
-            `The visible Build tab changed after "this session" was resolved: expected ${expectedLocation?.label || expectedVisibleTabId}, `
+            `The visible ${APP_NAME} tab changed after "this session" was resolved: expected ${expectedLocation?.label || expectedVisibleTabId}, `
             + `but ${currentLocation?.label || targetSessionId || 'no tab'} is visible now. Re-read get_build_status before starting DesignMode.`,
           );
         }
@@ -946,7 +947,7 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
           const expectedLocation = getVoiceTabLocation(expectedVisibleTabId, liveState);
           const currentLocation = targetSessionId ? getVoiceTabLocation(targetSessionId, liveState) : null;
           throw new Error(
-            `The visible Build tab changed after "this session" was resolved: expected ${expectedLocation?.label || expectedVisibleTabId}, `
+            `The visible ${APP_NAME} tab changed after "this session" was resolved: expected ${expectedLocation?.label || expectedVisibleTabId}, `
             + `but ${currentLocation?.label || targetSessionId || 'no tab'} is visible now. Re-read get_build_status without a target before sending.`,
           );
         }
@@ -1031,7 +1032,7 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
         }
       }
 
-      throw new Error(`Unknown Build voice tool: ${toolName}`);
+      throw new Error(`Unknown ${APP_NAME} voice tool: ${toolName}`);
   }, []);
 
   const {
@@ -1169,7 +1170,7 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
         voiceStateId: APP_VOICE_SESSION_ID,
       });
       void updateContext(`[VISIBLE BUILD LOCATION CHANGED]
-The user is now viewing conversation tab ${activeSessionId || 'none'}. The exact visible sidebar session and conversation-tab names are in the snapshot below. "This session", "the current session", "here", and "this tab" refer to this visible Build location, never to the app-wide voice conversation and never to a previously announced background tab. Previous visible-tab context is historical only. ${APP_VOICE_SESSION_ID} is only an internal voice-state ID; never present it as a user session.
+The user is now viewing conversation tab ${activeSessionId || 'none'}. The exact visible sidebar session and conversation-tab names are in the snapshot below. "This session", "the current session", "here", and "this tab" refer to this visible ${APP_NAME} location, never to the app-wide voice conversation and never to a previously announced background tab. Previous visible-tab context is historical only. ${APP_VOICE_SESSION_ID} is only an internal voice-state ID; never present it as a user session.
 
 ${initialContext}`);
     }
@@ -1285,7 +1286,7 @@ ${initialContext}`);
         }
         void speak(
           'Give the user these concise proactive briefings in the first person. '
-          + 'Name each Build session so the source is clear. Do not mention monitoring machinery and never read internal IDs aloud. '
+          + `Name each ${APP_NAME} session so the source is clear. Do not mention monitoring machinery and never read internal IDs aloud. `
           + 'Each item carries an INTERNAL_REPLY_TARGET_TAB_ID: if the user directly responds to that update, retain its exact ID for the guarded reply tool route. '
           + JSON.stringify(announcements.map((announcement) => ({
             INTERNAL_REPLY_TARGET_TAB_ID: announcement.tabId,

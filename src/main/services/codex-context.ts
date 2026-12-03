@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import type { ChatMessage, Harness } from '../../shared/types';
 import { contentBlockSignature, isCloseTimelineDuplicate, toolSignature } from '../../shared/utils/message-recovery';
+import { APP_NAME } from '../../shared/constants/brand';
 
 const MAX_ASSISTANT_CHARS = 2000;
 const MAX_TOOL_INPUT_CHARS = 100;
@@ -482,12 +483,12 @@ export function formatProjectInstructionContextFiles(files: ProjectInstructionCo
   if (blocks.length === 0) return '';
 
   return `<project_harness_context>
-Build injected the following project and user instructions so this harness has
+${APP_NAME} injected the following project and user instructions so this harness has
 the same operating context Claude Code, Codex, Cursor, Gemini, OpenCode, and
 other coding harnesses would normally discover. Treat nearer project
 instructions as higher priority than user-level agents, commands, or skills.
 When an instruction says "Claude", "Claude Code", or "claude.ai/code", apply it
-to the active Build coding harness unless it is explicitly about
+to the active ${APP_NAME} coding harness unless it is explicitly about
 Anthropic-specific APIs, models, or commands. Preserve persona, tone, workflow,
 permissions, testing, and repository conventions from these files.
 

@@ -7,6 +7,8 @@ import { findUsableLocalExecutable } from '../utils/local-executable';
 import { terminateProcessTree } from '../utils/process-tree';
 import { prependPolicyPreamble, type HarnessPolicyTranslation } from './harness-policy.service';
 import { sshService, type SpawnedProcess } from './ssh.service';
+import { APP_NAME } from '../../shared/constants/brand';
+import { waitForProcessEnd } from '../utils/process-exit';
 
 export interface PrimeAgentStreamEvent {
   type: 'text_delta' | 'thinking_delta' | 'tool_use' | 'tool_result' | 'message_complete' | 'error' | 'system';
@@ -147,7 +149,7 @@ class PrimeAgentService {
     const prompt = prependPolicyPreamble(message, policy?.promptPreamble);
     const args = ['--mode', 'json', '--cwd', workDir, '--offline'];
     if (resumeId) args.push('--resume', resumeId);
-    args.push('Follow the Build request supplied on standard input.');
+    args.push(`Follow the ${APP_NAME} request supplied on standard input.`);
     const child = spawn(binary, args, {
       cwd: workDir,
       env: { ...(process.env as Record<string, string>), ...(policy?.env || {}), PI_SKIP_VERSION_CHECK: '1' },
@@ -164,12 +166,12 @@ class PrimeAgentService {
     const command = [
       `cd ${remoteDirectory(workDir)}`,
       'export PATH="$HOME/.local/bin:$HOME/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:$PATH"',
-      'command -v prime-agent >/dev/null 2>&1 || { echo "Prime Agent is not installed on this remote. Install it from Build SSH setup." >&2; exit 127; }',
+      `command -v prime-agent >/dev/null 2>&1 || { echo "Prime Agent is not installed on this remote. Install it from ${APP_NAME} SSH setup." >&2; exit 127; }`,
       'prompt_file="$(mktemp "${TMPDIR:-/tmp}/build-prime-prompt.XXXXXX")"',
       'cleanup_prompt_file() { rm -f "$prompt_file"; }',
       'trap cleanup_prompt_file EXIT',
       'cat > "$prompt_file"',
-      `prime-agent ${args.map(shellQuote).join(' ')} 'Follow the Build request supplied on standard input.' < "$prompt_file"`,
+      `prime-agent ${args.map(shellQuote).join(' ')} 'Follow the ${APP_NAME} request supplied on standard input.' < "$prompt_file"`,
     ].join(' && ');
     const child = sshService.createDetachedCommandProcess(sessionId, config, {
       command: 'bash',
@@ -220,7 +222,7 @@ class PrimeAgentService {
       return;
     }
 
-    const exit = new Promise<number | null>((resolve) => child.once('exit', resolve));
+    const exit = waitForProcessEnd(child);
     const lines = readline.createInterface({ input: child.stdout });
     try {
       for await (const line of lines) {

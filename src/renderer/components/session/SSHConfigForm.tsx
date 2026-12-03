@@ -4,6 +4,7 @@ import type { SSHConfig, SavedSSHConfig, Session, SSHResumeCandidate, RemoteWork
 import RemoteFileBrowser from './RemoteFileBrowser';
 import SavedRemoteSessionForm from './SavedRemoteSessionForm';
 import { useUIStore } from '../../stores/ui.store';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 interface SSHConfigFormProps {
   onBack: () => void;
@@ -739,7 +740,7 @@ function LegacySSHConfigForm({ onBack, onConnect, teleportSource, onTeleport, mo
                           </div>
                           {candidate.localSessionId && (
                             <div className="pl-5 text-[11.5px] text-accent-text">
-                              Will also carry forward local Build session history{candidate.localSessionName ? ` from ${candidate.localSessionName}` : ''}.
+                              Will also carry forward local {APP_NAME} session history{candidate.localSessionName ? ` from ${candidate.localSessionName}` : ''}.
                             </div>
                           )}
                         </label>

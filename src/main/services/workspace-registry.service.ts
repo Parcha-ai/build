@@ -60,6 +60,11 @@ export interface BackfillInput {
   aliases: ResolvedSshAlias[];
   /** Projects from other apps (Codex desktop), imported once each. */
   externalProjects?: ExternalProject[];
+  /**
+   * Manual "Refresh from Codex": also re-apply pins for external projects that
+   * were already imported (pins only get added; Build never unpins on its own).
+   */
+  resyncExternal?: boolean;
 }
 
 export interface BackfillResult {
@@ -892,7 +897,20 @@ export class WorkspaceRegistry {
 
     // 5. Projects from other apps (Codex desktop), once per external key.
     for (const ext of input.externalProjects || []) {
-      if (!ext?.key || this.importedExternalKeys.includes(ext.key)) continue;
+      if (!ext?.key) continue;
+      if (this.importedExternalKeys.includes(ext.key)) {
+        if (!input.resyncExternal || !ext.pinned) continue;
+        const machine = this.machineForExternal(ext);
+        const resolved = machine ? await canonical(machine, ext.path) : null;
+        const existing = machine && resolved ? this.findProject(machine.id, resolved.path) : undefined;
+        if (existing && !existing.hidden && !existing.pinned) {
+          existing.pinned = true;
+          existing.updatedAt = t;
+          result.projectsPinned.push(existing.id);
+          dirty = true;
+        }
+        continue;
+      }
       const machine = this.machineForExternal(ext);
       if (!machine) continue; // retry once the machine is added
       const resolved = await canonical(machine, ext.path);

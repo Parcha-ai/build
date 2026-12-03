@@ -28,6 +28,7 @@ import { TopBarControlsContext, SidebarTopStrip } from './components/layout/topb
 import { VoiceLiveIndicator } from './components/layout/VoiceLiveIndicator';
 import { startUnreadTracking } from './stores/unread.store';
 import type { BrowserChatInsertPayload } from '../shared/types';
+import { APP_NAME } from '../shared/constants/brand';
 
 // Check if we're running in Electron (has electronAPI) or browser preview mode
 const isElectron = typeof window !== 'undefined' && !!window.electronAPI;
@@ -604,7 +605,7 @@ function ElectronApp() {
       <div className="h-screen w-screen flex items-center justify-center bg-claude-bg">
         <div className="flex flex-col items-center gap-4">
           <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
-          <p className="text-[13px] text-fg-3">Loading Build...</p>
+          <p className="text-[13px] text-fg-3">Loading {APP_NAME}...</p>
         </div>
       </div>
     );

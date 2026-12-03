@@ -11,6 +11,7 @@ import {
 import {
   ConnectionDot, ConfirmDialog, connectionLabel, btnPrimary, btnSecondary, btnGhost, inputClass,
 } from '../projects/workspace-ui';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 type Panel = { kind: 'none' } | { kind: 'discover' } | { kind: 'form'; machine?: Machine };
 
@@ -57,8 +58,8 @@ export default function ConnectionsSettings() {
   return (
     <div className="max-w-[720px] flex flex-col gap-5">
       <p className="text-[13px] leading-relaxed text-fg-3">
-        Machines Build can reach over SSH. Projects on a machine open their chats there. Keys stay in
-        ssh-agent or your ~/.ssh config — Build never stores private keys.
+        Machines {APP_NAME} can reach over SSH. Projects on a machine open their chats there. Keys stay in
+        ssh-agent or your ~/.ssh config — {APP_NAME} never stores private keys.
       </p>
 
       <div>
@@ -261,7 +262,7 @@ function RomaSection() {
               checked={useRoma}
               onChange={(v) => void toggleUseRoma(v)}
               label="Use Roma for to-dos"
-              hint="The TODAY list reads and writes Roma. Pomodoro, session links and subtasks stay in Build."
+              hint={`The TODAY list reads and writes Roma. Pomodoro, session links and subtasks stay in ${APP_NAME}.`}
             />
             <div className="flex items-center gap-2">
               <button
@@ -289,7 +290,7 @@ function RomaSection() {
       {confirmDisconnect && (
         <ConfirmDialog
           title="Disconnect Roma?"
-          body={<>Build signs out of Roma and goes back to your Linear issues. Your tasks stay in Roma.</>}
+          body={<>{APP_NAME} signs out of Roma and goes back to your Linear issues. Your tasks stay in Roma.</>}
           confirmLabel="Disconnect"
           danger
           onCancel={() => setConfirmDisconnect(false)}
@@ -395,7 +396,7 @@ function MachineItem({ machine, onEdit }: { machine: Machine; onEdit: () => void
           title={`Remove ${machine.displayName}?`}
           body={
             <>
-              Build forgets this connection{projects.length ? ` and hides its ${projects.length} project${projects.length === 1 ? '' : 's'}` : ''}.
+              {APP_NAME} forgets this connection{projects.length ? ` and hides its ${projects.length} project${projects.length === 1 ? '' : 's'}` : ''}.
               Files on the machine and existing chats won't be deleted.
             </>
           }

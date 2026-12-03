@@ -8,6 +8,7 @@ import type {
   ParableSubscriptionStatus,
   ParableVendor,
 } from '../../shared/types';
+import { APP_NAME } from '../../shared/constants/brand';
 
 export interface PreparedParableRuntime {
   brainModel: string;
@@ -261,7 +262,7 @@ export class ParableService {
     const configScript = path.join(skillDir, 'scripts', 'parable-config.sh');
     const setupCommand = this.buildSetupCommand(['claude', 'chatgpt', 'xai'], { skillDir });
     const readiness = status.ready
-      ? `The selected subscriptions are authorized. Build launches the Agent SDK child through ${status.launcherPath} --brain auto. That upstream launcher owns proxy readiness, exact model-catalog checks, automatic Fable/Sol parent selection, project-local parable-* agent synchronization, signal forwarding, and proxy cleanup. Run ${configScript} once before routing work.`
+      ? `The selected subscriptions are authorized. ${APP_NAME} launches the Agent SDK child through ${status.launcherPath} --brain auto. That upstream launcher owns proxy readiness, exact model-catalog checks, automatic Fable/Sol parent selection, project-local parable-* agent synchronization, signal forwarding, and proxy cleanup. Run ${configScript} once before routing work.`
       : status.configured
         ? `Subscription setup is staged but not all selected providers are authorized. Do not claim setup is complete. Ask the user to keep \`parable auth login\` running in a real terminal until it succeeds; after that, retry the Parable turn so Build can enter through the upstream launcher.`
         : `Subscription setup is not staged. Treat selecting Parable mode as an explicit setup/onboarding invocation and follow the playbook's First-time install section. The full-vendor staged command is ${setupCommand}, but collect the user's ChatGPT/xAI choices and proxy-build consent before running the corresponding command.`;
@@ -271,7 +272,7 @@ Parable mode is active. Claude Code is the sole harness: the parent and every ex
 
 ${readiness}
 
-Use only the Build-managed upstream payload at ${skillDir}. A personal skill named \`parable\` may also be installed; do not mix its scripts with this pinned runtime. Auto Build routing and helper stages are disabled for this turn.
+Use only the ${APP_NAME}-managed upstream payload at ${skillDir}. A personal skill named \`parable\` may also be installed; do not mix its scripts with this pinned runtime. Auto Build routing and helper stages are disabled for this turn.
 
 <parable_playbook source="${skillDir}/SKILL.md">
 ${exactSkillContent.trim()}

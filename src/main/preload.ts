@@ -25,6 +25,8 @@ import type {
   InstalledPlugin,
   MarketplacePlugin,
   OpenClawConfig,
+  AgentRunServer,
+  AgentRunCreateSessionInput,
   FocusTask,
   GoogleCalendarEvent,
   LegacyCalendarPomodoroState,
@@ -1308,6 +1310,17 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.OPENCLAW_CREATE_SESSION, data),
   },
 
+  agentrun: {
+    listServers: (): Promise<AgentRunServer[]> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_LIST_SERVERS),
+    addServer: (data: { url: string; label?: string }): Promise<AgentRunServer> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_ADD_SERVER, data),
+    removeServer: (serverId: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_REMOVE_SERVER, serverId),
+    refreshServer: (serverId: string): Promise<AgentRunServer> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_REFRESH_SERVER, serverId),
+    signIn: (data: { serverId: string; password: string }): Promise<AgentRunServer> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_SIGN_IN, data),
+    useApiKey: (data: { serverId: string; apiKey: string }): Promise<AgentRunServer> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_USE_API_KEY, data),
+    signOut: (serverId: string): Promise<AgentRunServer | undefined> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_SIGN_OUT, serverId),
+    createSession: (input: AgentRunCreateSessionInput): Promise<Session> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_CREATE_SESSION, input),
+  },
+
   jobRoom: {
     get: (rootSessionId: string): Promise<ManagedJobRoom | null> =>
       ipcRenderer.invoke(IPC_CHANNELS.JOB_ROOM_GET, rootSessionId),
@@ -1440,6 +1453,8 @@ const electronAPI = {
       ipcRenderer.invoke(WORKSPACE_CHANNELS.MACHINES_BROWSE, machineId, path),
     setMachinePassphrase: (id: string, passphrase: string, remember: boolean): Promise<void> =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.MACHINES_SET_PASSPHRASE, id, passphrase, remember),
+    refreshFromCodex: (): Promise<{ projectsAdded: number; projectsPinned: number }> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.REFRESH_FROM_CODEX),
     // Projects
     pickLocalProject: (): Promise<Project | null> =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.PROJECTS_PICK_LOCAL),

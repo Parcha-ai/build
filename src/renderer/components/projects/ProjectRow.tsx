@@ -13,6 +13,7 @@ import { AnchoredPopover, ConfirmDialog, ConnectionDot, MenuItem, connectionLabe
 import { CaptainModelMenu } from './ProjectView';
 import { captainModelFor } from '../../../shared/utils/captain';
 import { formatModelLabel } from '../../../shared/utils/model-labels';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 const PROJECT_SESSION_LIMIT = 5;
 
@@ -160,7 +161,7 @@ export default function ProjectRow({
                 if (e.key === 'Enter') commitRename();
                 if (e.key === 'Escape') { e.stopPropagation(); setRenaming(false); setDraftName(project.name); }
               }}
-              className="flex-1 min-w-0 h-6 px-1.5 rounded-sm bg-ink-3 text-[13px] text-fg shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.6)] focus:outline-none"
+              className="flex-1 min-w-0 h-6 px-1.5 rounded-sm bg-ink-3 text-[14px] text-fg shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.6)] focus:outline-none"
             />
           </div>
         ) : (
@@ -190,13 +191,13 @@ export default function ProjectRow({
               title={`Open ${project.name}: Captain + board`}
               data-project-open={project.id}
             >
-            <span className={`min-w-0 truncate text-[13px] ${projectViewActive || containsActive ? 'text-fg' : 'text-fg-2'} ${projectViewActive ? 'font-medium' : ''}`}>{project.name}</span>
+            <span className={`min-w-0 truncate text-[14px] ${projectViewActive || containsActive ? 'text-fg' : 'text-fg-2'} ${projectViewActive ? 'font-medium' : ''}`}>{project.name}</span>
             {opening && <Loader2 size={11} className="flex-shrink-0 animate-spin text-fg-4" />}
             {collapsed && (unreadCount > 0 || waitingCount > 0) && (
               <span className={`w-[6px] h-[6px] flex-shrink-0 rounded-full ${waitingCount > 0 ? 'bg-amber' : 'bg-accent'}`} />
             )}
             {remote && (
-              <span className="min-w-0 flex-shrink flex items-center gap-1.5 text-[12px] text-fg-5 group-hover/project:hidden">
+              <span className="min-w-0 flex-shrink flex items-center gap-1.5 text-[13px] text-fg-5 group-hover/project:hidden">
                 <span className="truncate">{machineName}</span>
                 <ConnectionDot state={state} />
               </span>
@@ -228,7 +229,7 @@ export default function ProjectRow({
       </div>
 
       {error && (
-        <div className="mx-2.5 mb-1 px-2 py-1 rounded-md text-[11.5px] text-diff-del-text bg-[rgba(248,81,73,0.09)] flex items-start gap-2">
+        <div className="mx-2.5 mb-1 px-2 py-1 rounded-md text-[12.5px] text-diff-del-text bg-[rgba(248,81,73,0.09)] flex items-start gap-2">
           <span className="flex-1 min-w-0 break-words">{error}</span>
           <button className="text-fg-4 hover:text-fg" onClick={() => setError(null)}>×</button>
         </div>
@@ -292,7 +293,7 @@ export default function ProjectRow({
       {confirmRemove && (
         <ConfirmDialog
           title={`Remove ${project.name}?`}
-          body="This only removes the project from Build. Files and existing chats won't be deleted."
+          body={`This only removes the project from ${APP_NAME}. Files and existing chats won't be deleted.`}
           confirmLabel="Remove project"
           danger
           onCancel={() => setConfirmRemove(false)}
@@ -307,18 +308,18 @@ export default function ProjectRow({
         >
           <div className="flex items-center gap-2">
             <Folder size={13} className="text-fg-4" />
-            <span className="flex-1 min-w-0 truncate text-[13px] font-semibold text-fg">{project.name}</span>
+            <span className="flex-1 min-w-0 truncate text-[14px] font-semibold text-fg">{project.name}</span>
             {project.pinned && <Pin size={11} className="text-fg-4" />}
           </div>
-          <div className="mt-1.5 text-[12px] text-fg-3">{stats}</div>
+          <div className="mt-1.5 text-[13px] text-fg-3">{stats}</div>
           {remote && (
-            <div className="mt-1 flex items-center gap-1.5 text-[12px] text-fg-4">
+            <div className="mt-1 flex items-center gap-1.5 text-[13px] text-fg-4">
               <ConnectionDot state={state} />
               {connectionLabel(state)}
             </div>
           )}
-          <div className="mt-1.5 font-mono text-[11px] text-fg-5 break-all">{project.path}</div>
-          {project.missing && <div className="mt-1.5 text-[12px] text-amber">Folder not found</div>}
+          <div className="mt-1.5 font-mono text-[12px] text-fg-5 break-all">{project.path}</div>
+          {project.missing && <div className="mt-1.5 text-[13px] text-amber">Folder not found</div>}
         </div>,
         document.body,
       )}
@@ -329,7 +330,7 @@ export default function ProjectRow({
             <button
               type="button"
               onClick={() => { void openView(); }}
-              className={`group h-7 pl-8 pr-2.5 flex items-center gap-2 rounded-md text-left text-[13px] transition-colors ${
+              className={`group h-7 pl-8 pr-2.5 flex items-center gap-2 rounded-md text-left text-[14px] transition-colors ${
                 projectViewActive ? 'bg-claude-surface-hover text-fg' : 'text-fg-2 hover:text-fg hover:bg-claude-surface-hover'
               }`}
               title={`Captain of ${project.name}: coordinates this project's chats`}
@@ -345,13 +346,13 @@ export default function ProjectRow({
           {sessions.length > PROJECT_SESSION_LIMIT && (
             <button
               onClick={() => setShowAll((v) => !v)}
-              className="h-7 pl-8 pr-2.5 text-left rounded-md text-[12px] text-fg-4 hover:text-fg-2 hover:bg-claude-surface-hover transition-colors"
+              className="h-7 pl-8 pr-2.5 text-left rounded-md text-[13px] text-fg-4 hover:text-fg-2 hover:bg-claude-surface-hover transition-colors"
             >
               {showAll ? 'Show less' : 'Show more'}
             </button>
           )}
           {sessions.length === 0 && (
-            <div className="h-7 pl-8 flex items-center text-[12px] text-fg-5">
+            <div className="h-7 pl-8 flex items-center text-[13px] text-fg-5">
               {project.missing ? 'Folder not found' : 'No chats'}
             </div>
           )}

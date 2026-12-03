@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import type { MarketplaceMCPServer, MCPServerInfo, MarketplacePlugin } from '../../../shared/types';
 import MCPInstallDialog from './MCPInstallDialog';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 interface UnifiedMarketplaceProps {
   sessionId: string;
@@ -1155,7 +1156,7 @@ function ManualMcpInstallDialog({
                 disabled={installing}
               />
               <p className="text-[12px] text-fg-4 mt-1">
-                Build will share this URL with every harness through mcp-remote
+                {APP_NAME} will share this URL with every harness through mcp-remote
               </p>
             </div>
           )}

@@ -1,9 +1,10 @@
 import type { AgentDefinition } from '@anthropic-ai/claude-agent-sdk';
 import type { Harness, MetaWorkflowMode } from '../../shared/types';
+import { APP_NAME } from '../../shared/constants/brand';
 
 export function assertNativeManagerWorkersSupported(harness: Harness): void {
   if (harness !== 'claude' && harness !== 'codex' && harness !== 'cursor' && harness !== 'opencode') {
-    throw new Error(`Manager + workers is not supported by Build's ${harness} adapter yet. Choose another workflow or a supported harness.`);
+    throw new Error(`Manager + workers is not supported by ${APP_NAME}'s ${harness} adapter yet. Choose another workflow or a supported harness.`);
   }
 }
 
@@ -12,7 +13,7 @@ export function nativeManagerInstructions(harness: Harness): string {
     'Native manager + workers workflow is active.',
     `You are the accountable manager in the ${harness} harness. Use its native subagent tools for bounded worker assignments when work can be separated.`,
     'Before delegation, define each worker\'s objective, owned files or read-only scope, dependencies, and expected evidence. Workers share the workspace: preserve other workers\' changes and avoid overlapping edits.',
-    'Delegate independent work concurrently when useful. Keep coordination and integration with the manager. Never launch another harness, create Build tabs, or claim delegation without actually invoking a native subagent tool.',
+    `Delegate independent work concurrently when useful. Keep coordination and integration with the manager. Never launch another harness, create ${APP_NAME} tabs, or claim delegation without actually invoking a native subagent tool.`,
     'All workers inherit the current permissions, planning restrictions, and user constraints. A plan or read-only turn must remain read-only; do not escalate permissions to enable delegation.',
     'Wait for workers, inspect their results and diffs, integrate changes, and run appropriate verification. Resolve failures yourself before the final answer. Do not end with a handoff while workers are still running.',
     'If a native delegation tool is unavailable, report that limitation explicitly; do not claim that workers ran. Small indivisible tasks may be completed directly with a brief explanation.',

@@ -441,12 +441,12 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
             onChange={(e) => setEditedName(e.target.value)}
             onBlur={saveRename}
             onKeyDown={handleKeyDown}
-            className="flex-1 min-w-0 text-[13px] bg-ink-3 shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb))] px-1 py-0.5 text-fg outline-none"
+            className="flex-1 min-w-0 text-[14px] bg-ink-3 shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb))] px-1 py-0.5 text-fg outline-none"
             onClick={(e) => e.stopPropagation()}
           />
         ) : (
           <span
-            className={`min-w-0 truncate text-[13px] leading-[18px] ${
+            className={`min-w-0 truncate text-[14px] leading-[18px] ${
               activity === 'waiting' ? 'text-amber' : isActive || isUnread ? 'text-fg' : 'text-fg-2'
             } ${isUnread && !isActive ? 'font-medium' : ''}`}
             onDoubleClick={handleDoubleClick}
@@ -455,14 +455,14 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
           </span>
         )}
         {harness !== 'claude' && !isRenaming && (
-          <span className="flex-shrink-0 font-mono text-[9.5px] leading-none px-[5px] py-[2px] uppercase text-fg-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)]">
+          <span className="flex-shrink-0 font-mono text-[10.5px] leading-none px-[5px] py-[2px] uppercase text-fg-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)]">
             {harness}
           </span>
         )}
         <span className="ml-auto flex-shrink-0 flex items-center gap-1.5">
           {statusGlyph}
           <PullRequestStatusIcon sessionId={session.id} branch={session.branch} size={10} />
-          <span className="font-mono text-[10.5px] text-fg-5">
+          <span className="font-mono text-[11.5px] text-fg-5">
             {formatRelativeDate(new Date(session.updatedAt))}
           </span>
         </span>
@@ -513,19 +513,19 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
               onChange={(e) => setEditedName(e.target.value)}
               onBlur={saveRename}
               onKeyDown={handleKeyDown}
-              className="text-[13px] w-full bg-ink-3 shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb))] px-1 py-0.5 text-fg outline-none"
+              className="text-[14px] w-full bg-ink-3 shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb))] px-1 py-0.5 text-fg outline-none"
               onClick={(e) => e.stopPropagation()}
             />
           ) : (
             <div className="flex items-center gap-1.5 group/name min-w-0">
               <h4
-                className={`text-[13px] leading-[18px] ${projectHeader || isActive ? 'font-medium text-fg' : 'text-fg-2'} truncate cursor-text`}
+                className={`text-[14px] leading-[18px] ${projectHeader || isActive ? 'font-medium text-fg' : 'text-fg-2'} truncate cursor-text`}
                 onDoubleClick={handleDoubleClick}
               >
                 {resolvedDisplayName}
               </h4>
               {!projectHeader && harness !== 'claude' && (
-                <span className="flex-shrink-0 font-mono text-[9.5px] leading-none px-[5px] py-[2px] uppercase text-fg-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)]">
+                <span className="flex-shrink-0 font-mono text-[10.5px] leading-none px-[5px] py-[2px] uppercase text-fg-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)]">
                   {harness}
                 </span>
               )}
@@ -539,10 +539,10 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
               </button>
             </div>
           )}
-          <div className={`flex items-center gap-1.5 mt-0.5 h-4 text-[11.5px] min-w-0 ${activity === 'waiting' ? 'text-amber' : 'text-fg-3'}`}>
+          <div className={`flex items-center gap-1.5 mt-0.5 h-4 text-[12.5px] min-w-0 ${activity === 'waiting' ? 'text-amber' : 'text-fg-3'}`}>
             {session.gstackMode && GSTACK_MODE_META[session.gstackMode] && (
               <span
-                className="font-mono text-[9px] font-semibold px-1 flex-shrink-0"
+                className="font-mono text-[10px] font-semibold px-1 flex-shrink-0"
                 style={{ backgroundColor: GSTACK_MODE_META[session.gstackMode].color, color: '#0A0A0A' }}
               >
                 {GSTACK_MODE_META[session.gstackMode].shortName}
@@ -553,7 +553,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
             ) : (
               <>
                 {(isSSH || isWorktree) && getSessionIcon()}
-                <span className="font-mono text-[11px] truncate">
+                <span className="font-mono text-[12px] truncate">
                   {session.branch}
                 </span>
               </>
@@ -563,7 +563,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
         </div>
         <div className="flex items-center gap-1 flex-shrink-0 mt-0.5">
           {isStarred && <button onClick={handleStarToggle} className="text-amber/80 hover:text-amber" title={projectHeader ? 'Unstar project' : 'Unstar session'}><Star size={8} fill="currentColor" strokeWidth={0} /></button>}
-          {!projectHeader && <span className="font-mono text-[10.5px] text-fg-4">{formatRelativeDate(new Date(session.updatedAt))}</span>}
+          {!projectHeader && <span className="font-mono text-[11.5px] text-fg-4">{formatRelativeDate(new Date(session.updatedAt))}</span>}
         </div>
       </div>
 

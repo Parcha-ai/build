@@ -36,7 +36,7 @@ import {
 } from '../services/machine-secrets.service';
 import { workspaceRegistry, LOCAL_MACHINE_ID, type ProjectPatch } from '../services/workspace-registry.service';
 import { readCodexProjects } from '../services/codex-projects.service';
-import { configureCodexThreadImport, scheduleCodexThreadImport } from '../services/codex-threads.service';
+import { configureCodexThreadImport, importCodexThreadsNow, scheduleCodexThreadImport } from '../services/codex-threads.service';
 import { createLocalSession, createLocalWorktreeCheckout, createSshSession, getPathHash } from '../services/session-factory';
 import { transcriptService } from '../services/transcript.service';
 import { captainService } from '../services/captain.service';
@@ -278,7 +278,7 @@ function cachedAliases(): Promise<ResolvedSshAlias[]> {
   return aliasCache.value;
 }
 
-export async function runWorkspaceBackfill(): Promise<void> {
+export async function runWorkspaceBackfill(opts: { resyncExternal?: boolean } = {}): Promise<{ projectsAdded: number; projectsPinned: number }> {
   const store = sessionStore();
   const stored = Object.values((store.get('sessions', {}) || {}) as Record<string, Session>);
   const discovered = Object.values((store.get('discoveredSessions', {}) || {}) as Record<string, Session>);
@@ -293,6 +293,7 @@ export async function runWorkspaceBackfill(): Promise<void> {
     starredProjects: Array.isArray(starred) ? starred : [],
     aliases: await cachedAliases(),
     externalProjects: await readCodexProjects(),
+    resyncExternal: opts.resyncExternal,
   });
   if (result.machinesAdded.length || result.projectsAdded.length || result.projectsPinned.length) {
     console.log(
@@ -300,7 +301,8 @@ export async function runWorkspaceBackfill(): Promise<void> {
     );
   }
   // Chats inside the imported Codex projects (throttled, runs in the background).
-  scheduleCodexThreadImport();
+  if (!opts.resyncExternal) scheduleCodexThreadImport();
+  return { projectsAdded: result.projectsAdded.length, projectsPinned: result.projectsPinned.length };
 }
 
 let backfillTimer: NodeJS.Timeout | null = null;
@@ -548,6 +550,12 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain): void {
   sessionDiscoveryEvents.on('discovered', () => scheduleBackfill());
 
   ipcMain.handle(WORKSPACE_CHANNELS.SNAPSHOT, () => workspaceRegistry.snapshot());
+  ipcMain.handle(WORKSPACE_CHANNELS.REFRESH_FROM_CODEX, async () => {
+    const result = await runWorkspaceBackfill({ resyncExternal: true });
+    await importCodexThreadsNow();
+    console.log(`[Workspace] Refresh from Codex: +${result.projectsAdded} projects, ${result.projectsPinned} pinned`);
+    return result;
+  });
 
   // Machines
   ipcMain.handle(WORKSPACE_CHANNELS.MACHINES_DISCOVER, async () => {

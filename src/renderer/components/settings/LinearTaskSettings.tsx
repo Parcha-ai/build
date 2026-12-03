@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useTaskStore } from '../../stores/task.store';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 export default function LinearTaskSettings() {
   const [apiKey, setApiKey] = useState('');
@@ -30,7 +31,7 @@ export default function LinearTaskSettings() {
 
   return <section className="space-y-3 border-b border-line pb-5">
     <h3 className="text-[14px] font-semibold tracking-tight text-fg">Linear tasks</h3>
-    <p className="text-[12px] text-claude-text-secondary">Your open assigned issues in the selected team, grouped like Linear’s My issues Focus view. Edits sync to Linear; the list refreshes every 30 seconds and when you return to Build.</p>
+    <p className="text-[12px] text-claude-text-secondary">Your open assigned issues in the selected team, grouped like Linear’s My issues Focus view. Edits sync to Linear; the list refreshes every 30 seconds and when you return to {APP_NAME}.</p>
     <label className="block text-[12px] text-claude-text-secondary">Personal API key
       <input type="password" aria-label="Linear personal API key" autoComplete="off" value={apiKey} onChange={e => setApiKey(e.target.value)} disabled={busy} className="mt-1 w-full border border-line bg-ink-0 p-2 text-claude-text" />
     </label>

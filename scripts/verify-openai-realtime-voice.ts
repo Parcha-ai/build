@@ -328,7 +328,7 @@ assert.ok(voiceComposerSource.includes('data-testid="app-voice-control"'));
 assert.ok(voiceComposerSource.includes('data-testid="voice-composer-presence"'));
 assert.ok(voiceComposerSource.includes('build-voice-composer-orb'));
 assert.ok(voiceComposerSource.includes('build-voice-composer-bars'));
-assert.ok(voiceComposerSource.includes('Build is speaking'));
+assert.ok(voiceComposerSource.includes('${APP_SHORT_NAME} is speaking'));
 assert.ok(voiceComposerSource.includes('aria-label="Realtime voice"'));
 assert.ok(voiceComposerSource.includes('data-testid="app-voice-picker"'));
 assert.ok(voiceComposerSource.includes('REALTIME_VOICE_OPTIONS.map'));

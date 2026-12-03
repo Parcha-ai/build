@@ -9,6 +9,7 @@ import { sshService } from './ssh.service';
 import type { SpawnedProcess } from './ssh.service';
 import { findUsableLocalExecutable } from '../utils/local-executable';
 import { prependPolicyPreamble, type HarnessPolicyTranslation } from './harness-policy.service';
+import { waitForProcessEnd } from '../utils/process-exit';
 
 /**
  * Stream events emitted by GeminiService, aligned with the app's StreamEvent shape
@@ -512,16 +513,7 @@ class GeminiService {
 
     this.activeProcesses.set(sessionId, { process: child, abortController, remote: Boolean(sshConfig) });
 
-    const exitPromise = new Promise<number | null>((resolve) => {
-      let settled = false;
-      const settle = (code: number | null) => {
-        if (settled) return;
-        settled = true;
-        resolve(code);
-      };
-      child.once('exit', (code) => settle(code));
-      if (child.exitCode !== null) settle(child.exitCode);
-    });
+    const exitPromise = waitForProcessEnd(child);
 
     // Capture stderr for diagnostics
     let stderrOutput = '';

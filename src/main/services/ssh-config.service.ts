@@ -10,6 +10,7 @@ import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { APP_NAME } from '../../shared/constants/brand';
 
 export interface ResolvedSshAlias {
   alias: string;
@@ -186,10 +187,10 @@ export function resolveAlias(alias: string, timeoutMs = 5000): Promise<ResolvedS
 /** Human-readable reason a resolved alias can't be used yet, or null. */
 export function unsupportedProxyReason(resolved: Pick<ResolvedSshAlias, 'alias' | 'proxyJump' | 'proxyCommand'>): string | null {
   if (resolved.proxyJump) {
-    return `"${resolved.alias}" uses ProxyJump (${resolved.proxyJump}), which Build does not support yet.`;
+    return `"${resolved.alias}" uses ProxyJump (${resolved.proxyJump}), which ${APP_NAME} does not support yet.`;
   }
   if (resolved.proxyCommand) {
-    return `"${resolved.alias}" uses ProxyCommand, which Build does not support yet.`;
+    return `"${resolved.alias}" uses ProxyCommand, which ${APP_NAME} does not support yet.`;
   }
   return null;
 }

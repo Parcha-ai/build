@@ -25,16 +25,21 @@ const offlineElectronCacheRoot = process.env.GREP_ELECTRON_CACHE_ROOT || path.jo
 const skipElectronChecksums = process.env.GREP_SKIP_ELECTRON_CHECKSUMS === '1';
 const skipNotarization = process.env.GREP_SKIP_NOTARIZE === '1';
 
+// App identity. AgentRun Build is its own app (own bundle id and data
+// folder), so it installs beside Build without either touching the other.
+const APP_NAME = 'AgentRun Build';
+const APP_BUNDLE = `${APP_NAME}.app`;
+
 const config: ForgeConfig = {
   // Output to versioned folder
   outDir: `./out/v${version}`,
   packagerConfig: {
     asar: true,
-    name: 'Build',
-    executableName: 'build',
-    appBundleId: 'com.parcha.build',
-    // macOS icon - Build logo (black on purple)
-    icon: './assets/build-icon',
+    name: APP_NAME,
+    executableName: 'agentrun-build',
+    appBundleId: 'com.parcha.agentrun-build',
+    // macOS icon - AgentRun chevron on a dark squircle
+    icon: './assets/agentrun-desktop-icon',
     // macOS specific
     darwinDarkModeSupport: true,
     appCategoryType: 'public.app-category.developer-tools',
@@ -62,7 +67,7 @@ const config: ForgeConfig = {
       for (const outputPath of options.outputPaths) {
         let resourcesPath;
         if (options.platform === 'darwin') {
-          resourcesPath = path.join(outputPath, 'Build.app', 'Contents', 'Resources');
+          resourcesPath = path.join(outputPath, APP_BUNDLE, 'Contents', 'Resources');
         } else {
           resourcesPath = path.join(outputPath, 'resources');
         }
@@ -203,7 +208,7 @@ const config: ForgeConfig = {
         }
 
         if (options.platform === 'darwin') {
-          const appPath = path.join(outputPath, 'Build.app');
+          const appPath = path.join(outputPath, APP_BUNDLE);
 
           // Sign with Developer ID certificate (after all file copies)
           if (process.env.GREP_SKIP_SIGNING !== '1' && process.env.APPLE_ID && process.env.APPLE_PASSWORD && process.env.APPLE_TEAM_ID) {
@@ -292,7 +297,7 @@ const config: ForgeConfig = {
           }
 
           // Copy to /Applications
-          const applicationsPath = '/Applications/Build.app';
+          const applicationsPath = `/Applications/${APP_BUNDLE}`;
           console.log(`[Packaging] Copying to ${applicationsPath}...`);
           try {
             await fs.remove(applicationsPath);
@@ -301,7 +306,7 @@ const config: ForgeConfig = {
             await execFileAsync('codesign', ['--verify', '--deep', '--strict', applicationsPath]);
             await new Promise((resolve) => setTimeout(resolve, 60_000));
             await execFileAsync('codesign', ['--verify', '--deep', '--strict', applicationsPath]);
-            console.log('[Packaging] Installed to /Applications/Build.app');
+            console.log(`[Packaging] Installed to ${applicationsPath}`);
           } catch (err) {
             console.error('[Packaging] Failed to install a valid /Applications build:', err);
             throw err;

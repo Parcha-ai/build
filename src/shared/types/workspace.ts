@@ -147,6 +147,7 @@ export interface ChatBranchList {
 export const WORKSPACE_CHANNELS = {
   SNAPSHOT: 'workspace:snapshot',                     // () => WorkspaceSnapshot
   CHANGED: 'workspace:changed',                       // main → renderer event: WorkspaceSnapshot
+  REFRESH_FROM_CODEX: 'workspace:refresh-from-codex', // () => { projectsAdded, projectsPinned }   (re-read Codex projects + threads now)
   // Machines
   MACHINES_DISCOVER: 'workspace:machines-discover',   // () => DiscoveredSshHost[]
   MACHINES_ADD_DISCOVERED: 'workspace:machines-add-discovered', // (aliases: string[]) => Machine[]

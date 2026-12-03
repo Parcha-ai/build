@@ -1,8 +1,8 @@
 {
-  "name": "build",
-  "productName": "Build",
-  "version": "0.5.115",
-  "description": "AI-powered development environment with intelligent code search, multi-session support, and live browser preview",
+  "name": "agentrun-build",
+  "productName": "AgentRun Build",
+  "version": "0.5.117",
+  "description": "AgentRun Build: run coding agents on your AgentRun server, locally or over SSH, with multi-session chat, live browser preview and code search",
   "main": ".webpack/main",
   "scripts": {
     "postinstall": "patch-package",

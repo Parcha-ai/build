@@ -4,6 +4,7 @@ import type { FocusTask } from '../../../shared/types';
 import { DEFAULT_POMODORO_MINUTES } from '../../../shared/utils/pomodoro';
 import { useTaskStore } from '../../stores/task.store';
 import { SessionPickerList, type TaskSessionSelection } from './TaskSessionPicker';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 interface PomodoroSetupDialogProps {
   task: FocusTask;
@@ -110,7 +111,7 @@ export default function PomodoroSetupDialog({ task, onClose }: PomodoroSetupDial
 
         <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-3">
           <p className="max-w-sm text-[11.5px] leading-relaxed text-fg-4">
-            Choosing a Build session switches to it. Outside Build keeps the timer available in the system menu bar.
+            Choosing a {APP_NAME} session switches to it. Outside {APP_NAME} keeps the timer available in the system menu bar.
           </p>
           <button
             type="button"

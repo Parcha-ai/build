@@ -1,0 +1,8 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <!-- AgentRun Desktop: AgentRun's chevron mark on a dark macOS squircle -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#161616"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="185.5" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
+  <g transform="translate(512 512) scale(0.64) translate(-540 -540)">
+    <path fill="#ff8700" d="M271 216H485L809 540 485 864H271L595 540Z"/>
+  </g>
+</svg>

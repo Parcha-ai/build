@@ -45,6 +45,7 @@ import type { ElectronChromeExtensions } from 'electron-chrome-extensions';
 import { SettingsService } from './settings.service';
 import { buildSwShimPreloadSource } from './extension-sw-shims';
 import { buildHostPreloadSource, HOST_IPC } from './extension-host-preload';
+import { APP_NAME } from '../../shared/constants/brand';
 
 type EceModule = typeof import('electron-chrome-extensions');
 type CwsModule = typeof import('electron-chrome-web-store');
@@ -207,7 +208,7 @@ class ChromeExtensionsService {
       return Promise.reject(new Error('Browser extensions are disabled'));
     }
     if (!isGuestPartition(partition)) {
-      return Promise.reject(new Error(`Not a Build browser partition: ${partition}`));
+      return Promise.reject(new Error(`Not a ${APP_NAME} browser partition: ${partition}`));
     }
     const existing = this.partitions.get(partition);
     if (existing) return existing.ready;
@@ -346,7 +347,7 @@ class ChromeExtensionsService {
       height: size?.height && size.height > 100 ? size.height : 760,
       ...(typeof size?.left === 'number' ? { x: size.left } : {}),
       ...(typeof size?.top === 'number' ? { y: size.top } : {}),
-      title: 'Build',
+      title: APP_NAME,
       webPreferences: {
         session: state.session,
         sandbox: true,
@@ -555,8 +556,8 @@ class ChromeExtensionsService {
       buttons: ['Add extension', 'Cancel'],
       defaultId: 0,
       cancelId: 1,
-      message: `Add "${details.localizedName}" to Build?`,
-      detail: 'It will be available in Build\'s browser for every session.',
+      message: `Add "${details.localizedName}" to ${APP_NAME}?`,
+      detail: `It will be available in ${APP_NAME}'s browser for every session.`,
       icon: details.icon,
     };
     const parent = details.browserWindow || BrowserWindow.getFocusedWindow();

@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
-import { ChevronDown, Loader2, Search, Focus, MessageSquare, Plus, MoreHorizontal, Check } from 'lucide-react';
+import { ChevronDown, Loader2, Search, Focus, MessageSquare, Plus, MoreHorizontal, Check, RefreshCw } from 'lucide-react';
 import { useSessionStore } from '../../stores/session.store';
 import SessionCard from './SessionCard';
 import TeleportDialog from './TeleportDialog';
@@ -103,6 +103,17 @@ export default function SessionList() {
   const setOrganize = useWorkspaceStore((s) => s.setOrganize);
   const setSort = useWorkspaceStore((s) => s.setSort);
   const openAddProject = useWorkspaceStore((s) => s.openAddProject);
+  const [codexRefreshing, setCodexRefreshing] = useState(false);
+  const refreshFromCodex = useCallback(async () => {
+    setCodexRefreshing(true);
+    try {
+      await window.electronAPI.workspace.refreshFromCodex();
+    } catch (error) {
+      console.error('[Sidebar] Refresh from Codex failed:', error);
+    } finally {
+      setCodexRefreshing(false);
+    }
+  }, []);
   useEffect(() => { useWorkspaceStore.getState().init(); }, []);
 
   // When clicking a session in the sidebar, leave any full-width overview
@@ -401,7 +412,7 @@ export default function SessionList() {
     </div>
   ) : null;
 
-  const sectionLabel = 'text-[11px] text-fg-4 uppercase tracking-[0.04em]';
+  const sectionLabel = 'text-[12px] text-fg-4 uppercase tracking-[0.04em]';
   const headerIconBtn = 'w-6 h-6 flex items-center justify-center rounded-sm text-fg-4 hover:text-fg hover:bg-claude-surface-hover';
 
   // Show loading state while scanning for sessions
@@ -411,10 +422,10 @@ export default function SessionList() {
         <div className="w-10 h-10 flex items-center justify-center mb-3 rounded-lg bg-ink-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]">
           <Search size={18} className="text-accent animate-pulse" />
         </div>
-        <div className="text-[11px] uppercase tracking-[0.04em] mb-1 text-fg-3">
+        <div className="text-[12px] uppercase tracking-[0.04em] mb-1 text-fg-3">
           Scanning sessions
         </div>
-        <div className="flex items-center gap-2 text-[11.5px]">
+        <div className="flex items-center gap-2 text-[12.5px]">
           <Loader2 size={10} className="animate-spin" />
           <span>Discovering Claude Code transcripts...</span>
         </div>
@@ -464,7 +475,7 @@ export default function SessionList() {
         <div className="mb-3">
           <button
             onClick={() => toggleSection('starred')}
-            className="w-full px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] text-fg-4 hover:text-fg-3 uppercase tracking-[0.04em] transition-colors"
+            className="w-full px-2.5 py-1.5 flex items-center gap-1.5 text-[12px] text-fg-4 hover:text-fg-3 uppercase tracking-[0.04em] transition-colors"
           >
             <span>Pinned</span>
             <ChevronDown size={11} strokeWidth={2.4} className={`transition-transform ${collapsedSections.has('starred') ? '-rotate-90' : ''}`} />
@@ -552,6 +563,14 @@ export default function SessionList() {
             <MoreHorizontal size={14} />
           </button>
           <button
+            onClick={refreshFromCodex}
+            className={headerIconBtn}
+            title="Refresh projects and chats from Codex"
+            disabled={legacy || codexRefreshing}
+          >
+            <RefreshCw size={13} strokeWidth={2} className={codexRefreshing ? 'animate-spin' : ''} />
+          </button>
+          <button
             onClick={() => openAddProject()}
             className={headerIconBtn}
             title="Add new project"
@@ -593,7 +612,7 @@ export default function SessionList() {
             {projects.length === 0 && pinnedProjects.length === 0 && registryLoaded && (
               <button
                 onClick={() => openAddProject()}
-                className="h-8 px-2.5 flex items-center gap-2 rounded-md text-[13px] text-fg-4 hover:text-fg-2 hover:bg-claude-surface-hover"
+                className="h-8 px-2.5 flex items-center gap-2 rounded-md text-[14px] text-fg-4 hover:text-fg-2 hover:bg-claude-surface-hover"
               >
                 <Plus size={14} />
                 Add a project
@@ -603,7 +622,7 @@ export default function SessionList() {
         ) : (
           <div className="flex flex-col gap-px">
             {oneList.map(renderChatRow)}
-            {oneList.length === 0 && <div className="h-7 px-2.5 flex items-center text-[12px] text-fg-5">No chats</div>}
+            {oneList.length === 0 && <div className="h-7 px-2.5 flex items-center text-[13px] text-fg-5">No chats</div>}
           </div>
         )}
       </div>
@@ -613,7 +632,7 @@ export default function SessionList() {
         <div>
           <button
             onClick={() => toggleSection('chats')}
-            className="w-full px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] text-fg-4 hover:text-fg-3 uppercase tracking-[0.04em] transition-colors"
+            className="w-full px-2.5 py-1.5 flex items-center gap-1.5 text-[12px] text-fg-4 hover:text-fg-3 uppercase tracking-[0.04em] transition-colors"
           >
             <span>Chats</span>
             <ChevronDown size={11} strokeWidth={2.4} className={`transition-transform ${collapsedSections.has('chats') ? '-rotate-90' : ''}`} />
@@ -624,7 +643,7 @@ export default function SessionList() {
               {standaloneChats.length > CHATS_LIMIT && (
                 <button
                   onClick={() => setChatsShowAll(v => !v)}
-                  className="h-7 px-2.5 text-left rounded-md text-[12px] text-fg-4 hover:text-fg-2 hover:bg-claude-surface-hover transition-colors"
+                  className="h-7 px-2.5 text-left rounded-md text-[13px] text-fg-4 hover:text-fg-2 hover:bg-claude-surface-hover transition-colors"
                 >
                   {chatsShowAll ? 'Show less' : 'Show more'}
                 </button>
@@ -635,9 +654,9 @@ export default function SessionList() {
       )}
 
       {sessions.length === 0 && projectEntries.length === 0 && registryLoaded && (
-        <div className="p-4 text-center text-fg-4 text-[13px]">
+        <div className="p-4 text-center text-fg-4 text-[14px]">
           <p>No chats yet.</p>
-          <p className="mt-1 text-[11.5px] text-fg-5">Add a project to start one.</p>
+          <p className="mt-1 text-[12.5px] text-fg-5">Add a project to start one.</p>
         </div>
       )}
 

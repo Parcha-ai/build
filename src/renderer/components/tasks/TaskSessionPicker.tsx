@@ -3,6 +3,7 @@ import { Check, GitFork, Link2, Monitor, Search, Star } from 'lucide-react';
 import type { Session } from '../../../shared/types';
 import { useSessionStore } from '../../stores/session.store';
 import { getSessionDisplayName } from '../../utils/session-display';
+import { APP_NAME } from '../../../shared/constants/brand';
 
 export interface TaskSessionSelection {
   sessionId?: string;
@@ -85,7 +86,7 @@ export function SessionPickerList({
         >
           <Monitor size={13} className="shrink-0" />
           <span className="min-w-0 flex-1">
-            <span className="block text-[13px] font-medium">Outside Build</span>
+            <span className="block text-[13px] font-medium">Outside {APP_NAME}</span>
             <span className="block truncate text-[11.5px] text-fg-4">Keep the timer in the menu bar without switching sessions</span>
           </span>
           {external && <Check size={13} className="shrink-0" />}
@@ -157,7 +158,7 @@ export default function TaskSessionPicker({ selectedSessionId, external, onSelec
   }, [open]);
 
   const label = external
-    ? 'Outside Build'
+    ? `Outside ${APP_NAME}`
     : selectedSession
       ? getSessionDisplayName(selectedSession)
       : 'Link focus session';

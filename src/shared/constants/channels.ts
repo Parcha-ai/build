@@ -338,6 +338,16 @@ export const IPC_CHANNELS = {
   // OpenClaw channels
   OPENCLAW_CREATE_SESSION: 'openclaw:create-session',
 
+  // AgentRun servers
+  AGENTRUN_LIST_SERVERS: 'agentrun:list-servers',
+  AGENTRUN_ADD_SERVER: 'agentrun:add-server',
+  AGENTRUN_REMOVE_SERVER: 'agentrun:remove-server',
+  AGENTRUN_REFRESH_SERVER: 'agentrun:refresh-server',
+  AGENTRUN_SIGN_IN: 'agentrun:sign-in',
+  AGENTRUN_USE_API_KEY: 'agentrun:use-api-key',
+  AGENTRUN_SIGN_OUT: 'agentrun:sign-out',
+  AGENTRUN_CREATE_SESSION: 'agentrun:create-session',
+
   // Managed multi-agent sessions / shared Job Room
   JOB_ROOM_GET: 'job-room:get',
   JOB_ROOM_CREATE: 'job-room:create',
