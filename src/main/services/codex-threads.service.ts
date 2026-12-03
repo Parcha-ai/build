@@ -239,6 +239,18 @@ export function scheduleCodexThreadImport(): void {
     });
 }
 
+/** Manual refresh: run now (joining a pass already in flight), ignoring the throttle. */
+export async function importCodexThreadsNow(): Promise<void> {
+  if (importInFlight) await importInFlight;
+  lastImportAt = Date.now();
+  importInFlight = importCodexThreads()
+    .then(() => undefined)
+    .finally(() => {
+      importInFlight = null;
+    });
+  await importInFlight;
+}
+
 export async function importCodexThreads(): Promise<{ created: number; updated: number }> {
   const state = await readCodexGlobalState();
   if (!state) return { created: 0, updated: 0 };

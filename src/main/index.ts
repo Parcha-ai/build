@@ -85,6 +85,7 @@ import { registerGitHandlers } from './ipc/git.ipc';
 import { registerTerminalHandlers } from './ipc/terminal.ipc';
 import { registerClaudeHandlers , claudeService } from './ipc/claude.ipc';
 import { registerSettingsHandlers } from './ipc/settings.ipc';
+import { applySavedZoom, stepAppZoom } from './ui-zoom';
 import { registerDevHandlers } from './ipc/dev.ipc';
 import { registerFsHandlers } from './ipc/fs.ipc';
 import { registerAudioHandlers } from './ipc/audio.ipc';
@@ -359,6 +360,7 @@ const createWindow = (): void => {
   claudeService.setMainWindow(mainWindow);
   console.log('[Main] Main window reference set for Claude service');
   installMainRendererNavigationGuard(mainWindow);
+  applySavedZoom(mainWindow);
 
   const sendAppShortcutToFocusedWindow = (action: string) => {
     const target = BrowserWindow.getFocusedWindow() || mainWindow;
@@ -436,9 +438,11 @@ const createWindow = (): void => {
         // Removed 'reload' and 'forceReload' - we handle CMD+R ourselves
         { role: 'toggleDevTools' },
         { type: 'separator' },
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
+        // Text size for the whole app, remembered across launches (ui-zoom.ts).
+        { label: 'Actual Size', accelerator: 'CommandOrControl+0', click: () => stepAppZoom(0) },
+        { label: 'Zoom In', accelerator: 'CommandOrControl+=', click: () => stepAppZoom(1) },
+        { label: 'Zoom In', accelerator: 'CommandOrControl+Plus', click: () => stepAppZoom(1), visible: false, acceleratorWorksWhenHidden: true },
+        { label: 'Zoom Out', accelerator: 'CommandOrControl+-', click: () => stepAppZoom(-1) },
         { type: 'separator' },
         { role: 'togglefullscreen' },
       ],
@@ -784,6 +788,7 @@ function createNewWindow(): void {
   (win as any).__preloadPath = MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY;
   allWindows.add(win);
   installMainRendererNavigationGuard(win);
+  applySavedZoom(win);
 
   win.webContents.once('did-finish-load', () => {
     void maybeRunRendererCdpScript(win);
@@ -1133,7 +1138,7 @@ function migrateFromGrepBuild(): void {
 }
 
 /**
- * AgentRun Desktop is Build renamed, with its own data folder so the two can
+ * AgentRun Build is Build renamed, with its own data folder so the two can
  * run side by side. On its first launch, copy Build's settings, projects and
  * chats so nothing is lost. Build's own folder is only read, never changed.
  */

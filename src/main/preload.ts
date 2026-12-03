@@ -1453,6 +1453,8 @@ const electronAPI = {
       ipcRenderer.invoke(WORKSPACE_CHANNELS.MACHINES_BROWSE, machineId, path),
     setMachinePassphrase: (id: string, passphrase: string, remember: boolean): Promise<void> =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.MACHINES_SET_PASSPHRASE, id, passphrase, remember),
+    refreshFromCodex: (): Promise<{ projectsAdded: number; projectsPinned: number }> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.REFRESH_FROM_CODEX),
     // Projects
     pickLocalProject: (): Promise<Project | null> =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.PROJECTS_PICK_LOCAL),

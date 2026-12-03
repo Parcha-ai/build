@@ -50,20 +50,20 @@ export default function QPinnedRow() {
         title={isOpen ? `Hide ${name}` : `Open ${name} beside your chats`}
       >
         <span
-          className="flex h-[22px] w-[22px] flex-shrink-0 items-center justify-center rounded-[7px] text-[11px] font-semibold text-white"
+          className="flex h-[22px] w-[22px] flex-shrink-0 items-center justify-center rounded-[7px] text-[12px] font-semibold text-white"
           style={{ backgroundColor: color }}
         >
           {name.slice(0, 1).toUpperCase()}
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
-            <span className={`truncate text-[13px] ${unread ? 'font-semibold text-fg' : 'text-fg-2'}`}>{name}</span>
-            <span className="rounded-[4px] px-1 font-mono text-[9.5px] uppercase tracking-[0.04em] text-fg-5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)]">Dot</span>
+            <span className={`truncate text-[14px] ${unread ? 'font-semibold text-fg' : 'text-fg-2'}`}>{name}</span>
+            <span className="rounded-[4px] px-1 font-mono text-[10.5px] uppercase tracking-[0.04em] text-fg-5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)]">Dot</span>
           </span>
-          <span className="block truncate text-[11.5px] text-fg-4">{preview}</span>
+          <span className="block truncate text-[12.5px] text-fg-4">{preview}</span>
         </span>
         <span className="flex flex-shrink-0 flex-col items-end gap-1">
-          <span className="text-[11px] text-fg-5">{relativeTime(state?.latest?.createdAt)}</span>
+          <span className="text-[12px] text-fg-5">{relativeTime(state?.latest?.createdAt)}</span>
           {unread && <span className="h-[7px] w-[7px] rounded-full bg-accent" aria-label="Unread" />}
         </span>
       </button>
