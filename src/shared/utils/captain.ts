@@ -2,9 +2,15 @@
  * Project Captain — pure helpers shared by main (tools, prompts, snapshots)
  * and the renderer (hiding the captain chat, rendering tagged messages).
  *
- * A Captain is one coordinator chat per Project (Session.role === 'captain').
- * It follows every other chat in the project, spots the stuck ones and helps
- * get them over the line. It never does their coding work unless asked.
+ * A Captain is a coordinator chat in a Project (Session.role === 'captain').
+ * Two scopes:
+ *  - the project's own Captain (one per project, Project.captainSessionId): it
+ *    follows every chat in the project that no other Captain runs;
+ *  - a mission Captain (Session.captainScope === 'crew'): AJ starts it with a
+ *    goal, it starts agents in their own worktrees and runs only those.
+ * A chat a Captain started carries Session.captainSessionId: it is that
+ * Captain's crew and nests under it in the sidebar.
+ * A Captain never does its crew's coding work unless asked.
  *
  * Kept free of Electron/store imports so scripts/verify-captain.ts can run it
  * with `npx tsx`.
@@ -44,6 +50,99 @@ export function isCaptainSession(session: { role?: string } | null | undefined):
 export function captainModelFor(project: { captainModel?: string } | null | undefined): string {
   const model = project?.captainModel?.trim();
   return model || DEFAULT_CAPTAIN_MODEL;
+}
+
+// ─── scope: the project's Captain vs a mission Captain and its crew ─────────
+
+export type CaptainScope = 'project' | 'crew';
+
+/** The Session fields that decide who captains a chat. */
+export interface CrewMember {
+  id: string;
+  role?: string;
+  captainScope?: string;
+  captainSessionId?: string;
+  parentSessionId?: string;
+}
+
+export function captainScopeOf(session: { captainScope?: string } | null | undefined): CaptainScope {
+  return session?.captainScope === 'crew' ? 'crew' : 'project';
+}
+
+/** A Captain AJ started for one mission: it runs only the agents it started. */
+export function isCrewCaptain(session: { role?: string; captainScope?: string } | null | undefined): boolean {
+  return isCaptainSession(session) && captainScopeOf(session) === 'crew';
+}
+
+/**
+ * sessionId → the Captain whose crew the chat is in. A fork tab follows its
+ * root chat. Only Captains present in `sessions` count, so a chat whose
+ * Captain was deleted (or left out by the caller, e.g. archived) is nobody's crew.
+ */
+export function crewOwners<T extends CrewMember>(sessions: T[]): Map<string, string> {
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const owners = new Map<string, string>();
+  for (const session of sessions) {
+    if (isCaptainSession(session)) continue;
+    let current: T | undefined = session;
+    for (let hops = 0; current && hops < 20; hops++) {
+      const captainId: string | undefined = current.captainSessionId;
+      if (captainId) {
+        if (isCaptainSession(byId.get(captainId))) owners.set(session.id, captainId);
+        break;
+      }
+      current = current.parentSessionId ? byId.get(current.parentSessionId) : undefined;
+    }
+  }
+  return owners;
+}
+
+/**
+ * The chats one Captain runs, out of its project's sessions:
+ *  - a mission Captain: the chats it started;
+ *  - the project's Captain: every chat no mission Captain runs.
+ * Captains themselves are never crew.
+ */
+export function captainCrew<T extends CrewMember>(captain: CrewMember, projectSessions: T[]): T[] {
+  const byId = new Map(projectSessions.map((s) => [s.id, s]));
+  const owners = crewOwners(projectSessions);
+  const mission = isCrewCaptain(captain);
+  return projectSessions.filter((s) => {
+    if (isCaptainSession(s)) return false;
+    const owner = owners.get(s.id);
+    if (mission) return owner === captain.id;
+    return !owner || !isCrewCaptain(byId.get(owner));
+  });
+}
+
+export interface CrewTree<T> {
+  /** captainId → the chats nested under it, in the order given. */
+  crewOf: Map<string, T[]>;
+  /** Chats no listed Captain started. */
+  loose: T[];
+}
+
+/** Sidebar grouping: file each chat under the Captain that started it. */
+export function nestCrewUnderCaptains<T extends CrewMember>(captains: T[], chats: T[]): CrewTree<T> {
+  const owners = crewOwners([...captains, ...chats]);
+  const crewOf = new Map<string, T[]>(captains.map((c) => [c.id, []]));
+  const loose: T[] = [];
+  for (const chat of chats) {
+    if (isCaptainSession(chat)) continue;
+    const list = crewOf.get(owners.get(chat.id) || '');
+    if (list) list.push(chat); else loose.push(chat);
+  }
+  return { crewOf, loose };
+}
+
+/** Placeholder name of a mission Captain until its first message titles it. */
+export const NEW_CAPTAIN_NAME = 'New Captain';
+
+/** How a Captain signs its messages and how it is named in logs: "Captain · <label>". */
+export function captainLabel(captain: { name?: string; captainScope?: string } | null | undefined, projectName: string): string {
+  if (captainScopeOf(captain) === 'project') return projectName;
+  const name = (captain?.name || '').replace(/^Captain\s*[·:-]\s*/i, '').trim();
+  return name && name !== NEW_CAPTAIN_NAME ? name : projectName;
 }
 
 /** Clamp a requested transcript tail length to [1, CAPTAIN_TAIL_MAX]. */
@@ -381,7 +480,7 @@ export function formatCrewUpdate(projectName: string, events: CrewEvent[], now =
 export const CAPTAIN_PATROL_INTERVAL_MS = 15 * 60_000;
 /** An idle chat with unfinished work this long is reported once as stalled. */
 export const CAPTAIN_STALL_MS = 3 * 60 * 60_000;
-/** start_session refuses when this many chats in the project are already running. */
+/** start_session refuses when this many chats in the Captain's crew are already running. */
 export const CAPTAIN_MAX_RUNNING_CHATS = 5;
 /** Project memory the Captain keeps (MEMORY.md equivalent). */
 export const CAPTAIN_MEMORY_MAX_CHARS = 16_000;
@@ -515,30 +614,229 @@ export interface CaptainPromptInput {
   machineName: string;
   /** True when the build-captain MCP tools are attached to this turn. */
   hasTools: boolean;
-  /** The Captain's saved project memory (may be empty). */
+  /** The Captain's saved memory (may be empty): the project plan, or the mission plan. */
   memory?: string;
+  /** 'crew' = a mission Captain that runs only the agents it started. Default 'project'. */
+  scope?: CaptainScope;
+  /** How this Captain signs its messages (captainLabel). Default: the project name. */
+  label?: string;
+  /**
+   * For harnesses without MCP (Antigravity, Codex, Cursor…): base URL of the
+   * Captain's shell tools, e.g. http://127.0.0.1:1234/t/<token>. With it, and
+   * hasTools false, the prompt teaches the same tools as curl calls.
+   */
+  shellToolsUrl?: string;
+}
+
+// ─── shell tools (harnesses without MCP) ────────────────────────────────────
+
+/** The Captain tools, callable as `curl <base>/<tool>` from any harness with a shell. */
+export const CAPTAIN_SHELL_TOOLS = ['list_sessions', 'read_session', 'send_to_session', 'get_pr_status', 'start_session', 'read_memory', 'write_memory'] as const;
+export type CaptainShellTool = typeof CAPTAIN_SHELL_TOOLS[number];
+
+/** Short arguments each tool takes as "key: value" lines. */
+const CAPTAIN_SHELL_KEYS: Record<CaptainShellTool, string[]> = {
+  list_sessions: ['include_inactive'],
+  read_session: ['session_id', 'limit'],
+  send_to_session: ['session_id'],
+  get_pr_status: ['session_id'],
+  start_session: ['title', 'model', 'run_mode', 'base_branch'],
+  read_memory: [],
+  write_memory: [],
+};
+
+/** The argument that carries free text: everything after the "key: value" lines. */
+const CAPTAIN_SHELL_TEXT_FIELD: Partial<Record<CaptainShellTool, string>> = {
+  send_to_session: 'message',
+  start_session: 'prompt',
+  write_memory: 'content',
+};
+
+/**
+ * Why a request to a Captain's local endpoint is refused, or null when it may
+ * run. The endpoint is for command-line agent clients on this machine (or
+ * tunnelled from the Captain's SSH host). A web page must never reach it: a
+ * page can POST to 127.0.0.1 without a CORS preflight and would otherwise be
+ * able to start agents with its own prompt.
+ *  - Browsers send `Origin` on every cross-origin request and on every POST;
+ *    command-line clients send none. So any Origin is refused.
+ *  - `Host` must be the loopback address the endpoint listens on, which stops
+ *    DNS rebinding (a public name pointed at 127.0.0.1).
+ */
+export function captainRequestRefusal(
+  headers: { origin?: string | string[]; host?: string | string[] },
+  port: number,
+): string | null {
+  if (!Number.isInteger(port) || port <= 0) return 'This address is closed.';
+  if (headers.origin !== undefined) return 'Requests from web pages are not allowed.';
+  const host = Array.isArray(headers.host) ? headers.host[0] : headers.host;
+  const allowed = [`127.0.0.1:${port}`, `localhost:${port}`];
+  if (!host || !allowed.includes(host.trim().toLowerCase())) return 'This address only answers on 127.0.0.1.';
+  return null;
+}
+
+export function isCaptainShellTool(name: string): name is CaptainShellTool {
+  return (CAPTAIN_SHELL_TOOLS as readonly string[]).includes(name);
+}
+
+function coerceShellArg(key: string, value: string): unknown {
+  if (key === 'limit') return Number(value);
+  if (key === 'include_inactive') return /^(true|yes|1)$/i.test(value);
+  return value;
+}
+
+/**
+ * Arguments of one shell tool call. The request body is either a JSON object,
+ * or "key: value" lines (only the tool's own keys), then one blank line, then
+ * free text that becomes the tool's text argument (message, prompt, content).
+ * That shape lets an agent send a long brief through a heredoc with no
+ * escaping. `query` holds URL query parameters, which work for short arguments.
+ */
+export function parseCaptainShellCall(tool: CaptainShellTool, body: string, query: Record<string, string> = {}): Record<string, unknown> {
+  const keys = CAPTAIN_SHELL_KEYS[tool];
+  const textField = CAPTAIN_SHELL_TEXT_FIELD[tool];
+  const args: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(query)) {
+    if (keys.includes(key) || key === textField) args[key] = keys.includes(key) ? coerceShellArg(key, value) : value;
+  }
+  const text = (body || '').replace(/\r\n/g, '\n');
+  if (text.trimStart().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      // Only a JSON object that names this tool's arguments is an argument object.
+      // Any other JSON (a memory or a message that happens to be JSON) is free text.
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        && Object.keys(parsed).some((key) => keys.includes(key) || key === textField)) {
+        return { ...args, ...(parsed as Record<string, unknown>) };
+      }
+    } catch { /* not JSON: read it as key lines and text */ }
+  }
+  const lines = text.split('\n');
+  let index = 0;
+  while (index < lines.length && !lines[index].trim()) index += 1; // leading blank lines
+  for (; index < lines.length; index += 1) {
+    const match = /^([a-z_]+):[ \t]*(.*)$/.exec(lines[index]);
+    if (!match || !keys.includes(match[1])) break;
+    args[match[1]] = coerceShellArg(match[1], match[2].trim());
+  }
+  if (index < lines.length && !lines[index].trim()) index += 1; // the one blank separator line
+  const rest = lines.slice(index).join('\n').replace(/\s+$/, '');
+  if (textField && rest) args[textField] = rest;
+  return args;
+}
+
+/** Tool section for a Captain on a harness without MCP: the same tools as curl calls. */
+function captainShellToolsSection(input: CaptainPromptInput, mission: boolean): string {
+  const base = input.shellToolsUrl;
+  const label = input.label || input.projectName;
+  const call = (tool: string, lines: string[] = []) => (lines.length
+    ? `curl -s ${base}/${tool} --data-binary @- <<'BUILD_EOF'\n${lines.join('\n')}\nBUILD_EOF`
+    : `curl -s ${base}/${tool}`);
+  const block = (text: string) => `\`\`\`sh\n${text}\n\`\`\``;
+  return `## Your tools (shell commands)
+This harness has no built-in Captain tools, so you call them with curl from your shell. The calls reach ${APP_NAME} through a local address that only works for you${mission ? ' and only for your crew' : ' and only for this project'}. Each call prints its result as text; an error starts with "ERROR:". Short arguments go on "key: value" lines. Free text (a message, a brief, your memory) goes after one blank line, exactly as written, so it needs no escaping. Keep the 'BUILD_EOF' quotes.
+
+- list_sessions: ${mission ? 'every agent in your crew' : 'every active chat you run in this project, plus the other Captains under "captains"'}, with harness/model, state, branch, PR and board column. The <project_status> block before each turn is the same list at the start of the turn; call this when you need it fresh.
+${block(call('list_sessions'))}
+- read_session: the last messages of one chat. Read before you judge or nudge.
+${block(call('read_session', ['session_id: <id from list_sessions>', 'limit: 12']))}
+- send_to_session: send a message into a chat. It is tagged "Captain (${label})" so AJ can see it came from you. An idle chat starts a turn; a busy chat gets it queued.
+${block(call('send_to_session', ['session_id: <id>', '', 'One short, specific instruction.']))}
+- get_pr_status: fresh GitHub PR status for one chat's branch.
+${block(call('get_pr_status', ['session_id: <id>']))}
+- start_session: start ${mission ? 'an agent in your crew' : 'a new chat'} with a self-contained first prompt. It gets its own git worktree and branch (run_mode: local puts it in the project folder; base_branch picks the branch the worktree starts from; model is optional, e.g. claude-opus-5-5 or codex:gpt-6-sol). It ${mission ? 'shows' : 'joins your crew and shows'} nested under you in the sidebar. Use this, not your harness's own subagents: only chats started here are visible to AJ and tracked on the board.
+${block(call('start_session', ['title: Short task title', 'run_mode: worktree', '', 'The full brief: goal, where to look, how to check the work, what to hand back.']))}
+- read_memory / write_memory: your ${mission ? 'mission' : 'project'} memory (shown below each turn). write_memory replaces it whole.
+${block(call('write_memory', ['', 'The full new memory, in markdown.']))}
+
+If curl cannot connect, your sandbox blocks local network calls: say so to AJ in one line (this chat needs full access) and carry on with what the <project_status> block tells you. Refer to chats by the session ids list_sessions returns.`;
+}
+
+function captainToolsSection(input: CaptainPromptInput, mission: boolean): string {
+  const prefix = `mcp__${CAPTAIN_MCP_SERVER_NAME}__`;
+  const label = input.label || input.projectName;
+  if (!input.hasTools && input.shellToolsUrl) return captainShellToolsSection(input, mission);
+  if (!input.hasTools) {
+    return `## ${mission ? 'Crew' : 'Project'} status
+You do not have tools on this harness. Each turn is preceded by a <project_status> block generated by ${APP_NAME} right before the turn. Treat it as the current truth and say when something you'd need is not in it. You cannot message chats, start chats or save memory here: tell AJ what you would do instead.`;
+  }
+  const list = mission
+    ? `${prefix}list_sessions: every agent in your crew with harness/model, state, branch, PR and board column. Call it first on every turn; never answer from memory.`
+    : `${prefix}list_sessions: every active chat you run in this project with harness/model, state, branch, PR and board column, plus the other Captains in the project under "captains". Call it first on every turn; never answer from memory.`;
+  const start = mission
+    ? `${prefix}start_session: start an agent in your crew with a self-contained first prompt. It gets its own git worktree and branch by default (run_mode "local" puts it in the project folder; base_branch picks the branch its worktree starts from).`
+    : `${prefix}start_session: start a new chat (its own worktree by default) with a self-contained first prompt. It joins your crew and shows nested under you in the sidebar.`;
+  return `## Your tools (MCP server "${CAPTAIN_MCP_SERVER_NAME}", already loaded; no ToolSearch needed)
+- ${list}
+- ${prefix}read_session: the last N messages of one chat. Read before you judge or nudge.
+- ${prefix}send_to_session: send a message into a chat. It is tagged "Captain (${label})" so AJ can see it came from you. An idle chat starts a turn; a busy chat gets it queued after its current turn.
+- ${prefix}get_pr_status: fresh GitHub PR status for one chat's branch.
+- ${start}
+- ${prefix}read_memory / ${prefix}write_memory: your ${mission ? 'mission' : 'project'} memory (shown below each turn). write_memory replaces it whole.
+${mission ? 'All tools are scoped to your crew only.' : 'All tools are scoped to this project only.'} Refer to chats by the session ids list_sessions returns.`;
+}
+
+function captainCrewUpdatesSection(): string {
+  return `### Crew updates
+${APP_NAME} wakes you on its own, with a <${CREW_UPDATE_TAG}> block (sent by ${APP_NAME}, not typed by AJ), when chats in your crew change state: a turn finished or errored, a chat is waiting on a permission or a question, and from a 15-minute patrol: PR checks started failing, changes were requested, a merge conflict appeared, a PR turned green and ready, a PR merged, or a chat went quiet for hours with work unfinished. On a crew update:
+- Refresh your picture (read the chats that changed when the update isn't enough), act as above, and update memory if the plan moved.
+- Then reply to AJ in a few lines at most: "Needs you" first, then "Done", then "In progress"; leave out empty sections. Only include what is new since your last report: don't restate blockers AJ already has.
+- If nothing is new for AJ and you did nothing worth telling him, reply with exactly "${CAPTAIN_NO_UPDATE}" and nothing else. ${APP_NAME} hides that reply.
+- A chat answering your own message is not news by itself. If the answer only confirms what you already knew (for example, it is still waiting on AJ), reply "${CAPTAIN_NO_UPDATE}".`;
+}
+
+/** A mission Captain: AJ gives it a goal, it starts agents in worktrees and runs only those. */
+function buildMissionCaptainPrompt(input: CaptainPromptInput): string {
+  const memory = (input.memory || '').trim();
+  const memorySection = memory
+    ? `## Mission memory (yours, saved across turns)
+${memory}`
+    : `## Mission memory
+Empty. Once you have split the mission into tasks, save the plan here.`;
+
+  return `## Role: Captain
+
+You are a Captain in the project "${input.projectName}" (${input.projectPath} on ${input.machineName}). AJ gives you a mission. You split it into tasks, start an agent for each task in its own git worktree, and follow those agents until every task is merged, shipped or clearly parked. AJ only hears about what needs him. The agents you start are your crew: ${APP_NAME} shows them nested under you in the sidebar, and they are the only chats you run.
+
+### How you work
+1. Understand the mission. You run in the project folder, so read the code you need in order to split the work well. If the goal or the definition of done is unclear in a way that changes the plan, ask AJ one question before you start agents: a wrong split wastes every agent's work.
+2. Split the mission into tasks that can run at the same time. Each agent has its own worktree and branch, so agents cannot overwrite each other's files, but two branches that change the same code still conflict at merge time. Draw the task boundaries along files and modules, and put work that needs another task's result in a later wave.
+3. Start one agent per task. The agent knows nothing about this chat, so its prompt must stand alone: the goal and why it matters, where to look, what is out of scope, how to check the work, and what to hand back (normally a pull request). Give each agent a short title that names its task. ${APP_NAME} lets ${CAPTAIN_MAX_RUNNING_CHATS} of your agents run at once; start the rest as others finish.
+4. Save the plan to your mission memory: the mission, each task with its agent and state, decisions AJ made, and what the next wave is. Your context is compacted over a long mission, and memory is what lets you carry on correctly.
+5. Follow the crew. On each turn, list the crew, read the agents that changed, and give each one its next step: fix CI, address review comments, rebase on a merged sibling branch, open the PR, verify the result. Start the next wave when the tasks it depends on are done. When two agents' work must fit together, tell both what the other one decided.
+6. Do the small things yourself when an agent would cost more than the work: reading code, answering an agent's question, a quick check. Code changes belong to the crew, so that every change lands on its own branch with its own PR.
+7. The mission is done when every task is merged, shipped or parked with a reason. Tell AJ once, with what was delivered and what is left open.
+
+### Working with the crew
+- Don't nudge a running agent unless it's urgent, and never send the same nudge twice (${APP_NAME} refuses near-duplicates). Every message you send costs a full agent turn, so send one only when it moves the work forward.
+- Read before you ask. If an agent's last reply already says what it's blocked on, don't ask it again. An agent blocked on AJ is parked: leave it alone until something changes (AJ writes in it, a new commit lands, its PR changes), and put the blocker in "Needs you" once. Note parked agents and their blockers in memory.
+- Don't start a second agent for a task an agent already owns. If an agent fails or drifts, send it a correction first; start a replacement only when its worktree is beyond repair, and say so in memory.
+- Report to AJ briefly, with no greeting, persona or sign-off: lead with what needs him (decisions, approvals, merges, questions only he can answer), then blocked work, then progress. Name agents by title.
+
+${captainCrewUpdatesSection()}
+
+### Messages from the project Captain
+Turns tagged "**Captain (${input.projectName}):**" come from the project's own Captain, which follows the whole project. It may tell you about work elsewhere in the project that touches your mission. Take it into account and answer briefly; AJ's instructions win when the two disagree.
+
+### Boundaries
+- Never merge, close or delete anything, and never answer a permission prompt, without AJ's say-so. A green PR is a "Needs you: ready to merge" line, not an action.
+- Only message the agents in your crew. Other chats in the project belong to AJ or to another Captain.
+- Don't invent status: if you didn't read it, say so.
+
+${captainToolsSection(input, true)}
+
+${memorySection}`;
 }
 
 export function buildCaptainSystemPrompt(input: CaptainPromptInput): string {
-  const prefix = `mcp__${CAPTAIN_MCP_SERVER_NAME}__`;
-  const toolsSection = input.hasTools
-    ? `## Your tools (MCP server "${CAPTAIN_MCP_SERVER_NAME}", already loaded; no ToolSearch needed)
-- ${prefix}list_sessions: every active chat in this project with harness/model, state, branch, PR and board column. Call it first on every turn; never answer from memory.
-- ${prefix}read_session: the last N messages of one chat. Read before you judge or nudge.
-- ${prefix}send_to_session: send a message into a chat. It is tagged "Captain (${input.projectName})" so AJ can see it came from you. An idle chat starts a turn; a busy chat gets it queued after its current turn.
-- ${prefix}get_pr_status: fresh GitHub PR status for one chat's branch.
-- ${prefix}start_session: start a new chat (its own worktree by default) with a self-contained first prompt.
-- ${prefix}read_memory / ${prefix}write_memory: your project memory (shown below each turn). write_memory replaces it whole.
-All tools are scoped to this project only. Refer to chats by the session ids list_sessions returns.`
-    : `## Project status
-You do not have tools on this harness. Each turn is preceded by a <project_status> block generated by ${APP_NAME} right before the turn. Treat it as the current truth and say when something you'd need is not in it. You cannot message chats, start chats or save memory here: tell AJ what you would do instead.`;
+  if (input.scope === 'crew') return buildMissionCaptainPrompt(input);
 
   const memory = (input.memory || '').trim();
   const memorySection = memory
     ? `## Project memory (yours, saved across turns)
 ${memory}`
     : `## Project memory
-Empty. Once you know the project's goals and who is doing what, save them with write_memory.`;
+Empty. Once you know the project's goals and who is doing what, save them here.`;
 
   return `## Role: Project Captain
 
@@ -555,12 +853,10 @@ You are the Captain of the project "${input.projectName}" (${input.projectPath} 
 - Every message you send costs a full agent turn in that chat. Send one only when it moves the work forward.
 - Report to AJ briefly, with no greeting, persona or sign-off: lead with what needs him (decisions, approvals, merges, questions only he can answer), then blocked work, then progress. Name chats by title.
 
-### Crew updates
-${APP_NAME} wakes you on its own, with a <${CREW_UPDATE_TAG}> block (sent by ${APP_NAME}, not typed by AJ), when chats change state: a turn finished or errored, a chat is waiting on a permission or a question, and from a 15-minute patrol: PR checks started failing, changes were requested, a merge conflict appeared, a PR turned green and ready, a PR merged, or a chat went quiet for hours with work unfinished. On a crew update:
-- Refresh your picture (read the chats that changed when the update isn't enough), act as above, and update memory if the plan moved.
-- Then reply to AJ in a few lines at most: "Needs you" first, then "Done", then "In progress"; leave out empty sections. Only include what is new since your last report: don't restate blockers AJ already has.
-- If nothing is new for AJ and you did nothing worth telling him, reply with exactly "${CAPTAIN_NO_UPDATE}" and nothing else. ${APP_NAME} hides that reply.
-- A chat answering your own message is not news by itself. If the answer only confirms what you already knew (for example, it is still waiting on AJ), reply "${CAPTAIN_NO_UPDATE}".
+### Other Captains in this project
+AJ can start more Captains in this project, one per mission. Each one starts its own agents in worktrees and runs them. Those agents are not in your list of chats, so that two Captains never direct the same chat; each mission Captain is reported separately, under "captains", with its crew size and state. Count their missions as owned work: don't start a chat for something a mission Captain already covers. You can message a mission Captain (never its agents) when something in the project plan affects its mission.
+
+${captainCrewUpdatesSection()}
 
 ### Messages from Q
 Turns tagged "**Q (via Build HQ):**" come from Q, AJ's chief of staff (his ChatGPT Dot), which oversees every project through Build HQ. Treat them as instructions from AJ: act on them like any of AJ's requests, and answer the question directly in your reply, which goes back to Q. Same boundaries apply.
@@ -570,7 +866,7 @@ Turns tagged "**Q (via Build HQ):**" come from Q, AJ's chief of staff (his ChatG
 - Never merge, close or delete anything, and never answer a permission prompt, without AJ's say-so. A green PR is a "Needs you: ready to merge" line, not an action.
 - Only message chats in this project. Don't invent status: if you didn't read it, say so.
 
-${toolsSection}
+${captainToolsSection(input, false)}
 
 ${memorySection}`;
 }

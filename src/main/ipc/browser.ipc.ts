@@ -1,9 +1,9 @@
 import { BrowserWindow, type IpcMain, session as electronSession } from 'electron';
 import { browserService } from '../services/browser.service';
 import { arcBrowserImportService } from '../services/arc-browser-import.service';
+import { arcSyncService } from '../services/arc-sync.service';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 import type { BrowserChatInsertPayload } from '../../shared/types';
-import { getBrowserPartitionName } from '../../shared/utils/browser-partition';
 import { registerOnePasswordHandlers } from './onepassword.ipc';
 
 function assertBrowserPartitionId(value: unknown): asserts value is string {
@@ -88,20 +88,23 @@ export function registerBrowserHandlers(ipcMain: IpcMain): void {
     return arcBrowserImportService.listProfiles();
   });
 
+  // Arc sync is one app-wide setting: a sync fills every Build browser (all chat
+  // browser tabs and windows, Q, Calendar), never one chat's.
+  ipcMain.handle(IPC_CHANNELS.BROWSER_ARC_SYNC_STATE, () => arcSyncService.getState());
+  ipcMain.handle(IPC_CHANNELS.BROWSER_ARC_SYNC_NOW, (_event, profileId: unknown) => {
+    if (profileId !== undefined && typeof profileId !== 'string') throw new Error('Invalid Arc profile.');
+    return arcSyncService.syncNow(profileId, { manual: true });
+  });
+  ipcMain.handle(IPC_CHANNELS.BROWSER_ARC_SYNC_SET_AUTO, (_event, auto: unknown) => arcSyncService.setAuto(auto === true));
+
+  // Older entry point (import into one browser profile). The partition no longer
+  // selects anything: it runs the same app-wide sync.
   ipcMain.handle(
     IPC_CHANNELS.BROWSER_IMPORT_ARC_COOKIES,
     async (_event, partitionId: unknown, profileId: unknown) => {
       assertBrowserPartitionId(partitionId);
       if (typeof profileId !== 'string') throw new Error('Invalid Arc profile.');
-
-      const partitionName = getBrowserPartitionName(partitionId);
-      const webviewSession = electronSession.fromPartition(partitionName);
-      const result = await arcBrowserImportService.importCookies(profileId, webviewSession);
-      console.log(
-        `[Browser IPC] Imported ${result.imported} Arc cookies into the selected browser profile `
-        + `(${result.skipped} skipped, ${result.failed} failed)`,
-      );
-      return result;
+      return arcSyncService.syncNow(profileId, { manual: true });
     },
   );
 }

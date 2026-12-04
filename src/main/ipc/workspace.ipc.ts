@@ -14,6 +14,7 @@ import {
   WORKSPACE_CHANNELS,
   type ChatBranchList,
   type CreateChatInProjectOptions,
+  type StartCaptainOptions,
   type Machine,
   type MachineDraft,
   type MachineStatus,
@@ -347,6 +348,12 @@ async function createChatInProject(opts: CreateChatInProjectOptions): Promise<Se
   const machine = workspaceRegistry.getMachine(project.machineId);
   if (!machine) throw new Error(`Project "${project.name}" belongs to a removed machine`);
   const isCaptain = opts.role === 'captain';
+  // Captain-only fields: a mission Captain's scope, and the crew link of a chat a Captain starts.
+  const captainFields = {
+    ...(isCaptain ? { role: 'captain' as const } : {}),
+    ...(isCaptain && opts.captainScope === 'crew' ? { captainScope: 'crew' as const } : {}),
+    ...(!isCaptain && opts.captainSessionId ? { captainSessionId: opts.captainSessionId } : {}),
+  };
   const name = opts.name?.trim() || (isCaptain ? `Captain · ${project.name}` : 'New chat');
   // The Captain always runs in the project folder itself, never a worktree.
   const runMode = isCaptain ? 'local' : (opts.runMode ?? project.runMode ?? 'local');
@@ -367,7 +374,7 @@ async function createChatInProject(opts: CreateChatInProjectOptions): Promise<Se
       projectId: project.id,
       projectName: project.name,
       model,
-      ...(isCaptain ? { role: 'captain' as const } : {}),
+      ...captainFields,
     });
   } else {
     const base = await resolveMachineEndpoint(machine);
@@ -391,7 +398,7 @@ async function createChatInProject(opts: CreateChatInProjectOptions): Promise<Se
       projectId: project.id,
       projectName: project.name,
       model,
-      ...(isCaptain ? { role: 'captain' as const } : {}),
+      ...captainFields,
       preserveName: true,
       onConnected: () => {
         workspaceRegistry.setStatus(machine.id, 'connected');
@@ -688,17 +695,22 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain): void {
 
   // Chats
   ipcMain.handle(WORKSPACE_CHANNELS.CHAT_CREATE_IN_PROJECT, (_e, opts: CreateChatInProjectOptions) =>
-    createChatInProject({ ...opts, role: undefined }),
+    // The renderer can't mint Captains or crew links: those come from captainService only.
+    createChatInProject({ ...opts, role: undefined, captainScope: undefined, captainSessionId: undefined }),
   );
   ipcMain.handle(WORKSPACE_CHANNELS.CHAT_LIST_BRANCHES, (_e, sessionId: string) => listChatBranches(sessionId));
   ipcMain.handle(WORKSPACE_CHANNELS.CHAT_PREPARE_WORKTREE, (_e, sessionId: string, baseBranch?: string) =>
     prepareChatWorktree(sessionId, baseBranch),
   );
 
-  // Captain: one coordinator chat per project, created on first open.
+  // Captains: the project's own (created on first open) and mission Captains (started by hand).
   captainService.configureCreator({
-    createCaptainChat: (projectId, model) => createChatInProject({ projectId, model, role: 'captain' }),
-    createChat: (opts) => createChatInProject({ ...opts, role: undefined }),
+    createCaptainChat: (projectId, model, opts) => createChatInProject({
+      projectId, model, role: 'captain',
+      ...(opts?.scope === 'crew' ? { captainScope: 'crew' as const } : {}),
+      ...(opts?.name ? { name: opts.name } : {}),
+    }),
+    createChat: (opts) => createChatInProject({ ...opts, role: undefined, captainScope: undefined }),
   });
   // Build HQ: boss-level MCP tools for ChatGPT's Dot (Q), served on 127.0.0.1.
   buildHq.start().catch((error) => console.warn('[BuildHQ] start failed:', error));
@@ -712,5 +724,12 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain): void {
   ipcMain.handle(WORKSPACE_CHANNELS.CAPTAIN_ENSURE, (_e, projectId: string) => {
     if (typeof projectId !== 'string' || !projectId) throw new Error('projectId is required');
     return captainService.ensureCaptain(projectId);
+  });
+  ipcMain.handle(WORKSPACE_CHANNELS.CAPTAIN_START, (_e, projectId: string, opts?: StartCaptainOptions) => {
+    if (typeof projectId !== 'string' || !projectId) throw new Error('projectId is required');
+    return captainService.startCaptain(projectId, {
+      ...(typeof opts?.name === 'string' ? { name: opts.name } : {}),
+      ...(typeof opts?.model === 'string' ? { model: opts.model } : {}),
+    });
   });
 }

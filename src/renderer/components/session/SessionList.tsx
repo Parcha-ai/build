@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
-import { ChevronDown, Loader2, Search, Focus, MessageSquare, Plus, MoreHorizontal, Check, RefreshCw } from 'lucide-react';
+import { ChevronDown, Crown, Loader2, Search, Focus, MessageSquare, Plus, MoreHorizontal, Check, RefreshCw } from 'lucide-react';
 import { useSessionStore } from '../../stores/session.store';
 import SessionCard from './SessionCard';
 import TeleportDialog from './TeleportDialog';
@@ -20,7 +20,7 @@ import {
 } from '../../stores/workspace.store';
 import ProjectRow from '../projects/ProjectRow';
 import QPinnedRow from '../dot/QPinnedRow';
-import { isCaptainSession } from '../../../shared/utils/captain';
+import { isCaptainSession, isCrewCaptain } from '../../../shared/utils/captain';
 import { isSessionArchived } from '../../../shared/utils/session-archive';
 import { AnchoredPopover, MenuItem } from '../projects/workspace-ui';
 
@@ -83,14 +83,28 @@ interface ProjectEntry {
   project: Project;
   machine?: Machine;
   sessions: Session[];
+  /** Mission Captains started in the project (newest first); their crew nests under them. */
+  captains: Session[];
   lastActivity: number;
 }
 
 export default function SessionList() {
   const allSessions = useSessionStore((s) => s.sessions);
-  // Project Captains live in the Project view, not the chat list.
+  // Captains are not chats: they show as crown rows in their project, with their crew nested under them.
   const sessions = useMemo(() => allSessions.filter((s) => !isCaptainSession(s)), [allSessions]);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  // Mission Captains by project (the project's own Captain is the fixed crown row in ProjectRow).
+  // An archived one leaves the list, unless it is open.
+  const missionCaptainsByProject = useMemo(() => {
+    const byProject = new Map<string, Session[]>();
+    for (const s of allSessions) {
+      if (!isCrewCaptain(s) || !s.projectId) continue;
+      if (isSessionArchived(s) && s.id !== activeSessionId) continue;
+      byProject.set(s.projectId, [...(byProject.get(s.projectId) || []), s]);
+    }
+    for (const list of byProject.values()) list.sort((a, b) => sessionCreated(b) - sessionCreated(a));
+    return byProject;
+  }, [allSessions, activeSessionId]);
   const rawSetActiveSession = useSessionStore((s) => s.setActiveSession);
   const isLoadingSessions = useSessionStore((s) => s.isLoadingSessions);
   const loadSessions = useSessionStore((s) => s.loadSessions);
@@ -212,15 +226,16 @@ export default function SessionList() {
     for (const project of snapshot?.projects ?? []) {
       if (project.hidden) continue;
       const list = mapping.byProject.get(project.id) || [];
+      const captains = missionCaptainsByProject.get(project.id) || [];
       const lastActivity = Math.max(
-        list.reduce((latest, session) => Math.max(latest, sessionTime(session)), 0),
+        [...list, ...captains].reduce((latest, session) => Math.max(latest, sessionTime(session)), 0),
         project.lastOpenedAt || 0,
         project.createdAt || 0,
       );
-      entries.push({ project, machine: machinesById.get(project.machineId), sessions: list, lastActivity });
+      entries.push({ project, machine: machinesById.get(project.machineId), sessions: list, captains, lastActivity });
     }
     return entries;
-  }, [snapshot, mapping, machinesById]);
+  }, [snapshot, mapping, machinesById, missionCaptainsByProject]);
 
   const sortEntries = useCallback((list: ProjectEntry[], mode: ProjectSort) => {
     return [...list].sort((a, b) => {
@@ -287,13 +302,14 @@ export default function SessionList() {
     const pinnedIds = new Set(pinnedProjects.map(e => e.project.id));
     const list: Session[] = [...mapping.standalone];
     for (const [pid, ss] of mapping.byProject) if (!pinnedIds.has(pid)) list.push(...ss);
+    for (const [pid, captains] of missionCaptainsByProject) if (!pinnedIds.has(pid)) list.push(...captains);
     return list.sort((a, b) => (sort === 'created' ? sessionCreated(b) - sessionCreated(a) : sessionTime(b) - sessionTime(a)));
-  }, [organize, mapping, pinnedProjects, sort]);
+  }, [organize, mapping, pinnedProjects, sort, missionCaptainsByProject]);
 
   const isProjectCollapsed = useCallback((entry: ProjectEntry, containsActive: boolean) => {
     const stored = projectCollapse[entry.project.id];
     if (stored !== undefined) return stored;
-    if (entry.sessions.length === 0) return false; // show "No chats"
+    if (entry.sessions.length === 0 && entry.captains.length === 0) return false; // show "No chats"
     return !(containsActive || Date.now() - entry.lastActivity < AUTO_EXPAND_WINDOW_MS);
   }, [projectCollapse]);
 
@@ -314,19 +330,38 @@ export default function SessionList() {
   const activeTask = focusModeEnabled ? focusTasks.find((t: any) => t.id === focusActiveTaskId) : null;
   const focusSessionId = activeTask?.sessionId;
 
-  const renderChatRow = useCallback((session: Session) => (
-    <SessionCard
-      key={session.id}
-      session={session}
-      isActive={isSidebarSessionActive(session)}
-      onClick={() => setActiveSidebarSession(session)}
-      isFork={session.isWorktree}
-      compact
-      displayName={getSidebarChatDisplayName(session, sessions)}
-      onTeleportRequest={setTeleportSession}
-      onDownload={setDownloadSession}
-    />
-  ), [isSidebarSessionActive, setActiveSidebarSession, sessions]);
+  // One sidebar row. In a project's Captain tree: `captain` = a mission Captain's crown row,
+  // `nested` = a chat in a Captain's crew (indented under its Captain).
+  const renderChatRow = useCallback((session: Session, opts?: { nested?: boolean; captain?: boolean }) => {
+    if (isCaptainSession(session)) {
+      return (
+        <SessionCard
+          key={session.id}
+          session={session}
+          isActive={activeSessionId === session.id}
+          onClick={() => setActiveSession(session.id)}
+          compact
+          displayName={getSidebarChatDisplayName(session, allSessions)}
+          leadingIcon={<Crown size={13} strokeWidth={2.2} className="text-amber" />}
+          rowPaddingClass={opts?.captain ? 'pl-8' : undefined}
+        />
+      );
+    }
+    return (
+      <SessionCard
+        key={session.id}
+        session={session}
+        isActive={isSidebarSessionActive(session)}
+        onClick={() => setActiveSidebarSession(session)}
+        isFork={session.isWorktree}
+        compact
+        displayName={getSidebarChatDisplayName(session, sessions)}
+        onTeleportRequest={setTeleportSession}
+        onDownload={setDownloadSession}
+        rowPaddingClass={opts?.nested ? 'pl-3' : undefined}
+      />
+    );
+  }, [isSidebarSessionActive, setActiveSidebarSession, setActiveSession, activeSessionId, sessions, allSessions]);
 
   // Drag-to-reorder projects (Codex-style). Dropping onto the other section
   // also pins/unpins. 'end:pinned' / 'end:projects' = drop after the last row.
@@ -384,7 +419,8 @@ export default function SessionList() {
   });
 
   const renderProject = (entry: ProjectEntry) => {
-    const containsActive = entry.sessions.some(s => isSidebarSessionActive(s));
+    const containsActive = entry.sessions.some(s => isSidebarSessionActive(s))
+      || entry.captains.some(c => c.id === activeSessionId);
     const collapsed = isProjectCollapsed(entry, containsActive);
     return (
       <ProjectRow
@@ -393,6 +429,7 @@ export default function SessionList() {
         machine={entry.machine}
         state={machineState(snapshot, entry.project.machineId)}
         sessions={entry.sessions}
+        captains={entry.captains}
         allSessionIds={allIdsByProject.get(entry.project.id) || []}
         collapsed={collapsed}
         containsActive={containsActive}
@@ -621,7 +658,7 @@ export default function SessionList() {
           </div>
         ) : (
           <div className="flex flex-col gap-px">
-            {oneList.map(renderChatRow)}
+            {oneList.map((session) => renderChatRow(session))}
             {oneList.length === 0 && <div className="h-7 px-2.5 flex items-center text-[13px] text-fg-5">No chats</div>}
           </div>
         )}
@@ -639,7 +676,7 @@ export default function SessionList() {
           </button>
           {!collapsedSections.has('chats') && (
             <div className="flex flex-col gap-px">
-              {visibleChats.map(renderChatRow)}
+              {visibleChats.map((session) => renderChatRow(session))}
               {standaloneChats.length > CHATS_LIMIT && (
                 <button
                   onClick={() => setChatsShowAll(v => !v)}

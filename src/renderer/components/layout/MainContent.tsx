@@ -166,7 +166,10 @@ export default function MainContent() {
       : undefined),
     [isProjectViewActive, activeSession?.projectId],
   ));
-  const isOverviewActive = isFactoryActive || isProjectViewActive;
+  // The Factory board is a full-width overview: side panels (browser, git, editor…) are hidden
+  // behind it. The project view (Captain mode) keeps them: with a panel open, the Captain chat
+  // sits beside it like any chat and the board steps aside until the panel closes.
+  const isOverviewActive = isFactoryActive;
 
   // When Command Center is deactivated, restore activeSessionId from the last focused cell
   const prevCommandCenterActive = React.useRef(isCommandCenterActive);
@@ -544,7 +547,7 @@ export default function MainContent() {
           {isFactoryActive ? (
             <FactoryBoard />
           ) : isProjectViewActive ? (
-            <ProjectView session={activeSession} project={projectViewProject} />
+            <ProjectView session={activeSession} project={projectViewProject} sidePanelOpen={hasSidePanel} />
           ) : isAgentViewActive ? (
             <AgentView />
           ) : isCommandCenterActive ? (

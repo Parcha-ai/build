@@ -36,6 +36,8 @@ import type {
   BrowserChatInsertPayload,
   ArcBrowserProfile,
   ArcCookieImportResult,
+  ArcSyncResult,
+  ArcSyncState,
   BrowserFillCredentialsRequest,
   BrowserFillCredentialsResult,
   OnePasswordListResult,
@@ -69,6 +71,7 @@ import type {
   Project,
   RemoteDirEntry,
   CreateChatInProjectOptions,
+  StartCaptainOptions,
   AgentBusLogEntry,
   ChatBranchList,
 } from '../shared/types/workspace';
@@ -553,6 +556,18 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_LIST_ARC_PROFILES),
     importArcCookies: (partitionId: string, profileId: string): Promise<ArcCookieImportResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_IMPORT_ARC_COOKIES, partitionId, profileId),
+    // Arc sync: one app-wide setting; a sync fills every Build browser.
+    arcSyncState: (): Promise<ArcSyncState> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_ARC_SYNC_STATE),
+    arcSyncNow: (profileId?: string): Promise<ArcSyncResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_ARC_SYNC_NOW, profileId),
+    setArcSyncAuto: (auto: boolean): Promise<ArcSyncState> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_ARC_SYNC_SET_AUTO, auto),
+    onArcSyncChanged: (callback: (state: ArcSyncState) => void): (() => void) => {
+      const handler = (_: IpcRendererEvent, state: ArcSyncState) => callback(state);
+      ipcRenderer.on(IPC_CHANNELS.BROWSER_ARC_SYNC_CHANGED, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.BROWSER_ARC_SYNC_CHANGED, handler);
+    },
     // 1Password: metadata only crosses IPC; secrets stay in the main process.
     onePasswordStatus: (): Promise<OnePasswordStatus> =>
       ipcRenderer.invoke(IPC_CHANNELS.ONEPASSWORD_STATUS),
@@ -1481,6 +1496,9 @@ const electronAPI = {
     // Captain (per-project coordinator chat)
     ensureCaptain: (projectId: string): Promise<Session> =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.CAPTAIN_ENSURE, projectId),
+    // A mission Captain: started by hand, runs the agents it starts (nested under it).
+    startCaptain: (projectId: string, opts?: StartCaptainOptions): Promise<Session> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.CAPTAIN_START, projectId, opts),
     listCaptainMessages: (projectId: string): Promise<AgentBusLogEntry[]> =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.CAPTAIN_MESSAGES_LIST, projectId),
     ackCaptainDelivery: (id: string, state: 'delivered' | 'queued' | 'failed', error?: string): void =>

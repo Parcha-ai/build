@@ -129,6 +129,10 @@ export const IPC_CHANNELS = {
   BROWSER_CLEAR_STORAGE: 'browser:clear-storage',
   BROWSER_LIST_ARC_PROFILES: 'browser:list-arc-profiles',
   BROWSER_IMPORT_ARC_COOKIES: 'browser:import-arc-cookies',
+  BROWSER_ARC_SYNC_STATE: 'browser:arc-sync-state',       // () => ArcSyncState
+  BROWSER_ARC_SYNC_NOW: 'browser:arc-sync-now',           // (profileId?) => ArcSyncResult   (every Build browser)
+  BROWSER_ARC_SYNC_SET_AUTO: 'browser:arc-sync-set-auto', // (auto: boolean) => ArcSyncState
+  BROWSER_ARC_SYNC_CHANGED: 'browser:arc-sync-changed',   // main → renderer event: ArcSyncState
   BROWSER_UPDATE: 'browser:update', // Stagehand screenshot/URL updates
   BROWSER_OPEN_PANEL: 'browser:open-panel', // Request to open browser panel
   BROWSER_REGISTER: 'browser:register', // Webview registration from renderer

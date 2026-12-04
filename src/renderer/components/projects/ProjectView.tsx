@@ -1,13 +1,16 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Crown, MessagesSquare } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Crown, Kanban, MessagesSquare } from 'lucide-react';
 import type { Session } from '../../../shared/types';
 import type { AgentBusLogEntry, AgentBusMessageState, Project } from '../../../shared/types/workspace';
-import { captainModelFor, captainStateLabel } from '../../../shared/utils/captain';
+import { captainLabel, captainModelFor, captainStateLabel, isCrewCaptain } from '../../../shared/utils/captain';
 import { relativeTime } from '../../../shared/utils/factory-columns';
 import { useCaptainStore } from '../../stores/captain.store';
 import { formatModelLabel } from '../../../shared/utils/model-labels';
 import { useSessionStore } from '../../stores/session.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
+import { useUIStore } from '../../stores/ui.store';
+import { useEditorStore } from '../../stores/editor.store';
+import { openLinkInAppBrowser } from '../../utils/open-link-in-browser';
 import ChatContainer from '../chat/ChatContainer';
 import FactoryBoard from '../factory/FactoryBoard';
 import { MainTopBarLeading, TOPBAR_HEIGHT_CLASS, dragStyle, noDragStyle, useTopBarControls } from '../layout/topbar';
@@ -27,8 +30,13 @@ export const CAPTAIN_STATE_TONE: Record<AgentBusMessageState, string> = {
 };
 
 /** Collapsible captain <-> agent message log under the project board. */
-function CaptainMessageLog({ projectId }: { projectId: string }) {
-  const log = useCaptainStore(useCallback((s) => s.logs[projectId] || EMPTY_LOG, [projectId]));
+function CaptainMessageLog({ projectId, captainId }: { projectId: string; captainId?: string }) {
+  const projectLog = useCaptainStore(useCallback((s) => s.logs[projectId] || EMPTY_LOG, [projectId]));
+  // A mission Captain's view lists only its own messages, not the whole project's.
+  const log = useMemo(
+    () => (captainId ? projectLog.filter((e) => e.fromSessionId === captainId || e.toSessionId === captainId) : projectLog),
+    [projectLog, captainId],
+  );
   const load = useCaptainStore((s) => s.load);
   const [open, setOpen] = useState(() => {
     try { return localStorage.getItem(LOG_OPEN_KEY) !== 'false'; } catch { return true; }
@@ -155,10 +163,35 @@ export function CaptainModelMenu({
 }
 
 /**
- * Project view: the project's Captain chat on the left, the Factory board
- * filtered to this project's chats on the right (resizable split).
+ * Project view: a Captain's chat on the left, the Factory board on the right
+ * (resizable split). The project's own Captain gets the whole project's board;
+ * a mission Captain gets the board of its crew, the agents it started.
+ *
+ * Side panels work as in any chat (MainContent draws them to the right): with
+ * the browser or another panel open, the Captain chat sits beside it and the
+ * board is hidden (kept mounted) until the panel closes.
  */
-export default function ProjectView({ session, project }: { session: Session; project: Project | undefined }) {
+
+/** Close every side panel of the active chat, so the board shows again. */
+function closeSidePanels(): void {
+  const ui = useUIStore.getState();
+  if (ui.isBrowserPanelOpen) ui.toggleBrowserPanel();
+  if (ui.isGitPanelOpen) ui.toggleGitPanel();
+  if (ui.isExtensionsPanelOpen) ui.toggleExtensionsPanel();
+  if (ui.isPlanPanelOpen) ui.togglePlanPanel();
+  if (ui.isHtmlPanelOpen) ui.toggleHtmlPanel();
+  if (ui.isMarkdownPanelOpen) ui.toggleMarkdownPanel();
+  if (ui.isDesignPanelOpen) ui.toggleDesignPanel();
+  const editor = useEditorStore.getState();
+  if (editor.isEditorOpen) editor.closeEditor();
+}
+
+export default function ProjectView({ session, project, sidePanelOpen = false }: {
+  session: Session;
+  project: Project | undefined;
+  /** A side panel (browser, git, editor…) is open beside this view: the board steps aside. */
+  sidePanelOpen?: boolean;
+}) {
   const controls = useTopBarControls();
   const [split, setSplit] = useState(readSplit);
   const [resizing, setResizing] = useState(false);
@@ -188,7 +221,15 @@ export default function ProjectView({ session, project }: { session: Session; pr
     document.addEventListener('mouseup', onUp);
   }, []);
 
-  const captainModel = captainModelFor(project);
+  const mission = isCrewCaptain(session);
+  // A PR link on a board card opens in the in-app browser, beside the Captain chat.
+  const openLink = useCallback((url: string) => {
+    void openLinkInAppBrowser(url, session.id, { forceInApp: true });
+  }, [session.id]);
+  const selectedModel = useSessionStore((s) => s.selectedModel[session.id]);
+  const captainModel = mission
+    ? (selectedModel && selectedModel !== 'auto' ? selectedModel : session.model && session.model !== 'auto' ? session.model : captainModelFor(project))
+    : captainModelFor(project);
   const modelLabel = availableModels.find((m) => m.id === captainModel)?.name || formatModelLabel(captainModel) || captainModel;
 
   return (
@@ -198,10 +239,24 @@ export default function ProjectView({ session, project }: { session: Session; pr
         style={dragStyle}
       >
         <MainTopBarLeading />
-        <span className="min-w-0 truncate text-[13.5px] font-semibold text-fg" style={{ letterSpacing: '-0.02em' }}>
+        {/* Title group: it clips when a side panel leaves the Captain chat a narrow column. */}
+        <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
+        <span className="min-w-0 flex-shrink truncate text-[13.5px] font-semibold text-fg" style={{ letterSpacing: '-0.02em' }}>
           {project?.name || 'Project'}
         </span>
-        {project && (
+        {project && mission && !sidePanelOpen && (
+          <span
+            className="flex h-[24px] min-w-0 items-center gap-1.5 rounded-[7px] px-2 text-[12px] text-fg-3"
+            title="A Captain you started: it runs the agents it starts, in their own worktrees"
+            data-mission-captain={session.id}
+            data-captain-model={captainModel}
+          >
+            <Crown size={12} strokeWidth={1.9} className="flex-shrink-0 text-amber" />
+            <span className="min-w-0 truncate">Captain · {captainLabel(session, 'New mission')}</span>
+            <span className="flex-shrink-0 text-fg-5">· {modelLabel}</span>
+          </span>
+        )}
+        {project && !mission && !sidePanelOpen && (
           <button
             type="button"
             onClick={(e) => setModelAnchor(modelAnchor ? null : e.currentTarget)}
@@ -215,26 +270,43 @@ export default function ProjectView({ session, project }: { session: Session; pr
             <ChevronDown size={11} strokeWidth={2.2} className="text-fg-5" />
           </button>
         )}
-        <div className="flex-1" />
-        <div className="titlebar-no-drag flex items-center" style={noDragStyle}>{controls}</div>
+        </div>
+        {sidePanelOpen && (
+          <button
+            type="button"
+            onClick={closeSidePanels}
+            className="titlebar-no-drag flex h-[24px] flex-shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-[12px] text-fg-3 hover:bg-white/[0.06] hover:text-fg"
+            style={noDragStyle}
+            title="Close the side panel and show the board again"
+            data-show-board
+          >
+            <Kanban size={12} strokeWidth={1.9} />
+            Board
+          </button>
+        )}
+        <div className="titlebar-no-drag flex flex-shrink-0 items-center" style={noDragStyle}>{controls}</div>
       </div>
 
       <div ref={containerRef} className={`flex min-h-0 flex-1 overflow-hidden ${resizing ? 'select-none' : ''}`}>
-        <div className="flex min-w-0 overflow-hidden" style={{ flexBasis: `${split}%`, flexShrink: 0, flexGrow: 0 }} data-captain-chat>
+        <div
+          className="flex min-w-0 overflow-hidden"
+          style={sidePanelOpen ? { flexBasis: '100%', flexShrink: 1, flexGrow: 1 } : { flexBasis: `${split}%`, flexShrink: 0, flexGrow: 0 }}
+          data-captain-chat
+        >
           <ChatContainer session={session} />
         </div>
         <div
-          className={`w-px flex-shrink-0 cursor-col-resize bg-line transition-colors hover:bg-accent/60 ${resizing ? 'bg-accent/60' : ''}`}
+          className={`w-px flex-shrink-0 cursor-col-resize bg-line transition-colors hover:bg-accent/60 ${resizing ? 'bg-accent/60' : ''} ${sidePanelOpen ? 'hidden' : ''}`}
           onMouseDown={onResizeStart}
           role="separator"
           aria-orientation="vertical"
           title="Drag to resize"
         />
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden" data-project-board>
+        <div className={`min-w-0 flex-1 flex-col overflow-hidden ${sidePanelOpen ? 'hidden' : 'flex'}`} data-project-board>
           {project ? (
             <>
-              <div className="min-h-0 flex-1 overflow-hidden"><FactoryBoard projectId={project.id} /></div>
-              <CaptainMessageLog projectId={project.id} />
+              <div className="min-h-0 flex-1 overflow-hidden"><FactoryBoard projectId={project.id} captainId={mission ? session.id : undefined} onOpenLink={openLink} /></div>
+              <CaptainMessageLog projectId={project.id} captainId={mission ? session.id : undefined} />
             </>
           ) : <div className="flex h-full items-center justify-center text-[13px] text-fg-4">Project not found.</div>}
         </div>

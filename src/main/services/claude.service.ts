@@ -6,7 +6,7 @@ import type { SDKMessage, SDKUserMessage, Query, SpawnedProcess, TerminalReason 
 import type { ImageBlockParam, TextBlockParam } from '@anthropic-ai/sdk/resources';
 import { z } from 'zod';
 import { captainService } from './captain.service';
-import { CAPTAIN_MCP_SERVER_NAME, isCaptainSession } from '../../shared/utils/captain';
+import { CAPTAIN_MCP_SERVER_NAME, isCaptainSession, isCrewCaptain } from '../../shared/utils/captain';
 import Store from 'electron-store';
 import { CachedStore } from '../cached-store';
 import { SessionMessageCacheStore } from '../session-message-cache-store';
@@ -6494,9 +6494,22 @@ ${bundledPlaybook}`;
 
       // Captains on harnesses without Build's in-process MCP tools get their
       // role prompt plus a fresh project status snapshot on every turn.
-      if (captainDefaultModel && this.getHarnessFromModel(selectedModel) !== 'claude') {
+      // `custom:` models run on the Claude SDK path below and get the MCP tools there.
+      const captainHarness = this.getHarnessFromModel(selectedModel);
+      if (captainDefaultModel && captainHarness !== 'claude' && captainHarness !== 'custom') {
         try {
-          const captainPrompt = captainService.systemPromptFor(session, false);
+          // These harnesses cannot be handed an MCP server per chat, so the Captain gets the
+          // same tools as curl calls to its own endpoint (reverse-tunnelled when it runs over SSH).
+          let shellToolsUrl: string | undefined;
+          try {
+            const shell = await captainService.ensureShellTools(sessionId);
+            if (session.sshConfig) await sshService.setupReverseTunnel(sessionId, session.sshConfig, shell.port);
+            shellToolsUrl = shell.baseUrl;
+            console.log(`[Captain] Shell tools enabled for ${captainHarness} captain ${sessionId.substring(0, 8)} (${session.sshConfig ? 'SSH bridge' : 'local'})`);
+          } catch (error) {
+            console.warn('[Captain] Shell tools unavailable; this turn only gets the status snapshot:', error);
+          }
+          const captainPrompt = captainService.systemPromptFor(session, false, shellToolsUrl);
           const snapshot = await captainService.snapshotFor(sessionId);
           if (captainPrompt || snapshot) {
             userMessage = [captainPrompt && `<captain_role>\n${captainPrompt}\n</captain_role>`, snapshot, userMessage]
@@ -8671,8 +8684,8 @@ Begin by creating the task structure now.
               (async () => {
                 try {
                   const currentSession = this.sessionStore.get(`sessions.${sessionId}`) as Session | undefined;
-                  // A project Captain keeps its "Captain · <project>" name.
-                  if (hasExistingSessionTitle(sessionId, currentSession) || isCaptainSession(currentSession)) {
+                  // A project Captain keeps its "Captain · <project>" name (a mission Captain is titled by its mission).
+                  if (hasExistingSessionTitle(sessionId, currentSession) || (isCaptainSession(currentSession) && !isCrewCaptain(currentSession))) {
                     return;
                   }
                   // eslint-disable-next-line @typescript-eslint/no-var-requires

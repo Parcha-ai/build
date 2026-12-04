@@ -1,5 +1,5 @@
 import { IpcMain } from 'electron';
-import { isCaptainSession, parseCaptainMessage } from '../../shared/utils/captain';
+import { isCaptainSession, isCrewCaptain, parseCaptainMessage } from '../../shared/utils/captain';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 import { Session } from '../../shared/types';
 import { SessionService } from '../services/session.service';
@@ -80,8 +80,9 @@ export function registerSessionHandlers(ipcMain: IpcMain): void {
   ipcMain.handle(IPC_CHANNELS.SESSION_AUTO_TITLE, async (_, sessionId: string, userMessage: string) => {
     const session = await sessionService.getSession(sessionId);
     if (!session) return;
-    // The Captain keeps its name, and a Captain nudge is not the chat's task.
-    if (isCaptainSession(session) || parseCaptainMessage(userMessage)) return;
+    // The project's Captain keeps its name (a mission Captain is titled by its mission),
+    // and a Captain nudge is not the chat's task.
+    if ((isCaptainSession(session) && !isCrewCaptain(session)) || parseCaptainMessage(userMessage)) return;
     await updateInitialSessionTitle({
       sessionId,
       session,
