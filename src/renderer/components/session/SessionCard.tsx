@@ -41,9 +41,11 @@ interface SessionCardProps {
   compact?: boolean;
   /** Compact only: icon at the row's left (e.g. chat bubble for pinned chats). */
   leadingIcon?: React.ReactNode;
+  /** Compact only: left padding class for rows in the Captain tree (Captain row, nested crew row). */
+  rowPaddingClass?: string;
 }
 
-export default function SessionCard({ session, isActive, onClick, isFork = false, displayName, onTeleportRequest, onDownload, compact = false, leadingIcon, projectHeader = false, projectIsStarred, projectStarSessionId }: SessionCardProps) {
+export default function SessionCard({ session, isActive, onClick, isFork = false, displayName, onTeleportRequest, onDownload, compact = false, leadingIcon, rowPaddingClass, projectHeader = false, projectIsStarred, projectStarSessionId }: SessionCardProps) {
   const sessions = useSessionStore((s) => s.sessions);
   const startSession = useSessionStore((s) => s.startSession);
   const stopSession = useSessionStore((s) => s.stopSession);
@@ -424,7 +426,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
         }}
         title={[rowTooltip, secondaryStatus].filter(Boolean).join('\n')}
         className={`relative h-7 pr-2 rounded-md flex items-center gap-1.5 cursor-pointer transition-colors group ${
-          leadingIcon ? 'pl-2.5' : 'pl-8'
+          rowPaddingClass || (leadingIcon ? 'pl-2.5' : 'pl-8')
         } ${isActive ? 'bg-claude-surface-hover' : 'hover:bg-claude-surface-hover/60'}`}
         style={session.gstackMode && GSTACK_MODE_META[session.gstackMode]
           ? { boxShadow: `inset 2px 0 0 ${GSTACK_MODE_META[session.gstackMode].color}` }

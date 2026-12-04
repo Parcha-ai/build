@@ -78,6 +78,7 @@ if (missingPaths.length > 0) {
 }
 import { registerAuthHandlers } from './ipc/auth.ipc';
 import { registerDotHandlers } from './ipc/dot.ipc';
+import { arcSyncService } from './services/arc-sync.service';
 import { Q_PANEL_PARTITION } from '../shared/constants/dot';
 import { registerParableHandlers } from './ipc/parable.ipc';
 import { registerSessionHandlers } from './ipc/session.ipc';
@@ -1051,6 +1052,8 @@ function registerIPCHandlers(): void {
   registerPomodoroHandlers(ipcMain);
   registerRomaHandlers(ipcMain, broadcastToAll);
   registerDotHandlers(ipcMain, broadcastToAll);
+  // Arc sync: keeps every Build browser signed in from the chosen Arc profile.
+  arcSyncService.start((state) => broadcastToAll(IPC_CHANNELS.BROWSER_ARC_SYNC_CHANGED, state));
   registerWorkspaceHandlers(ipcMain);
   registerTaskHandlers(ipcMain);
 

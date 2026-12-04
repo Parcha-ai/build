@@ -51,6 +51,7 @@ export function isSessionArchived(session: ArchiveFields): boolean {
 export interface ArchiveCandidate extends ArchiveFields {
   id: string;
   role?: string;
+  captainScope?: string;
   isStarred?: boolean;
 }
 
@@ -66,7 +67,8 @@ export interface ArchiveContext {
 /** Should the sweep archive this session now? */
 export function isArchiveEligible(session: ArchiveCandidate, ctx: ArchiveContext): boolean {
   if (isSessionArchived(session)) return false;
-  if (session.role === 'captain') return false;
+  // The project's own Captain stays for good; a mission Captain ages out like any chat.
+  if (session.role === 'captain' && session.captainScope !== 'crew') return false;
   if (session.isStarred) return false;
   if (ctx.activeSessionId && session.id === ctx.activeSessionId) return false;
   if (ctx.isBusy?.(session.id)) return false;

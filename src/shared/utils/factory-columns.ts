@@ -166,6 +166,28 @@ export function conversationKey(session: Pick<Session, 'id' | 'remoteHarness' | 
 }
 
 /**
+ * Local discovery mirrors that are NOT a Build-owned chat's own transcript.
+ * Discovery lists every Claude Code transcript on disk under its SDK session
+ * id, including the transcripts of Build's own chats. Such a mirror is the
+ * same conversation as its chat (matched by the chat's SDK session id), not
+ * another chat working in the same folder.
+ */
+export function withoutOwnTranscriptMirrors<T extends { id: string; sdkSessionId?: string; relatedSessionIds?: string[] }>(
+  owned: T[],
+  discovered: T[],
+  sdkSessionMappings: Record<string, string | undefined> = {},
+): T[] {
+  const own = new Set<string>();
+  for (const session of owned) {
+    own.add(session.id);
+    for (const id of [session.sdkSessionId, sdkSessionMappings[session.id], ...(session.relatedSessionIds || [])]) {
+      if (id) own.add(id);
+    }
+  }
+  return discovered.filter((mirror) => !own.has(mirror.id) && !(mirror.sdkSessionId && own.has(mirror.sdkSessionId)));
+}
+
+/**
  * One entry per underlying conversation. Remote discovery mirrors (`remote-*`)
  * and Build-owned chats can both point at the same native thread; show the
  * Build-owned one, else the most recently updated.

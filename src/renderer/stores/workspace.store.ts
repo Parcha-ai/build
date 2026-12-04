@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { Session } from '../../shared/types';
 import type {
   CreateChatInProjectOptions,
+  StartCaptainOptions,
   DiscoveredSshHost,
   Machine,
   MachineConnectionState,
@@ -123,6 +124,8 @@ interface WorkspaceState {
   openProjectView: (projectId: string) => Promise<Session>;
   /** Project settings: the model the Captain runs on. */
   setCaptainModel: (projectId: string, model: string) => Promise<void>;
+  /** Start a mission Captain in a project: AJ gives it a goal, its agents nest under it. */
+  startCaptain: (projectId: string, opts?: StartCaptainOptions) => Promise<Session>;
 }
 
 let subscribed = false;
@@ -277,6 +280,23 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       if (ui.isFactoryActive) ui.toggleFactory();
       if (ui.isAgentViewActive) ui.toggleAgentView();
       await useSessionStore.getState().setActiveSession(session.id);
+      void get().load();
+      return session;
+    },
+
+    startCaptain: async (projectId, opts = {}) => {
+      const session = await requireApi().startCaptain(projectId, opts);
+      const state = useSessionStore.getState();
+      if (!state.sessions.some((s) => s.id === session.id)) state.addSession(session);
+      if (session.model) state.setSelectedModel(session.id, session.model, 'api');
+      // The Captain opens in the project view; leave the other full-width views.
+      const ui = useUIStore.getState();
+      if (ui.isCommandCenterActive) ui.toggleCommandCenter();
+      if (ui.isFactoryActive) ui.toggleFactory();
+      if (ui.isAgentViewActive) ui.toggleAgentView();
+      ui.closeNewSessionDialog();
+      await useSessionStore.getState().setActiveSession(session.id);
+      focusComposer(session.id);
       void get().load();
       return session;
     },
