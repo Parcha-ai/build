@@ -1,7 +1,7 @@
 {
   "name": "agentrun-build",
   "productName": "AgentRun Build",
-  "version": "0.5.117",
+  "version": "0.5.118",
   "description": "AgentRun Build: run coding agents on your AgentRun server, locally or over SSH, with multi-session chat, live browser preview and code search",
   "main": ".webpack/main",
   "scripts": {
