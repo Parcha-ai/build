@@ -6,6 +6,9 @@ import { GitBranch, Image, Target, FileCode, Maximize2, Crown, Radio } from 'luc
 import { isCaptainNoUpdate, parseCrewUpdate, parseRelayedMessage, type ParsedCrewUpdate } from '../../../shared/utils/captain';
 import ToolCallCard from './ToolCallCard';
 import ToolRunGroup from './ToolRunGroup';
+import ChatMarkdownMedia from './ChatMarkdownMedia';
+import WorkLogGroup from './WorkLogGroup';
+import { finalAnswerStart, workDuration } from '../../../shared/utils/work-log';
 import HtmlArtifactLink from './HtmlArtifactLink';
 import { SpeakerButton } from './SpeakerButton';
 import { useEditorStore } from '../../stores/editor.store';
@@ -15,7 +18,7 @@ import type { ChatMessage, ToolCall } from '../../../shared/types';
 import { AGENT_COLORS } from '../../../shared/types';
 import { buildMissingToolCall, getMessageRenderArtifacts, getRenderedBlockText } from '../../../shared/utils/message-rendering';
 import { isTranscriptVisibleToolCall } from '../../../shared/utils/tool-call-transformer';
-import ChatMarkdownLink from './ChatMarkdownLink';
+import ChatMarkdownLink, { bareUrlFromInlineCode, InlineCodeLink } from './ChatMarkdownLink';
 import { APP_NAME } from '../../../shared/constants/brand';
 
 // Regex to match file paths with optional line numbers
@@ -135,6 +138,9 @@ function TextContentBlock({
                 );
               }
 
+              const inlineUrl = bareUrlFromInlineCode(codeText);
+              if (inlineUrl) return <InlineCodeLink url={inlineUrl} sessionId={sessionId} />;
+
               return (
                 <code
                   className="px-1 py-px font-mono text-[0.86em] font-normal bg-[#1E1E1E] text-fg-2 before:content-none after:content-none"
@@ -164,6 +170,9 @@ function TextContentBlock({
             },
             h3({ children }) {
               return <h3 className="mt-3 mb-1 text-[14.5px] font-semibold tracking-[-0.01em] text-fg">{children}</h3>;
+            },
+            img({ src, alt }) {
+              return <ChatMarkdownMedia src={typeof src === 'string' ? src : undefined} alt={alt} sessionId={sessionId} />;
             },
             a({ href, children }) {
               return (
@@ -578,7 +587,13 @@ function MessageBubble({
                   }
                 });
 
-                const renderedBlocks: React.ReactNode[] = [];
+                // A finished turn folds its working steps (remarks and tool calls before the
+                // final answer) into one collapsed row, as Codex's app does. Live turns show all.
+                const answerStart = isStreaming ? -1 : finalAnswerStart(message.contentBlocks);
+                const workBlocks: React.ReactNode[] = [];
+                const answerBlocks: React.ReactNode[] = [];
+                let renderedBlocks: React.ReactNode[] = answerStart >= 0 ? workBlocks : answerBlocks;
+                let workRemarks = 0;
                 let renderedToolCards = 0;
                 let omittedToolCards = 0;
                 // Consecutive tool calls are buffered and flushed as one grouped card
@@ -609,6 +624,11 @@ function MessageBubble({
                 };
 
                 message.contentBlocks!.forEach((block, blockIndex) => {
+                  if (blockIndex === answerStart) {
+                    flushRun();
+                    renderedBlocks = answerBlocks;
+                  }
+                  if (answerStart >= 0 && blockIndex < answerStart && block.type === 'text' && block.text?.trim()) workRemarks += 1;
                   const isTeammate = !!block.agentId;
                   const blockColor = isTeammate && block.agentId
                     ? AGENT_COLORS[blockAgentMap.get(block.agentId)! % AGENT_COLORS.length]
@@ -686,9 +706,22 @@ function MessageBubble({
                   );
                 }
 
+                const omittedSummary = omittedToolCards > 0 ? <CollapsedToolSummary key="collapsed-tools" count={omittedToolCards} /> : null;
+                const workLog = answerStart >= 0 ? (
+                  <WorkLogGroup
+                    key="work-log"
+                    duration={workDuration(toolCalls)}
+                    toolCount={toolCalls.filter(isTranscriptVisibleToolCall).length}
+                    remarkCount={workRemarks}
+                  >
+                    {omittedSummary}
+                    {workBlocks}
+                    {unrenderedToolBlocks}
+                  </WorkLogGroup>
+                ) : null;
                 return [
-                  omittedToolCards > 0 ? <CollapsedToolSummary key="collapsed-tools" count={omittedToolCards} /> : null,
-                  ...renderedBlocks,
+                  workLog ?? omittedSummary,
+                  ...answerBlocks,
                   shouldRenderAssistantTextAsHtml ? (
                     <HtmlArtifactLink
                       key="html-response-artifact"
@@ -698,7 +731,7 @@ function MessageBubble({
                       autoOpen={isLatestMessage || Boolean(isStreaming)}
                     />
                   ) : null,
-                  ...unrenderedToolBlocks,
+                  ...(workLog ? [] : unrenderedToolBlocks),
                   unrenderedMessageContent ? (
                     <TextContentBlock
                       sessionId={sessionId}
@@ -803,6 +836,9 @@ function MessageBubble({
                           </button>
                         );
                       }
+
+                      const inlineUrl = bareUrlFromInlineCode(codeText);
+                      if (inlineUrl) return <InlineCodeLink url={inlineUrl} sessionId={sessionId} />;
 
                       return (
                         <code

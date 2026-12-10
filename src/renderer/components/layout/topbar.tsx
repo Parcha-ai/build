@@ -16,6 +16,29 @@ export function useTopBarControls(): React.ReactNode {
   return useContext(TopBarControlsContext);
 }
 
+/** One entry in the side panel's "+" menu (a panel to open or close). */
+export interface SidePanelMenuItem {
+  key: string;
+  label: string;
+  icon: React.ReactNode;
+  active: boolean;
+  onClick: () => void;
+  /** Layout/app actions rather than panels: listed after a divider, no tick. */
+  secondary?: boolean;
+}
+
+export interface SidePanelMenu {
+  items: SidePanelMenuItem[];
+  closeAll: () => void;
+}
+
+/** Panel choices for the side panel's "+" menu, built once in App. */
+export const SidePanelMenuContext = createContext<SidePanelMenu | null>(null);
+
+export function useSidePanelMenu(): SidePanelMenu | null {
+  return useContext(SidePanelMenuContext);
+}
+
 const noDrag = { WebkitAppRegion: 'no-drag' } as React.CSSProperties;
 export const dragStyle = { WebkitAppRegion: 'drag' } as React.CSSProperties;
 export const noDragStyle = noDrag;

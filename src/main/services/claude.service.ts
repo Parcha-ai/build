@@ -12193,7 +12193,8 @@ Begin by creating the task structure now.
   }
 
   private contentBlockKey(block: ContentBlock): string {
-    return `${block.type}:${block.text || ''}:${block.toolCallId || ''}:${block.agentId || ''}`;
+    // Trimmed: a streamed copy with a trailing newline is the same text block.
+    return `${block.type}:${(block.text || '').trim()}:${block.toolCallId || ''}:${block.agentId || ''}`;
   }
 
   private mergeTranscriptMessage(existing: ChatMessage, msg: ChatMessage): void {

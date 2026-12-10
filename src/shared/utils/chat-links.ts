@@ -56,3 +56,9 @@ export function classifyChatLink(href = '', linkText = ''): ChatLinkKind {
     ? 'local-editor'
     : 'local-artifact';
 }
+
+/** A web address the model wrapped in backticks (`https://…`), or undefined. */
+export function bareUrlFromInlineCode(text: string): string | undefined {
+  const trimmed = text.trim();
+  return /^https?:\/\/[^\s`<>"]+$/i.test(trimmed) ? trimmed : undefined;
+}

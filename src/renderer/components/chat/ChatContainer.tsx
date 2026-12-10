@@ -641,6 +641,18 @@ export default function ChatContainer({ session, onClosePane, headerTabs, hoistH
     }
   }, [session.id, sessionMessages.length]);
 
+  const showThinking = (isSessionStreaming && !!thinkingContent) || !!currentCompactionStatus?.isCompacting;
+  const thinkingSlot = showThinking ? (
+    <ThinkingBlock
+      content={thinkingContent}
+      isStreaming={isSessionStreaming && !!thinkingContent}
+      isCompacting={currentCompactionStatus?.isCompacting}
+      compactionStatus={currentCompactionStatus}
+      gstackColor={(() => { const mode = useSessionStore.getState().gstackMode[session.id]; return mode ? GSTACK_MODE_META[mode]?.color : undefined; })()}
+      gstackLabel={(() => { const mode = useSessionStore.getState().gstackMode[session.id]; return mode ? GSTACK_MODE_META[mode]?.shortName : undefined; })()}
+    />
+  ) : null;
+
   return (
     <div className="flex-1 flex overflow-hidden min-w-0">
     <div className={`flex-1 flex flex-col overflow-hidden bg-ink-2 min-w-0 ${reduceContinuousMotion ? 'reduce-continuous-motion' : ''}`}>
@@ -791,6 +803,7 @@ export default function ChatContainer({ session, onClosePane, headerTabs, hoistH
           currentToolCalls={streamingToolCalls}
           queuedMessages={queuedMessages}
           onBackgroundTask={handleBackgroundTask}
+          thinkingSlot={thinkingSlot}
         />
 
         <div ref={messagesEndRef} />
@@ -838,22 +851,6 @@ export default function ChatContainer({ session, onClosePane, headerTabs, hoistH
             tasks={sessionBackgroundTasks}
             onStopTask={handleStopBackgroundTask}
             onViewOutput={handleViewOutput}
-          />
-          </div>
-        </div>
-      )}
-
-      {/* Active thinking/compacting section - separate from message history */}
-      {((isSessionStreaming && thinkingContent) || (currentCompactionStatus?.isCompacting)) && (
-        <div className="px-6 pt-2">
-          <div className="mx-auto w-full max-w-[680px]">
-          <ThinkingBlock
-            content={thinkingContent}
-            isStreaming={isSessionStreaming && !!thinkingContent}
-            isCompacting={currentCompactionStatus?.isCompacting}
-            compactionStatus={currentCompactionStatus}
-            gstackColor={(() => { const mode = useSessionStore.getState().gstackMode[session.id]; return mode ? GSTACK_MODE_META[mode]?.color : undefined; })()}
-            gstackLabel={(() => { const mode = useSessionStore.getState().gstackMode[session.id]; return mode ? GSTACK_MODE_META[mode]?.shortName : undefined; })()}
           />
           </div>
         </div>

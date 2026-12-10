@@ -8,6 +8,7 @@ import { createHash } from 'crypto';
 import { sessionService } from './session.ipc';
 import { sshService } from '../services/ssh.service';
 import { chatFilePathFromHref } from '../../shared/utils/chat-links';
+import { isChatMediaPath, parseChatMediaUrl } from '../../shared/utils/chat-media';
 
 const FS_DEBUG = process.env.GREP_DEBUG_FS === '1';
 function debugFs(...args: unknown[]): void {
@@ -468,4 +469,45 @@ export function registerFsHandlers(ipcMain: IpcMain): void {
 
     return symbolResults.slice(0, 30);
   });
+}
+
+// ── build-media:// — serves files referenced by markdown images in chat ──
+// Remote (SSH) files are downloaded into a local cache first. Agents often
+// overwrite the same output path while iterating, so cached copies expire.
+const CHAT_MEDIA_TTL_MS = 60_000;
+const chatMediaDownloads = new Map<string, Promise<string>>();
+
+async function cachedRemoteMedia(sessionId: string, sshConfig: Parameters<typeof sshService.downloadRemoteFile>[1], remotePath: string): Promise<string> {
+  const fingerprint = createHash('sha256').update(`${sessionId}\0${remotePath}`).digest('hex').slice(0, 24);
+  const safeName = path.basename(remotePath).replace(/[^a-zA-Z0-9._-]/g, '_') || 'media';
+  const localPath = path.join(os.tmpdir(), 'claudette-chat-media', `${fingerprint}-${safeName}`);
+  const stat = await fs.stat(localPath).catch(() => null);
+  if (stat && Date.now() - stat.mtimeMs < CHAT_MEDIA_TTL_MS) return localPath;
+  const pending = chatMediaDownloads.get(localPath);
+  if (pending) return pending;
+  const download = (async () => {
+    const partial = `${localPath}.${process.pid}.part`;
+    try {
+      await sshService.downloadRemoteFile(sessionId, sshConfig, remotePath, partial);
+      await fs.rename(partial, localPath);
+    } catch (error) {
+      await fs.unlink(partial).catch(() => undefined);
+      if (stat) return localPath; // serve the stale copy rather than nothing
+      throw error;
+    }
+    return localPath;
+  })().finally(() => chatMediaDownloads.delete(localPath));
+  chatMediaDownloads.set(localPath, download);
+  return download;
+}
+
+export async function resolveChatMediaFile(url: string): Promise<string | null> {
+  const parsed = parseChatMediaUrl(url);
+  if (!parsed) return null;
+  const session = parsed.sessionId ? await sessionService.getSession(parsed.sessionId) : undefined;
+  const filePath = resolveFilePathForSession(parsed.filePath, session?.worktreePath);
+  // Only media files: a model-written image link must not become a way to read arbitrary files.
+  if (!isChatMediaPath(filePath)) return null;
+  if (session?.sshConfig) return cachedRemoteMedia(session.id, session.sshConfig, filePath);
+  return filePath;
 }

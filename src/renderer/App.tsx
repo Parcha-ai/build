@@ -24,7 +24,7 @@ import { getBrowserPartitionId } from '../shared/utils/browser-partition';
 import { openLinkInAppBrowser } from './utils/open-link-in-browser';
 import BrowserSessionTab from './components/preview/BrowserSessionTab';
 import BrowserPreviewBoundary from './components/preview/BrowserPreviewBoundary';
-import { TopBarControlsContext, SidebarTopStrip } from './components/layout/topbar';
+import { TopBarControlsContext, SidePanelMenuContext, SidebarTopStrip, type SidePanelMenu } from './components/layout/topbar';
 import { VoiceLiveIndicator } from './components/layout/VoiceLiveIndicator';
 import { startUnreadTracking } from './stores/unread.store';
 import type { BrowserChatInsertPayload } from '../shared/types';
@@ -232,6 +232,8 @@ function ElectronApp() {
   );
   const isHtmlPanelOpen = useUIStore((s) => s.isHtmlPanelOpen);
   const isGitPanelOpen = useUIStore((s) => s.isGitPanelOpen);
+  const isMarkdownPanelOpen = useUIStore((s) => s.isMarkdownPanelOpen);
+  const toggleMarkdownPanel = useUIStore((s) => s.toggleMarkdownPanel);
   const toggleSidebar = useUIStore((s) => s.toggleSidebar);
   const toggleTerminalPanel = useUIStore((s) => s.toggleTerminalPanel);
   const toggleBrowserPanel = useUIStore((s) => s.toggleBrowserPanel);
@@ -616,11 +618,46 @@ function ElectronApp() {
     return <LoginScreen />;
   }
 
+  // Same rule MainContent uses to show the right-hand side panel.
+  const isSidePanelOpen = isCommandCenterActive
+    ? (isGitPanelOpen || isEditorOpen || isExtensionsPanelOpen || isPlanPanelOpen || isHtmlPanelOpen || isMarkdownPanelOpen || isDesignPanelOpen)
+    : (isBrowserPanelOpen || isGitPanelOpen || isEditorOpen || isExtensionsPanelOpen || isPlanPanelOpen || isHtmlPanelOpen || isMarkdownPanelOpen || isDesignPanelOpen);
+
+  // While the side panel is open its "+" menu carries these, so the chat
+  // header doesn't have to.
+  const sidePanelMenu: SidePanelMenu = {
+    items: [
+      { key: 'terminal', label: 'Terminal', icon: <Terminal size={13} />, active: isTerminalPanelOpen, onClick: toggleTerminalPanel },
+      { key: 'browser', label: 'Browser', icon: <Globe size={13} />, active: isBrowserPanelOpen, onClick: toggleBrowserPanel },
+      { key: 'git', label: 'Git', icon: <GitBranch size={13} />, active: isGitPanelOpen, onClick: toggleGitPanel },
+      { key: 'editor', label: 'Editor (Files)', icon: <Code2 size={13} />, active: isEditorOpen, onClick: toggleEditorPanel },
+      { key: 'plan', label: 'Plan', icon: <ClipboardList size={13} />, active: isPlanPanelOpen, onClick: togglePlanPanel },
+      { key: 'design', label: 'Design', icon: <OpenDesignIcon size={13} />, active: isDesignTakeoverActive || isDesignPanelOpen, onClick: () => { void toggleDesignMode(); } },
+      { key: 'extensions', label: 'Extensions', icon: <Package size={13} />, active: isExtensionsPanelOpen, onClick: toggleExtensionsPanel },
+      { key: 'html', label: 'HTML preview', icon: <FileText size={13} />, active: isHtmlPanelOpen, onClick: toggleHtmlPanel },
+      { key: 'split', label: 'Cycle split layout', icon: <PanelRight size={13} />, active: false, onClick: cycleSplitRatio, secondary: true },
+      { key: 'docker', label: 'Docker health', icon: <Activity size={13} />, active: isDockerHealthOpen, onClick: () => setDockerHealthOpen(true), secondary: true },
+      { key: 'settings', label: 'Settings', icon: <Settings size={13} />, active: false, onClick: openSettings, secondary: true },
+    ],
+    closeAll: () => {
+      const ui = useUIStore.getState();
+      if (ui.isBrowserPanelOpen) ui.toggleBrowserPanel();
+      if (ui.isGitPanelOpen) ui.toggleGitPanel();
+      if (ui.isExtensionsPanelOpen) ui.toggleExtensionsPanel();
+      if (ui.isPlanPanelOpen) ui.togglePlanPanel();
+      if (ui.isHtmlPanelOpen) ui.toggleHtmlPanel();
+      if (ui.isMarkdownPanelOpen) ui.toggleMarkdownPanel();
+      if (ui.isDesignPanelOpen) ui.toggleDesignPanel();
+      if (useEditorStore.getState().isEditorOpen) closeEditor();
+    },
+  };
+
   const topBarControls = (
     <div className="flex flex-shrink-0 items-center gap-3">
         <VoiceLiveIndicator />
-        {/* Panel toggles — ONE segmented group */}
-        <div
+        {/* Panel toggles — ONE segmented group. Hidden while the side panel
+            is open: its "+" menu offers the same panels. */}
+        {!isSidePanelOpen && <div
           className="titlebar-no-drag flex items-center gap-0.5 p-[3px] rounded-[11px] bg-[#181818] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
@@ -675,7 +712,7 @@ function ElectronApp() {
               { label: 'Settings', icon: <Settings size={13} />, active: false, onClick: openSettings },
             ]}
           />
-        </div>
+        </div>}
 
         {/* Command Center */}
         <button
@@ -698,6 +735,7 @@ function ElectronApp() {
       {/* Main layout — Codex-style: no full-width title bar; each column owns
           its slice of the top row (see components/layout/topbar.tsx). */}
       <TopBarControlsContext.Provider value={topBarControls}>
+      <SidePanelMenuContext.Provider value={sidePanelMenu}>
       <div className="flex-1 flex overflow-hidden">
         {/* Sidebar */}
         {isSidebarOpen && (
@@ -715,6 +753,7 @@ function ElectronApp() {
         {/* Q (ChatGPT Dot) — optional third column */}
         {isQPanelOpen && <QPanel />}
       </div>
+      </SidePanelMenuContext.Provider>
       </TopBarControlsContext.Provider>
 
       {/* Status bar */}

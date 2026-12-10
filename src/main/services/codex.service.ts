@@ -33,7 +33,6 @@ import {
   ZAI_OPENAI_COMPAT_BASE_URL,
   isZaiGlmCodexModel,
 } from '../../shared/config/zai-glm';
-import { CodexAgentMessageBuffer } from './codex-agent-message-buffer';
 import {
   CodexAppServerConnection,
   getCodexAppServerMessageTurnId,
@@ -1813,17 +1812,26 @@ class CodexServiceImpl {
    * Translate raw Codex JSON events into CodexStreamEvents. Shared between the
    * live stream path (streamDirect) and detached-bridge replay
    * (replayDetachedAsChat) so both interpret Codex output identically.
-   * Codex --json may emit multiple completed agent messages in one turn:
-   * interim commentary followed by the final answer. Keep one message buffered
-   * so earlier messages can be surfaced as progress while only the last message
-   * becomes permanent assistant content.
+   * Codex --json may emit multiple agent messages in one turn: interim
+   * commentary ("Checking the config…") followed by the final answer. Both are
+   * shown as chat text as they arrive, like Codex's own app, with a paragraph
+   * break between messages; hiding commentary in the thinking row left long
+   * turns showing nothing but tool cards.
    */
   private async *translateCodexEventStream(
     eventSource: AsyncIterable<CodexJsonEvent>,
     options: { sessionId?: string; persistThread?: boolean } = {},
   ): AsyncGenerator<CodexStreamEvent> {
-    const agentMessages = new CodexAgentMessageBuffer();
     const streamedAgentMessageIds = new Set<string>();
+    let lastTextItemId: string | undefined;
+    let emittedText = false;
+    // Separate consecutive agent messages so commentary and the answer don't run together.
+    const textFor = (itemId: string | undefined, text: string): string => {
+      const separator = emittedText && itemId !== lastTextItemId ? '\n\n' : '';
+      lastTextItemId = itemId;
+      emittedText = true;
+      return `${separator}${text}`;
+    };
     let rootThreadSeen = false;
 
     for await (const event of eventSource) {
@@ -1837,21 +1845,14 @@ class CodexServiceImpl {
 
       if (event.type === 'item.delta' && event.item?.type === 'agent_message' && event.item.text) {
         streamedAgentMessageIds.add(event.item.id);
-        yield {
-          type: event.item.phase === 'final_answer' ? 'text_delta' : 'thinking_delta',
-          content: event.item.text,
-        };
+        yield { type: 'text_delta', content: textFor(event.item.id, event.item.text) };
         continue;
       }
 
-      // A later agent message proves the previous one was commentary/progress.
-      // Hold the current message until turn.completed establishes it as final.
+      // Agent messages that arrived whole (no deltas) are shown as soon as they complete.
       if (event.type === 'item.completed' && event.item?.type === 'agent_message' && event.item.text) {
         if (streamedAgentMessageIds.has(event.item.id)) continue;
-        const progressMessage = agentMessages.accept(event.item.text);
-        if (progressMessage) {
-          yield { type: 'thinking_delta', content: progressMessage };
-        }
+        yield { type: 'text_delta', content: textFor(event.item.id, event.item.text) };
         continue;
       }
 
@@ -1869,32 +1870,15 @@ class CodexServiceImpl {
       if (!translated) continue;
 
       // If translateEvent returns 'complete' (from turn.completed), yield it and stop
-      if (translated.type === 'complete') {
-        const finalMessage = agentMessages.finalize();
-        if (finalMessage) {
-          yield { type: 'text_delta', content: finalMessage };
-        }
+      if (translated.type === 'complete' || translated.type === 'error') {
         yield translated;
         return; // Don't yield a second complete after the loop
-      }
-
-      if (translated.type === 'error') {
-        const progressMessage = agentMessages.finalize();
-        if (progressMessage) {
-          yield { type: 'thinking_delta', content: progressMessage };
-        }
-        yield translated;
-        return;
       }
 
       yield translated;
     }
 
     // Fallback complete if no turn.completed was received
-    const finalMessage = agentMessages.finalize();
-    if (finalMessage) {
-      yield { type: 'text_delta', content: finalMessage };
-    }
     yield { type: 'complete' };
   }
 

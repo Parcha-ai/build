@@ -175,6 +175,9 @@ export function codexTurnsToTranscript(thread: CodexThread): TranscriptEntry[] {
     const endIso = secToDate(turn.completedAt ?? turn.startedAt ?? thread.updatedAt).toISOString();
     const texts: string[] = [];
     const toolCalls: TranscriptToolCall[] = [];
+    // The turn's remarks and tool calls in the order Codex made them, so a finished turn
+    // can fold its working steps and show only the final answer (as Codex's app does).
+    const contentBlocks: Array<{ type: 'text'; text: string } | { type: 'tool_use'; toolCallId: string }> = [];
     for (const item of items) {
       if (item.type === 'userMessage') {
         const text = stripHarnessPreamble(userText(item));
@@ -183,9 +186,13 @@ export function codexTurnsToTranscript(thread: CodexThread): TranscriptEntry[] {
         }
       } else if (item.type === 'agentMessage' && typeof item.text === 'string' && item.text.trim()) {
         texts.push(item.text);
+        contentBlocks.push({ type: 'text', text: item.text });
       } else {
         const call = toolCallFor(item);
-        if (call) toolCalls.push(call);
+        if (call) {
+          toolCalls.push(call);
+          contentBlocks.push({ type: 'tool_use', toolCallId: call.id });
+        }
       }
     }
     if (texts.length || toolCalls.length) {
@@ -197,6 +204,7 @@ export function codexTurnsToTranscript(thread: CodexThread): TranscriptEntry[] {
         harness: 'codex',
         model,
         ...(toolCalls.length ? { toolCalls } : {}),
+        ...(toolCalls.length && texts.length ? { contentBlocks } : {}),
         ...(turn.status === 'interrupted' ? { interrupted: true } : {}),
       });
     }
@@ -234,7 +242,10 @@ export function mergeNativeCodexTranscript(build: TranscriptEntry[], native: Tra
   const nativeKeys = new Set(native.map(comparable));
   const buildKeys = new Set(build.map(comparable));
   const missing = native.filter((entry) => !buildKeys.has(comparable(entry)));
-  if (!missing.length) return null;
+  // Entries imported before turns kept their remark/tool order: take the ordered copy.
+  const unordered = new Set(build.filter((entry) => !entry.contentBlocks?.length).map(comparable));
+  const reordered = native.some((entry) => entry.contentBlocks?.length && unordered.has(comparable(entry)));
+  if (!missing.length && !reordered) return null;
   const buildOnly = build.filter((entry) => !nativeKeys.has(comparable(entry)));
   const time = (entry: TranscriptEntry) => Date.parse(String(entry.timestamp || '')) || 0;
   return [...native, ...buildOnly]

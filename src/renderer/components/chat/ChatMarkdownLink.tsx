@@ -1,5 +1,5 @@
 import React from 'react';
-import { chatFilePathFromHref, classifyChatLink } from '../../../shared/utils/chat-links';
+import { bareUrlFromInlineCode, chatFilePathFromHref, classifyChatLink } from '../../../shared/utils/chat-links';
 import { useEditorStore } from '../../stores/editor.store';
 import { openLinkInAppBrowser } from '../../utils/open-link-in-browser';
 
@@ -51,5 +51,16 @@ export default function ChatMarkdownLink({ href = '', sessionId, children }: Cha
     >
       {children}
     </a>
+  );
+}
+
+export { bareUrlFromInlineCode };
+
+/** Inline code that is just a URL: keep the code look, make it a link. */
+export function InlineCodeLink({ url, sessionId }: { url: string; sessionId?: string }) {
+  return (
+    <ChatMarkdownLink href={url} sessionId={sessionId}>
+      <code className="px-1 py-px font-mono text-[0.86em] font-normal bg-[#1E1E1E] text-accent-text before:content-none after:content-none">{url}</code>
+    </ChatMarkdownLink>
   );
 }

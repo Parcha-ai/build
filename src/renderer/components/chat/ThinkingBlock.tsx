@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Brain, Loader2, ChevronRight, ChevronDown, Zap } from 'lucide-react';
+import { thinkingStreamTail } from '../../../shared/utils/thinking-line';
 import type { CompactionStatus } from '../../../shared/types';
 
 interface ThinkingBlockProps {
@@ -82,13 +83,14 @@ export default function ThinkingBlock({ content, isStreaming, isCompacting, comp
   const baseLabel = isCompacting ? 'Compacting' : isStreaming ? 'Thinking' : 'Thought';
   const label = hasGStack ? `[${gstackLabel}] ${baseLabel}` : baseLabel;
   const Icon = isCompacting ? Zap : Brain;
+  const liveLine = isStreaming ? thinkingStreamTail(content) : '';
 
   return (
     <div className="text-[12.5px]">
       {/* Header row - clickable */}
       <button
         onClick={() => setIsExpanded(!isExpanded)}
-        className="flex max-w-full items-center gap-1.5 py-0.5 text-left text-fg-4 transition-colors hover:text-fg-3"
+        className="flex w-full max-w-full items-center gap-1.5 py-0.5 text-left text-fg-4 transition-colors hover:text-fg-3"
       >
         {/* Expand/collapse chevron */}
         {isExpanded ? (
@@ -118,6 +120,20 @@ export default function ThinkingBlock({ content, isStreaming, isCompacting, comp
         {/* Loading spinner for active thinking/compacting */}
         {isLive && (
           <Loader2 size={11} className="flex-shrink-0 animate-spin text-fg-5" />
+        )}
+
+        {/* Live ticker: newest reasoning line, replaced as the next one arrives */}
+        {isStreaming && !isCompacting && !isExpanded && liveLine && (
+          <span
+            data-testid="thinking-live-line"
+            className="flex min-w-0 flex-1 justify-end overflow-hidden whitespace-nowrap text-fg-5"
+            style={{
+              maskImage: 'linear-gradient(to right, transparent, black 18%)',
+              WebkitMaskImage: 'linear-gradient(to right, transparent, black 18%)',
+            }}
+          >
+            <span className="flex-shrink-0">{liveLine}</span>
+          </span>
         )}
       </button>
 

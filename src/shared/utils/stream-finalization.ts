@@ -52,7 +52,10 @@ function contentBlockKey(block: ContentBlock): string {
     return `tool:${block.toolCallId || ''}:${block.agentId || ''}`;
   }
 
-  return `text:${block.text || ''}:${block.agentId || ''}`;
+  // The renderer's live copy keeps a trailing newline the harness streamed
+  // ("…fix it.\n") while main's finalized copy is trimmed. Keying on the raw
+  // text kept both, so the answer rendered twice in one message.
+  return `text:${(block.text || '').trim()}:${block.agentId || ''}`;
 }
 
 function mergeContentBlocks(accumulated: ContentBlock[] = [], fromMessage: ContentBlock[] = []): ContentBlock[] | undefined {

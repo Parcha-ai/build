@@ -25,10 +25,11 @@ import { useWorkspaceStore } from '../../stores/workspace.store';
 import TasksWorkspace from '../tasks/TasksWorkspace';
 import JobRoomPanel from '../managed-work/JobRoomPanel';
 import EmptyState from './EmptyState';
+import SidePanelAddMenu from './SidePanelAddMenu';
 import { X, GripVertical, GripHorizontal, Smartphone, Monitor, ArrowLeft, Plus } from 'lucide-react';
 import { getSessionDisplayName } from '../../utils/session-display';
 import { getBrowserPartitionId } from '../../../shared/utils/browser-partition';
-import { MainTopBarLeading, useTopBarControls, dragStyle, noDragStyle, TOPBAR_HEIGHT_CLASS } from './topbar';
+import { MainTopBarLeading, useTopBarControls, useSidePanelMenu, dragStyle, noDragStyle, TOPBAR_HEIGHT_CLASS } from './topbar';
 
 /** Main-column top row for non-chat views (Command Center, Agent view, setup). */
 function GenericTopBar({ title }: { title: string }) {
@@ -48,6 +49,7 @@ function GenericTopBar({ title }: { title: string }) {
 const PRIMARY_MODIFIER_KEY: 'metaKey' | 'ctrlKey' = /mac/i.test(navigator.platform) ? 'metaKey' : 'ctrlKey';
 
 export default function MainContent() {
+  const sidePanelMenu = useSidePanelMenu();
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const sessions = useSessionStore((s) => s.sessions);
   const setActiveSession = useSessionStore((s) => s.setActiveSession);
@@ -639,7 +641,7 @@ export default function MainContent() {
             {/* In mobile mode with only browser panel, use fixed width for mobile device frame */}
             <div
               data-voice-capture-region="side-panel"
-              className={`flex overflow-hidden bg-ink-1 ${isPanelResizing ? '' : 'transition-all duration-200'}`}
+              className={`flex flex-col overflow-hidden bg-ink-1 ${isPanelResizing ? '' : 'transition-all duration-200'}`}
               style={{
                 flexBasis: (viewportMode === 'mobile' && isBrowserPanelOpen && !isGitPanelOpen && !isEditorOpen && !isExtensionsPanelOpen && !isPlanPanelOpen && !isHtmlPanelOpen && !isMarkdownPanelOpen)
                   ? '420px'  // 375px device + padding + border
@@ -649,55 +651,62 @@ export default function MainContent() {
                 flexGrow: 0,
               }}
             >
+              {/* One header for the whole side panel: browser tabs (when the
+                  browser is open), a "+" for a new tab or any other panel, and close. */}
+              <div
+                data-testid="side-panel-header"
+                className="titlebar-drag-region h-11 flex-shrink-0 flex items-center justify-between border-b border-line bg-ink-0"
+                style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+              >
+                <div
+                  className="titlebar-no-drag flex min-w-0 items-center gap-0.5 overflow-x-auto px-1.5 [scrollbar-width:none]"
+                  style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                >
+                  {isBrowserPanelOpen && browserTabsForPartition.map((tab) => (
+                    <BrowserSessionTab
+                      key={tab.id}
+                      tab={tab}
+                      ownerSession={sessions.find((session) => session.id === tab.ownerSessionId)}
+                      isActive={activeBrowserTab?.id === tab.id}
+                      onActivate={() => setActiveBrowserTab(tab.id)}
+                    />
+                  ))}
+                  {isBrowserPanelOpen && viewportMode === 'mobile' && (
+                    <span className="ml-2 font-mono text-[11px] text-fg-4 whitespace-nowrap">
+                      375 × {mobileBrowserHeight}
+                    </span>
+                  )}
+                </div>
+                {/* Outside the scrolling tab strip so its menu isn't clipped. */}
+                {sidePanelMenu ? (
+                  <div className="titlebar-no-drag" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+                    <SidePanelAddMenu
+                      items={sidePanelMenu.items}
+                      canOpenBrowserTab={Boolean(chatTargetSession)}
+                      onNewBrowserTab={() => {
+                        if (!isBrowserPanelOpen) toggleBrowserPanel();
+                        createTabForSession();
+                      }}
+                    />
+                  </div>
+                ) : null}
+                <div className="flex-1 self-stretch" />
+                <button
+                  onClick={() => sidePanelMenu?.closeAll()}
+                  className="titlebar-no-drag w-7 h-7 mx-2 rounded-[8px] flex items-center justify-center hover:bg-white/[0.06] text-fg-4 hover:text-fg flex-shrink-0"
+                  style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                  title="Close side panel"
+                  aria-label="Close side panel"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="flex flex-1 min-h-0 overflow-hidden">
               {/* Left side of side panel: Browser, Git, Editor (stacked vertically) */}
               <div className={`flex flex-col overflow-hidden ${isExtensionsPanelOpen && isBrowserPanelOpen ? 'flex-1' : 'w-full h-full'}`}>
                 {/* Browser panel — independent from chat/session tab selection. */}
                 {isBrowserPanelOpen && (
                   <div className={`flex flex-col overflow-hidden ${isGitPanelOpen || isEditorOpen ? 'flex-1' : 'h-full'}`}>
-                    <div
-                      className="titlebar-drag-region h-11 flex-shrink-0 flex items-center justify-between border-b border-line bg-ink-0"
-                      style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-                    >
-                      <div
-                        className="titlebar-no-drag flex min-w-0 items-center gap-0.5 overflow-x-auto px-1.5 [scrollbar-width:none]"
-                        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                      >
-                        {browserTabsForPartition.map((tab) => (
-                          <BrowserSessionTab
-                            key={tab.id}
-                            tab={tab}
-                            ownerSession={sessions.find((session) => session.id === tab.ownerSessionId)}
-                            isActive={activeBrowserTab?.id === tab.id}
-                            onActivate={() => setActiveBrowserTab(tab.id)}
-                          />
-                        ))}
-                        <button
-                          type="button"
-                          onClick={() => createTabForSession()}
-                          disabled={!chatTargetSession}
-                          className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-[8px] text-fg-4 hover:text-fg hover:bg-white/[0.06] disabled:opacity-30"
-                          title="New browser tab"
-                          aria-label="New browser tab"
-                        >
-                          <Plus size={13} />
-                        </button>
-                        {viewportMode === 'mobile' && (
-                          <span className="ml-2 font-mono text-[11px] text-fg-4 whitespace-nowrap">
-                            375 × {mobileBrowserHeight}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex-1 self-stretch" />
-                      <button
-                        onClick={toggleBrowserPanel}
-                        className="titlebar-no-drag w-7 h-7 mx-2 rounded-[8px] flex items-center justify-center hover:bg-white/[0.06] text-fg-4 hover:text-fg flex-shrink-0"
-                        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                        title="Close browser"
-                        aria-label="Close browser"
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
                     {/* Browser content area - centred mobile viewport when in mobile mode */}
                     <div className={`flex-1 overflow-hidden relative ${viewportMode === 'mobile' ? 'bg-ink-0 flex flex-col items-center pt-4' : ''}`}>
                       {/* Mobile device frame when in mobile mode, full size in desktop mode */}
@@ -876,6 +885,7 @@ export default function MainContent() {
                   </div>
                 </div>
               )}
+              </div>
             </div>
           </div>
         )}

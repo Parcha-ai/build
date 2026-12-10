@@ -87,7 +87,7 @@ import { registerClaudeHandlers , claudeService } from './ipc/claude.ipc';
 import { registerSettingsHandlers } from './ipc/settings.ipc';
 import { applySavedZoom, stepAppZoom } from './ui-zoom';
 import { registerDevHandlers } from './ipc/dev.ipc';
-import { registerFsHandlers } from './ipc/fs.ipc';
+import { registerFsHandlers, resolveChatMediaFile } from './ipc/fs.ipc';
 import { registerAudioHandlers } from './ipc/audio.ipc';
 import { registerRealtimeHandlers } from './ipc/realtime.ipc';
 import { registerVoiceHandlers } from './ipc/voice.ipc';
@@ -173,6 +173,16 @@ protocol.registerSchemesAsPrivileged([
       supportFetchAPI: true,
       bypassCSP: true,
       secure: true,
+    },
+  },
+  {
+    // Images/videos referenced from chat markdown (local or over SSH); see fs.ipc.
+    scheme: 'build-media',
+    privileges: {
+      supportFetchAPI: true,
+      bypassCSP: true,
+      secure: true,
+      stream: true,
     },
   },
   {
@@ -988,6 +998,20 @@ app.whenReady().then(() => {
       if (code && mainWindow) {
         mainWindow.webContents.send('auth:oauth-callback', { code });
       }
+    }
+  });
+
+  protocol.handle('build-media', async (request) => {
+    try {
+      const filePath = await resolveChatMediaFile(request.url);
+      if (!filePath) return new Response('Not found', { status: 404 });
+      return net.fetch(pathToFileURL(filePath).toString(), {
+        bypassCustomProtocolHandlers: true,
+        headers: request.headers,
+      });
+    } catch (error) {
+      console.warn('[build-media] failed:', (error as Error).message);
+      return new Response('Unavailable', { status: 502 });
     }
   });
 

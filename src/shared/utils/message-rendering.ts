@@ -24,6 +24,10 @@ export function getUnrenderedMessageContent(content: string | undefined, blocks?
   const renderedBlockText = getRenderedBlockText(blocks);
   if (!renderedBlockText.trim()) return rawContent;
   if (renderedBlockText === rawContent || renderedBlockText.includes(rawContent)) return '';
+  // Blocks are joined with nothing between them, while a harness's saved content may separate
+  // the same pieces with blank lines (Codex's history does): the same text, already shown.
+  const squash = (text: string) => text.replace(/\s+/g, '');
+  if (squash(renderedBlockText).includes(squash(rawContent))) return '';
 
   if (rawContent.includes(renderedBlockText)) {
     return rawContent.replace(renderedBlockText, '').trim();

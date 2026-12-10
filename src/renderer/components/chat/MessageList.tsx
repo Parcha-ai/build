@@ -14,7 +14,7 @@ import { GSTACK_MODE_META } from '../../../shared/types';
 import { isTranscriptVisibleToolCall } from '../../../shared/utils/tool-call-transformer';
 import type { StreamEvent } from '../../stores/session.store';
 import { extractHtml, isHtmlResponse } from '../../utils/htmlDetector';
-import ChatMarkdownLink from './ChatMarkdownLink';
+import ChatMarkdownLink, { bareUrlFromInlineCode, InlineCodeLink } from './ChatMarkdownLink';
 import { APP_SHORT_NAME } from '../../../shared/constants/brand';
 
 interface QueuedMessage {
@@ -26,6 +26,8 @@ interface QueuedMessage {
 
 
 interface MessageListProps {
+  /** Live thinking/compaction row, shown under the last message in place of the generic indicator. */
+  thinkingSlot?: React.ReactNode;
   sessionId?: string;
   messages: ChatMessage[];
   isStreaming: boolean;
@@ -81,6 +83,7 @@ export default function MessageList({
   sessionId,
   messages,
   isStreaming,
+  thinkingSlot,
   isLoadingMessages = false,
   streamEvents,
   streamContent,
@@ -446,6 +449,8 @@ export default function MessageList({
                                 </div>
                               );
                             }
+                            const inlineUrl = bareUrlFromInlineCode(String(children));
+                            if (inlineUrl) return <InlineCodeLink url={inlineUrl} sessionId={effectiveSessionId} />;
                             return <code className="px-1 py-px font-mono text-[0.86em] font-normal bg-[#1E1E1E] text-fg-2 before:content-none after:content-none" {...props}>{children}</code>;
                           },
                           p({ children }) { return <p className="my-2 leading-[1.65]">{children}</p>; },
@@ -490,7 +495,8 @@ export default function MessageList({
           steer) until they send; repeating them here showed each one twice. */}
 
       {/* Loading indicator - only show when streaming but no content yet */}
-      {isStreaming && !hasStreamingContent && (() => {
+      {thinkingSlot}
+      {isStreaming && !hasStreamingContent && !thinkingSlot && (() => {
         const gstackMode = activeSessionId ? useSessionStore.getState().gstackMode[activeSessionId] : null;
         const modeMeta = gstackMode ? GSTACK_MODE_META[gstackMode] : null;
 
