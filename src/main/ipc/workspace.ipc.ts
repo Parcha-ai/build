@@ -1,6 +1,7 @@
 /**
  * Workspace IPC: Machines → Projects → Chats. Contract: src/shared/types/workspace.ts.
  */
+import { hasStartedSdkSession } from '../../shared/utils/sdk-session';
 import { BrowserWindow, dialog, shell, type IpcMain } from 'electron';
 import Store from 'electron-store';
 import { promises as fsp } from 'fs';
@@ -462,8 +463,8 @@ async function prepareChatWorktree(sessionId: string, baseBranch?: string): Prom
   if (session.role === 'captain') throw new Error('The Captain always runs in the project folder.');
   if (session.isWorktree) return session;
   const started = Boolean(
-    session.sdkSessionId
-      || sessionStore().get(`sdkSessionMappings.${sessionId}`)
+    hasStartedSdkSession(session.sdkSessionId)
+      || hasStartedSdkSession(sessionStore().get(`sdkSessionMappings.${sessionId}`) as string | undefined)
       || transcriptService.loadMessages(sessionId, 1).length,
   );
   if (started) throw new Error('This chat has already started; a worktree can only be chosen before the first message.');

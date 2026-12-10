@@ -4,6 +4,7 @@ import type { ChatBranchList } from '../../../shared/types/workspace';
 import { useSessionStore } from '../../stores/session.store';
 import { useChatDraftStore } from '../../stores/chat-draft.store';
 import { useWorkspaceStore, isRemoteMachine, machineState, projectForSession } from '../../stores/workspace.store';
+import { hasStartedSdkSession } from '../../../shared/utils/sdk-session';
 import { AnchoredPopover, ConnectionDot } from '../projects/workspace-ui';
 
 /**
@@ -44,7 +45,7 @@ export default function NewChatSettingsRow({ sessionId }: { sessionId: string })
     session
       && project
       && session.role !== 'captain'
-      && !session.sdkSessionId
+      && !hasStartedSdkSession(session.sdkSessionId)
       // A brand-new chat has never been loaded (messages undefined) and has no recorded activity.
       && !session.lastActivityAt
       && (messages?.length ?? 0) === 0
