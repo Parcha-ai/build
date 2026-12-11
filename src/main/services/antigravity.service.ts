@@ -14,10 +14,12 @@ import { CachedStore } from '../cached-store';
 import { getSessionStoreName } from '../store-names';
 import {
   ANTIGRAVITY_FALLBACK_MODELS,
+  AgyStreamTranslator,
   antigravitySlugFromModel,
   isAgyAuthRequiredOutput,
   parseAgyModelsOutput,
   permissionModeToAgyFlags,
+  type AgyStreamLine,
   type AntigravityModelEntry,
 } from '../../shared/utils/antigravity';
 import {
@@ -481,45 +483,79 @@ class AntigravityService {
     };
   }
 
-  /** Replay an ACP driver log from a detached SSH turn (reattach after disconnect). */
+  /**
+   * Replay a detached SSH turn's log (reattach after disconnect or restart).
+   * Handles both the ACP driver log and the legacy headless stream-json log of
+   * turns started by an older Build. A still-running ACP turn stays steerable
+   * through the recovered stdin bridge.
+   */
   async *replayDetachedAsChat(
     sessionId: string,
     detachedProcess: SpawnedProcess,
     model?: string,
   ): AsyncGenerator<AntigravityStreamEvent> {
-    const translator = new AcpStreamTranslator(antigravitySlugFromModel(model) || 'antigravity');
+    const modelName = antigravitySlugFromModel(model) || 'antigravity';
+    const acp = new AcpStreamTranslator(modelName);
+    const legacy = new AgyStreamTranslator(modelName);
+    let format: 'acp' | 'legacy' | undefined;
+    let registeredSteer = false;
     const rl = readline.createInterface({ input: detachedProcess.stdout });
     let eventCount = 0;
     let lastDiagnostic = '';
     try {
       for await (const line of rl) {
         if (!line.trim()) continue;
-        let parsed: unknown;
+        let parsed: Record<string, unknown>;
         try {
           parsed = JSON.parse(line);
         } catch {
           lastDiagnostic = line.trim();
           continue;
         }
+        if (!format) {
+          format = typeof parsed.event === 'string' && !('jsonrpc' in parsed) ? 'legacy' : 'acp';
+          console.log(`[Antigravity Service] Reattach replay for ${sessionId.substring(0, 8)}: ${format} log`);
+        }
         eventCount += 1;
-        for (const event of translator.translate(parsed)) {
-          if (translator.sessionId) this.rememberConversationId(sessionId, translator.sessionId);
-          yield this.toStreamEvent(event);
+        const events = format === 'legacy'
+          ? legacy.translate(parsed as AgyStreamLine).map((event) => (event.type === 'error'
+            ? { type: 'error' as const, error: event.error }
+            : event))
+          : acp.translate(parsed);
+        const conversationId = format === 'legacy' ? legacy.conversationId : acp.sessionId;
+        if (conversationId) this.rememberConversationId(sessionId, conversationId);
+        if (format === 'acp' && !registeredSteer && acp.sessionId && detachedProcess.stdin?.writable && !this.activeProcesses.has(sessionId)) {
+          registeredSteer = true;
+          this.activeProcesses.set(sessionId, {
+            process: detachedProcess,
+            remote: true,
+            steer: (text) => {
+              if (!detachedProcess.stdin?.writable) return false;
+              try { detachedProcess.stdin.write(buildAcpSteerInput(text)); return true; } catch { return false; }
+            },
+          });
+        }
+        for (const event of events) {
+          if (event.type === 'system') continue;
+          yield this.toStreamEvent(event as AcpTranslatedEvent);
           if (event.type === 'message_complete' || event.type === 'error') return;
         }
       }
     } finally {
       rl.close();
+      if (registeredSteer && this.activeProcesses.get(sessionId)?.process === detachedProcess) this.activeProcesses.delete(sessionId);
     }
     if (eventCount === 0 && lastDiagnostic) {
       yield { type: 'error', error: lastDiagnostic };
       return;
     }
-    if (!translator.isFinished) {
+    const finished = format === 'legacy' ? legacy.isFinished : acp.isFinished;
+    if (!finished && eventCount > 0) {
       yield { type: 'error', error: lastDiagnostic || 'Antigravity stopped before finishing the turn.', terminalFailure: true };
       return;
     }
-    yield this.toStreamEvent({ type: 'message_complete', content: translator.assistantText });
+    const text = format === 'legacy' ? legacy.assistantText : acp.assistantText;
+    yield this.toStreamEvent({ type: 'message_complete', content: text });
   }
 
   private killProcess(child: ChildProcess | SpawnedProcess, remote: boolean): void {
