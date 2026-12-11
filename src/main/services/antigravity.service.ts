@@ -137,6 +137,7 @@ function looksLikeRejectedResume(error: string): boolean {
 }
 
 class AntigravityService {
+  private steerCleanups = new Map<string, Array<() => Promise<void>>>();
   private activeProcesses = new Map<string, {
     process: ChildProcess | SpawnedProcess;
     remote: boolean;
@@ -442,6 +443,7 @@ class AntigravityService {
       rl.close();
       if (sshConfig) { try { child.stdin?.end(); } catch { /* ignore */ } }
       if (this.activeProcesses.get(sessionId)?.process === child) this.activeProcesses.delete(sessionId);
+      this.runSteerCleanups(sessionId);
       console.log(`[Antigravity Service] Stream ended. Events: ${eventCount}, session: ${translator.sessionId || 'none'}`);
     }
 
@@ -544,6 +546,7 @@ class AntigravityService {
     } finally {
       rl.close();
       if (registeredSteer && this.activeProcesses.get(sessionId)?.process === detachedProcess) this.activeProcesses.delete(sessionId);
+      if (registeredSteer) this.runSteerCleanups(sessionId);
     }
     if (eventCount === 0 && lastDiagnostic) {
       yield { type: 'error', error: lastDiagnostic };
@@ -576,12 +579,30 @@ class AntigravityService {
    * Steer the running turn: agy ends the prompt in flight at its next step
    * boundary and continues the same conversation with this message.
    */
-  async steer(sessionId: string, message: string): Promise<boolean> {
+  /**
+   * Steer the live turn. `cleanup` (e.g. temp files for attachments the steer
+   * references) runs when that turn ends, since agy reads them mid-turn.
+   */
+  async steer(sessionId: string, message: string, cleanup?: () => Promise<void>): Promise<boolean> {
     const active = this.activeProcesses.get(sessionId);
     if (!active?.steer || !message.trim()) return false;
     const ok = active.steer(message);
     console.log(`[Antigravity Service] Steer ${ok ? 'sent' : 'refused'} for ${sessionId.substring(0, 8)} (${message.length} chars)`);
+    if (ok && cleanup) {
+      const list = this.steerCleanups.get(sessionId) ?? [];
+      list.push(cleanup);
+      this.steerCleanups.set(sessionId, list);
+    }
     return ok;
+  }
+
+  private runSteerCleanups(sessionId: string): void {
+    const list = this.steerCleanups.get(sessionId);
+    if (!list) return;
+    this.steerCleanups.delete(sessionId);
+    for (const fn of list) {
+      fn().catch((error) => console.warn(`[Antigravity Service] Steer attachment cleanup failed for ${sessionId.substring(0, 8)}:`, error));
+    }
   }
 
   cancel(sessionId: string): void {
@@ -590,6 +611,7 @@ class AntigravityService {
     console.log(`[Antigravity Service] Cancelling run for ${sessionId}`);
     this.killProcess(active.process, active.remote);
     this.activeProcesses.delete(sessionId);
+    this.runSteerCleanups(sessionId);
   }
 
   disposeAll(): void {

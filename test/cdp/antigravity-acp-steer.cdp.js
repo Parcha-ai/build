@@ -41,7 +41,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   console.log('live tool call seen:', sawTool);
   await page.screenshot({ path: '/private/tmp/claude-501/s/676213430301/scratchpad/acp-live.png' });
 
-  await store((s, id) => { s.sendMessage(id, 'Change of plan: stop the sleeps, run echo STEERED and reply with just the word STEERED.'); }, id);
+  // ATTACH=1: the steer carries a file attachment (queued messages with
+  // attachments used to fall out of the steer path and sit in the queue).
+  const ATTACH = !!process.env.ATTACH;
+  const WORD = ATTACH ? 'PELICAN' : 'STEERED';
+  if (ATTACH) {
+    await store((s, id) => { s.sendMessage(id, 'Change of plan: stop the sleeps. Read the attached file and reply with just the codeword it contains.', [{ type: 'file', name: 'codeword.txt', content: 'The codeword is PELICAN.' }]); }, id);
+  } else {
+    await store((s, id) => { s.sendMessage(id, 'Change of plan: stop the sleeps, run echo STEERED and reply with just the word STEERED.'); }, id);
+  }
   let streaming = true;
   for (let i = 0; i < 150 && streaming; i++) {
     await sleep(1000);
@@ -53,7 +61,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   console.log(JSON.stringify(msgs, null, 1));
   const users = msgs.filter((m) => m.role === 'user').length;
   const last = msgs.filter((m) => m.role === 'assistant').pop();
-  let pass = sawTool && users === 2 && last && /STEERED/.test(last.text);
+  let pass = sawTool && users === 2 && last && new RegExp(WORD).test(last.text);
 
   // Next turn resumes the same agy conversation over ACP (session/resume).
   await store((s, id) => { s.sendMessage(id, 'What single word did you reply with in your previous answer? Answer with that word only, lowercase.'); }, id);
@@ -65,7 +73,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await sleep(1500);
   const recall = await store((s, id) => { const a = (s.messages[id] || []).filter((m) => m.role === 'assistant').pop(); return a && String(a.content); }, id);
   console.log('resume recall:', recall);
-  pass = pass && /steered/i.test(recall || '');
+  pass = pass && new RegExp(WORD, 'i').test(recall || '');
   if (!process.env.KEEP) await page.evaluate((id) => window.electronAPI.sessions.delete(id), id);
   console.log(pass ? 'PASS' : 'FAIL');
   process.exit(pass ? 0 : 1);

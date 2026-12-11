@@ -1625,7 +1625,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
           // user's follow-up into Build's transcript, so it would vanish from the
           // chat. Capture the queued rows now and record them once Codex accepts.
           const steeringCodex = codexService.canSteer(sessionId)
-            || (getAntigravityService().canSteer(sessionId) && !(next.attachments as Attachment[] | undefined)?.length);
+            || getAntigravityService().canSteer(sessionId);
           const steerSourceIds = new Set(next.sourceIds?.length ? next.sourceIds : [next.id]);
           const steeredRows = steeringCodex
             ? messageQueueService.getState(sessionId).messages.filter((item) => steerSourceIds.has(item.id) && !item.suppressUserMessage)

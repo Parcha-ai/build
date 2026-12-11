@@ -10718,8 +10718,16 @@ Begin by creating the task structure now.
     if (codexService.canSteer(sessionId)) {
       return codexService.steer(sessionId, message, attachments);
     }
-    if (getAntigravityService().canSteer(sessionId) && !attachments?.length) {
-      return getAntigravityService().steer(sessionId, message);
+    if (getAntigravityService().canSteer(sessionId)) {
+      if (!attachments?.length) return getAntigravityService().steer(sessionId, message);
+      // Same attachment handling as an agy turn: files/images are written into
+      // the workspace and referenced by path; they're removed when the turn ends.
+      const session = this.sessionStore.get(`sessions.${sessionId}`) as Session | undefined;
+      const workDir = session?.worktreePath || session?.repoPath || session?.sshConfig?.remoteWorkdir || process.cwd();
+      const prepared = await this.prepareCliAttachments(sessionId, message, workDir, attachments, session?.sshConfig);
+      const ok = await getAntigravityService().steer(sessionId, prepared.message, prepared.cleanup);
+      if (!ok) await prepared.cleanup().catch(() => undefined);
+      return ok;
     }
 
     const queryObj = this.activeQueryObjects.get(sessionId);
