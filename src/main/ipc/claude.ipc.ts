@@ -1,3 +1,4 @@
+import { getAntigravityService } from '../services/antigravity.service';
 import { app, BrowserWindow, IpcMain } from 'electron';
 import { captainService } from '../services/captain.service';
 import { agentBus } from '../services/agent-bus.service';
@@ -1623,7 +1624,8 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
           // Codex steering goes to the native turn only; nothing else writes the
           // user's follow-up into Build's transcript, so it would vanish from the
           // chat. Capture the queued rows now and record them once Codex accepts.
-          const steeringCodex = codexService.canSteer(sessionId);
+          const steeringCodex = codexService.canSteer(sessionId)
+            || (getAntigravityService().canSteer(sessionId) && !(next.attachments as Attachment[] | undefined)?.length);
           const steerSourceIds = new Set(next.sourceIds?.length ? next.sourceIds : [next.id]);
           const steeredRows = steeringCodex
             ? messageQueueService.getState(sessionId).messages.filter((item) => steerSourceIds.has(item.id) && !item.suppressUserMessage)

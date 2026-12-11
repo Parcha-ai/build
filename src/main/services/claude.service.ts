@@ -694,7 +694,8 @@ export class ClaudeService {
       injectable: this.persistentQueryInputs.has(sessionId)
         || this.activeQueryObjects.has(sessionId)
         || this.recoveredQueryInputs.has(sessionId)
-        || codexService.canSteer(sessionId),
+        || codexService.canSteer(sessionId)
+        || getAntigravityService().canSteer(sessionId),
       ageMs: now - startedAt,
       idleMs: now - lastEventAt,
     };
@@ -10716,6 +10717,9 @@ Begin by creating the task structure now.
   async injectMessage(sessionId: string, message: string, attachments?: Attachment[]): Promise<boolean> {
     if (codexService.canSteer(sessionId)) {
       return codexService.steer(sessionId, message, attachments);
+    }
+    if (getAntigravityService().canSteer(sessionId) && !attachments?.length) {
+      return getAntigravityService().steer(sessionId, message);
     }
 
     const queryObj = this.activeQueryObjects.get(sessionId);

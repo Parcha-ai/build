@@ -1,5 +1,7 @@
 import { spawn, execFile, ChildProcess } from 'child_process';
 import * as readline from 'readline';
+import * as vm from 'vm';
+import { PassThrough } from 'stream';
 import * as os from 'os';
 import { terminateProcessTree } from '../utils/process-tree';
 import { waitForProcessEnd } from '../utils/process-exit';
@@ -12,21 +14,49 @@ import { CachedStore } from '../cached-store';
 import { getSessionStoreName } from '../store-names';
 import {
   ANTIGRAVITY_FALLBACK_MODELS,
-  AgyStreamTranslator,
   antigravitySlugFromModel,
-  buildAgyArgs,
-  buildAgyStdinMessage,
   isAgyAuthRequiredOutput,
   parseAgyModelsOutput,
   permissionModeToAgyFlags,
-  type AgyStreamLine,
   type AntigravityModelEntry,
 } from '../../shared/utils/antigravity';
+import {
+  ACP_DRIVER_SCRIPT,
+  ACP_DRIVER_SOURCE,
+  AcpStreamTranslator,
+  buildAcpDriverInput,
+  buildAcpSteerInput,
+  buildAgyAcpArgs,
+  type AcpDriverConfig,
+  type AcpTranslatedEvent,
+} from '../../shared/utils/antigravity-acp';
+
+interface AcpDriverIo {
+  config: AcpDriverConfig;
+  writeToAgy(line: string): void;
+  emit(obj: unknown): void;
+  log(text: string): void;
+  finish(code: number): void;
+}
+interface AcpDriver {
+  start(): void;
+  onAgyLine(line: string): void;
+  onAgyExit(code: number | null, signal: NodeJS.Signals | null): void;
+  steer(text: string): boolean;
+  cancel(): void;
+}
+let acpDriverFactory: ((io: AcpDriverIo) => AcpDriver) | null = null;
+/** The same driver the SSH hosts run, evaluated in-process for local turns. */
+function createLocalAcpDriver(io: AcpDriverIo): AcpDriver {
+  if (!acpDriverFactory) acpDriverFactory = vm.runInThisContext(ACP_DRIVER_SOURCE) as (io: AcpDriverIo) => AcpDriver;
+  return acpDriverFactory(io);
+}
 
 /**
  * Google Antigravity CLI (`agy`) harness.
  *
- * Each Build turn runs one headless agy process:
+ * Each Build turn runs `agy acp` through a small ACP driver (see shared/utils/antigravity-acp.ts).
+ * Formerly one headless agy process:
  *   agy --input-format stream-json --output-format stream-json
  *       [--model <slug>] [--conversation <id>] [--mode …|--dangerously-skip-permissions]
  * with the prompt written to stdin as a single `{"event":"user"}` line, then
@@ -38,7 +68,7 @@ import {
  */
 
 export interface AntigravityStreamEvent {
-  type: 'text_delta' | 'tool_use' | 'tool_result' | 'message_complete' | 'error' | 'system';
+  type: 'text_delta' | 'thinking_delta' | 'tool_use' | 'tool_result' | 'message_complete' | 'error' | 'system';
   content?: string;
   toolCall?: {
     id: string;
@@ -108,6 +138,8 @@ class AntigravityService {
   private activeProcesses = new Map<string, {
     process: ChildProcess | SpawnedProcess;
     remote: boolean;
+    /** Send a mid-turn steer to the ACP driver; false once the turn is over. */
+    steer?: (text: string) => boolean;
   }>();
   private binaryPath: string | null = null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -253,8 +285,8 @@ class AntigravityService {
     const modelSlug = antigravitySlugFromModel(model);
     const effectiveMessage = prependPolicyPreamble(message, policy?.promptPreamble);
     const permissions = policy?.antigravity || permissionModeToAgyFlags(undefined);
-    const agyArgs = buildAgyArgs({ modelSlug, conversationId, permissions, effort: policy?.effort });
-    const translator = new AgyStreamTranslator(modelSlug || 'antigravity');
+    const acpArgs = buildAgyAcpArgs(permissions);
+    const translator = new AcpStreamTranslator(modelSlug || 'antigravity');
 
     let localBinary = '';
     if (!sshConfig) {
@@ -269,6 +301,12 @@ class AntigravityService {
     this.cancel(sessionId);
     const abortController = new AbortController();
     let child: ChildProcess | SpawnedProcess;
+    // NDJSON from the ACP driver (remote: the driver's stdout; local: in-process driver).
+    let lines: NodeJS.ReadableStream | null = null;
+    let stderrOutput = '';
+    let authRequired = false;
+    let steer: ((text: string) => boolean) | undefined;
+    let turnOver = false;
     try {
       if (sshConfig) {
         const remoteDir = workDir || sshConfig.remoteWorkdir || '~';
@@ -276,9 +314,10 @@ class AntigravityService {
           `cd ${remotePathForShell(remoteDir)}`,
           getRemotePathPrefix(),
           'agy_bin="$(command -v agy)" || { echo "Antigravity CLI (agy) not found on remote. Install it with: curl -fsSL https://antigravity.google/cli/install.sh | bash" >&2; exit 127; }',
-          `"$agy_bin" ${agyArgs.map(quoteForRemoteShell).join(' ')}`,
+          'node_bin="$(command -v node || command -v nodejs)" || { echo "Antigravity on SSH needs node on the remote machine." >&2; exit 127; }',
+          `exec "$node_bin" -e ${quoteForRemoteShell(ACP_DRIVER_SCRIPT)} -- "$agy_bin" ${acpArgs.map(quoteForRemoteShell).join(' ')}`,
         ].join(' && ');
-        console.log(`[Antigravity Service] SSH exec on ${sshConfig.host}: agy ${agyArgs.join(' ')} <stdin:${effectiveMessage.length} chars>`);
+        console.log(`[Antigravity Service] SSH ACP turn on ${sshConfig.host}: agy ${acpArgs.join(' ')} model=${modelSlug || 'default'} resume=${conversationId || 'none'} <prompt:${effectiveMessage.length} chars>`);
         child = sshService.createDetachedCommandProcess(sessionId, sshConfig, {
           command: 'bash',
           recoveryCommand: 'agy',
@@ -289,16 +328,60 @@ class AntigravityService {
           closeStdinOnEnd: true,
           requireDetached: true,
         });
+        const remoteChild = child;
+        // stdin stays open for steers until the turn ends.
+        steer = (text) => {
+          if (turnOver || !remoteChild.stdin || remoteChild.stdin.writableEnded) return false;
+          try { remoteChild.stdin.write(buildAcpSteerInput(text)); return true; } catch { return false; }
+        };
+        child.stdin?.write(buildAcpDriverInput({
+          prompt: effectiveMessage,
+          cwd: remoteDir === '~' ? '' : remoteDir,
+          resumeSessionId: conversationId,
+          modelSlug,
+          permissions,
+        }));
+        lines = child.stdout;
       } else {
         const env: Record<string, string> = { ...(process.env as Record<string, string>), ...(policy?.env || {}) };
-        console.log(`[Antigravity Service] Spawning: ${localBinary} ${agyArgs.join(' ')} <stdin:${effectiveMessage.length} chars> in ${workDir}`);
-        child = spawn(localBinary, agyArgs, {
+        console.log(`[Antigravity Service] Spawning ACP: ${localBinary} ${acpArgs.join(' ')} model=${modelSlug || 'default'} resume=${conversationId || 'none'} <prompt:${effectiveMessage.length} chars> in ${workDir}`);
+        const agy = spawn(localBinary, acpArgs, {
           env,
           cwd: workDir,
           signal: abortController.signal,
           detached: process.platform !== 'win32',
           stdio: ['pipe', 'pipe', 'pipe'],
         });
+        child = agy;
+        const out = new PassThrough();
+        lines = out;
+        let ended = false;
+        const endOut = () => { if (!ended) { ended = true; out.end(); } };
+        const driver = createLocalAcpDriver({
+          config: { prompt: effectiveMessage, cwd: workDir, resumeSessionId: conversationId, modelSlug, permissions },
+          writeToAgy: (line) => { try { agy.stdin?.write(line); } catch { /* agy gone */ } },
+          emit: (obj) => { if (!ended) out.write(`${JSON.stringify(obj)}\n`); },
+          log: (text) => console.log(`[Antigravity Service] ${String(text).trim()}`),
+          finish: () => {
+            endOut();
+            try { agy.stdin?.end(); } catch { /* ignore */ }
+            setTimeout(() => { if (agy.exitCode === null) this.killProcess(agy, false); }, 5000).unref();
+          },
+        });
+        readline.createInterface({ input: agy.stdout! }).on('line', (l) => driver.onAgyLine(l));
+        agy.stderr?.on('data', (data: Buffer) => {
+          const text = data.toString();
+          stderrOutput = (stderrOutput + text).slice(-8000);
+          if (!authRequired && isAgyAuthRequiredOutput(text)) {
+            authRequired = true;
+            console.warn('[Antigravity Service] agy needs Google sign-in; stopping turn');
+            this.killProcess(agy, false);
+          }
+        });
+        agy.once('exit', (code, signal) => { driver.onAgyExit(code, signal); endOut(); });
+        agy.once('error', () => endOut());
+        steer = (text) => !turnOver && driver.steer(text);
+        driver.start();
       }
     } catch (err) {
       yield { type: 'error', error: `Failed to start Antigravity CLI: ${err instanceof Error ? err.message : String(err)}` };
@@ -312,62 +395,40 @@ class AntigravityService {
       if (error.code !== 'ABORT_ERR') console.warn('[Antigravity Service] Process error:', error);
       processError = error;
     });
-    this.activeProcesses.set(sessionId, { process: child, remote: Boolean(sshConfig) });
+    this.activeProcesses.set(sessionId, { process: child, remote: Boolean(sshConfig), steer });
 
     const exitPromise = waitForProcessEnd(child);
 
-    // agy blocks for up to 60s on an interactive OAuth prompt when it is not
-    // signed in. Detect that on stderr and stop immediately with a clear hint.
-    let stderrOutput = '';
-    let authRequired = false;
-    const localStderr = 'stderr' in child ? child.stderr : null;
-    if (localStderr) {
-      localStderr.on('data', (data: Buffer) => {
-        const text = data.toString();
-        stderrOutput = (stderrOutput + text).slice(-8000);
-        if (!authRequired && isAgyAuthRequiredOutput(text)) {
-          authRequired = true;
-          console.warn('[Antigravity Service] agy needs Google sign-in; stopping turn');
-          this.killProcess(child, Boolean(sshConfig));
-        }
-      });
-    }
-
-    try {
-      child.stdin?.end(buildAgyStdinMessage(effectiveMessage));
-    } catch (err) {
-      console.warn('[Antigravity Service] Failed to write prompt to stdin:', err);
-    }
-
-    if (!child.stdout) {
+    if (!lines) {
       this.activeProcesses.delete(sessionId);
       yield { type: 'error', error: 'Antigravity process has no stdout' };
       return;
     }
 
-    const rl = readline.createInterface({ input: child.stdout });
+    const rl = readline.createInterface({ input: lines });
     let eventCount = 0;
     let lastDiagnostic = '';
     try {
       for await (const line of rl) {
         if (!line.trim()) continue;
-        let parsed: AgyStreamLine;
+        let parsed: unknown;
         try {
-          parsed = JSON.parse(line) as AgyStreamLine;
+          parsed = JSON.parse(line);
         } catch {
           lastDiagnostic = line.trim();
+          stderrOutput = (stderrOutput + line + '\n').slice(-8000);
           continue;
         }
         eventCount += 1;
         for (const event of translator.translate(parsed)) {
-          if (translator.conversationId) this.rememberConversationId(sessionId, translator.conversationId);
+          if (translator.sessionId) this.rememberConversationId(sessionId, translator.sessionId);
           if (event.type === 'error' && (authRequired || isAgyAuthRequiredOutput(event.error))) {
             yield { type: 'error', error: AUTH_HINT, terminalFailure: true };
             return;
           }
           if (event.type === 'error') {
-            console.warn(`[Antigravity Service] agy reported an error: ${event.error}`);
-            yield { ...this.toStreamEvent(event), terminalFailure: true };
+            console.warn(`[Antigravity Service] agy ACP error (${event.stage || 'turn'}): ${event.error}`);
+            yield { type: 'error', error: event.error, terminalFailure: true };
             return;
           }
           yield this.toStreamEvent(event);
@@ -375,36 +436,37 @@ class AntigravityService {
         }
       }
     } finally {
+      turnOver = true;
       rl.close();
+      if (sshConfig) { try { child.stdin?.end(); } catch { /* ignore */ } }
       if (this.activeProcesses.get(sessionId)?.process === child) this.activeProcesses.delete(sessionId);
-      console.log(`[Antigravity Service] Stream ended. Events: ${eventCount}, conversation: ${translator.conversationId || 'none'}`);
+      console.log(`[Antigravity Service] Stream ended. Events: ${eventCount}, session: ${translator.sessionId || 'none'}`);
     }
 
     const exitCode = await exitPromise;
-    if (authRequired) {
+    if (authRequired || isAgyAuthRequiredOutput(stderrOutput)) {
       yield { type: 'error', error: AUTH_HINT, terminalFailure: true };
       return;
     }
     if (!translator.isFinished) {
       const stderrTail = stderrOutput.split('\n').map((l) => l.trim()).filter(Boolean).pop();
-      if (eventCount === 0 || (exitCode !== null && exitCode !== 0)) {
-        const startError = processError as Error | null;
-        yield {
-          type: 'error',
-          error: stderrTail || lastDiagnostic
-            || (startError && eventCount === 0 ? `Antigravity could not start: ${startError.message}` : '')
-            || `Antigravity exited before finishing the turn (exit code ${exitCode ?? 'unknown'}).`,
-          // A known exit code means agy is gone; unknown (transport drop) may still be running remotely.
-          // A process that never started has nothing left to recover.
-          terminalFailure: (exitCode !== null && exitCode !== undefined) || Boolean(startError && eventCount === 0),
-        };
-        return;
-      }
+      const startError = processError as Error | null;
+      yield {
+        type: 'error',
+        error: stderrTail || lastDiagnostic
+          || (startError && eventCount === 0 ? `Antigravity could not start: ${startError.message}` : '')
+          || `Antigravity exited before finishing the turn (exit code ${exitCode ?? 'unknown'}).`,
+        // A known exit code means agy is gone; unknown (transport drop) may still be running remotely.
+        // A process that never started has nothing left to recover.
+        terminalFailure: (exitCode !== null && exitCode !== undefined) || Boolean(startError && eventCount === 0),
+      };
+      return;
     }
     yield this.toStreamEvent({ type: 'message_complete', content: translator.assistantText });
   }
 
-  private toStreamEvent(event: ReturnType<AgyStreamTranslator['translate']>[number]): AntigravityStreamEvent {
+  private toStreamEvent(event: AcpTranslatedEvent): AntigravityStreamEvent {
+    if (event.type === 'error') return { type: 'error', error: event.error };
     if (event.type !== 'message_complete') return event;
     return {
       type: 'message_complete',
@@ -419,30 +481,29 @@ class AntigravityService {
     };
   }
 
-  /** Replay an agy stream-json log from a detached SSH turn (reattach after disconnect). */
+  /** Replay an ACP driver log from a detached SSH turn (reattach after disconnect). */
   async *replayDetachedAsChat(
     sessionId: string,
     detachedProcess: SpawnedProcess,
     model?: string,
   ): AsyncGenerator<AntigravityStreamEvent> {
-    const translator = new AgyStreamTranslator(antigravitySlugFromModel(model) || 'antigravity');
+    const translator = new AcpStreamTranslator(antigravitySlugFromModel(model) || 'antigravity');
     const rl = readline.createInterface({ input: detachedProcess.stdout });
     let eventCount = 0;
     let lastDiagnostic = '';
     try {
       for await (const line of rl) {
         if (!line.trim()) continue;
-        let parsed: AgyStreamLine;
+        let parsed: unknown;
         try {
-          parsed = JSON.parse(line) as AgyStreamLine;
+          parsed = JSON.parse(line);
         } catch {
           lastDiagnostic = line.trim();
           continue;
         }
         eventCount += 1;
         for (const event of translator.translate(parsed)) {
-          if (event.type === 'system') continue;
-          if (translator.conversationId) this.rememberConversationId(sessionId, translator.conversationId);
+          if (translator.sessionId) this.rememberConversationId(sessionId, translator.sessionId);
           yield this.toStreamEvent(event);
           if (event.type === 'message_complete' || event.type === 'error') return;
         }
@@ -452,6 +513,10 @@ class AntigravityService {
     }
     if (eventCount === 0 && lastDiagnostic) {
       yield { type: 'error', error: lastDiagnostic };
+      return;
+    }
+    if (!translator.isFinished) {
+      yield { type: 'error', error: lastDiagnostic || 'Antigravity stopped before finishing the turn.', terminalFailure: true };
       return;
     }
     yield this.toStreamEvent({ type: 'message_complete', content: translator.assistantText });
@@ -464,6 +529,23 @@ class AntigravityService {
     } catch {
       // best-effort
     }
+  }
+
+  /** True while a turn is running whose ACP driver accepts steers. */
+  canSteer(sessionId: string): boolean {
+    return Boolean(this.activeProcesses.get(sessionId)?.steer);
+  }
+
+  /**
+   * Steer the running turn: agy ends the prompt in flight at its next step
+   * boundary and continues the same conversation with this message.
+   */
+  async steer(sessionId: string, message: string): Promise<boolean> {
+    const active = this.activeProcesses.get(sessionId);
+    if (!active?.steer || !message.trim()) return false;
+    const ok = active.steer(message);
+    console.log(`[Antigravity Service] Steer ${ok ? 'sent' : 'refused'} for ${sessionId.substring(0, 8)} (${message.length} chars)`);
+    return ok;
   }
 
   cancel(sessionId: string): void {
