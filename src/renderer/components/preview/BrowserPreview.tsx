@@ -1825,10 +1825,7 @@ ${data.textContent ? `**Text Content:** "${data.textContent.slice(0, 100)}${data
           getWebContentsId={getRegisteredWebContentsId}
           shortcutSignal={onePasswordShortcutSignal}
         />
-        <ArcImportMenu
-          partitionId={partitionId || session.id}
-          onImported={() => webviewRef.current?.reloadIgnoringCache()}
-        />
+        <ArcImportMenu onImported={() => webviewRef.current?.reloadIgnoringCache()} />
         <button
           onClick={() => setInspectorActive(!isInspectorActive)}
           className={`flex-shrink-0 w-7 h-7 flex items-center justify-center transition-colors ${

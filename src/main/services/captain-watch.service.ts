@@ -1,6 +1,9 @@
 /**
- * Captain crew watch: wakes a project's Captain when chats in its crew change
- * state, instead of the Captain only acting when AJ messages it.
+ * Captain crew watch: wakes a Captain when chats in its crew change state,
+ * instead of the Captain only acting when AJ messages it.
+ *
+ * A chat reports to the mission Captain that started it; every other chat in
+ * the project reports to the project's own Captain (captainService.captainOfSession).
  *
  * Events (fed from claude.ipc / claude.service):
  *   - a turn ended (finished or errored), any harness, local or SSH;
@@ -10,8 +13,8 @@
  * Wake-ups are capped per Captain per hour (crew reports can bounce: the
  * Captain nudges a chat, the chat finishes, the Captain is woken again).
  *
- * Patrol: every 15 minutes Build also sweeps each watched project's chats and
- * PRs and turns state changes into the same events (PR checks failing, changes
+ * Patrol: every 15 minutes Build also sweeps each watching Captain's crew and
+ * its PRs and turns state changes into the same events (PR checks failing, changes
  * requested, conflicts, green and ready, merged; a chat gone quiet for 3h with
  * work unfinished). Only transitions fire, never the steady state, so a quiet
  * project costs nothing. The first sweep only records a baseline. A chat whose
@@ -27,6 +30,7 @@
  */
 import { randomUUID } from 'crypto';
 import type { Session } from '../../shared/types';
+import type { Project } from '../../shared/types/workspace';
 import {
   CAPTAIN_PATROL_INTERVAL_MS,
   CREW_UPDATE_DEBOUNCE_MS,
@@ -34,6 +38,7 @@ import {
   CREW_UPDATE_MAX_WAIT_MS,
   formatCrewUpdate,
   isCaptainSession,
+  isCrewCaptain,
   mergeCrewEvents,
   patrolEvents,
   type CrewEvent,
@@ -41,7 +46,6 @@ import {
   type CrewEventKind,
 } from '../../shared/utils/captain';
 import { harnessFromModel } from '../../shared/utils/message-recovery';
-import { isSessionArchived } from '../../shared/utils/session-archive';
 import { captainService } from './captain.service';
 import { localAgentBusTransport } from './agent-bus.service';
 import { workspaceRegistry } from './workspace-registry.service';
@@ -73,42 +77,61 @@ class CaptainWatchService {
     this.patrolTimer = setInterval(() => { void this.patrol(); }, CAPTAIN_PATROL_INTERVAL_MS);
   }
 
-  /** One sweep over every project that has a watching Captain. */
+  /** The Captains to patrol in a project: its own Captain, then its mission Captains. */
+  private watchingCaptains(project: Project): Session[] {
+    const captains: Session[] = [];
+    if (project.captainSessionId) {
+      const own = captainService.getSession(project.captainSessionId);
+      if (own && isCaptainSession(own) && !isCrewCaptain(own)) captains.push(own);
+    }
+    return [...captains, ...captainService.missionCaptains(project)];
+  }
+
+  /** One sweep over every watching Captain's crew. */
   async patrol(): Promise<void> {
     if (this.patrolRunning) return;
     this.patrolRunning = true;
     try {
+      const live = new Set<string>();
       for (const project of workspaceRegistry.snapshot().projects) {
-        if (project.hidden || !project.captainSessionId || project.captainWatchesCrew === false) continue;
+        if (project.hidden || project.captainWatchesCrew === false) continue;
         if (!mayDriveCaptain(project.id)) continue;
-        const captain = captainService.getSession(project.captainSessionId);
-        if (!captain || !isCaptainSession(captain) || isSessionArchived(captain)) continue;
-        try {
-          const rows = await captainService.summarize(project);
-          const previous = this.baselines.get(project.id);
-          const { events, next } = patrolEvents(previous || new Map(), rows);
-          this.baselines.set(project.id, next);
-          if (!previous || !events.length) continue;
-          const kept: typeof events = [];
-          for (const event of events) {
-            // A quiet chat whose last turn answered the Captain is waiting on the
-            // Captain or AJ, not stuck: the Captain already read that answer.
-            // Waking it again only produces another "what's blocking?" round trip.
-            if (event.kind === 'stalled' && await captainService.lastTurnAnswersCaptain(event.sessionId)) {
-              console.log(`[CaptainWatch] Patrol ${project.name}: ${event.sessionId.substring(0, 8)} quiet after answering the Captain; not waking`);
-              continue;
-            }
-            kept.push(event);
-          }
-          if (!kept.length) continue;
-          console.log(`[CaptainWatch] Patrol ${project.name}: ${kept.map((e) => `${e.sessionId.substring(0, 8)}=${e.kind}`).join(', ')}`);
-          for (const event of kept) this.note(event.sessionId, event.kind, event.detail);
-        } catch (error) {
-          console.warn(`[CaptainWatch] Patrol failed for ${project.name}:`, error instanceof Error ? error.message : error);
+        for (const captain of this.watchingCaptains(project)) {
+          live.add(captain.id);
+          await this.patrolCaptain(project, captain);
         }
       }
+      // Forget Captains that are gone, so a returning one starts from a fresh baseline.
+      for (const id of [...this.baselines.keys()]) if (!live.has(id)) this.baselines.delete(id);
     } finally {
       this.patrolRunning = false;
+    }
+  }
+
+  private async patrolCaptain(project: Project, captain: Session): Promise<void> {
+    const who = isCrewCaptain(captain) ? `${project.name} / ${captain.name}` : project.name;
+    try {
+      const rows = await captainService.summarize(project, { captain });
+      const previous = this.baselines.get(captain.id);
+      const { events, next } = patrolEvents(previous || new Map(), rows);
+      this.baselines.set(captain.id, next);
+      if (!previous || !events.length) return;
+      const kept: typeof events = [];
+      for (const event of events) {
+        // A quiet chat whose last turn answered the Captain is waiting on the
+        // Captain or AJ, not stuck: the Captain already read that answer.
+        // Waking it again only produces another "what's blocking?" round trip.
+        if (event.kind === 'stalled' && await captainService.lastTurnAnswersCaptain(event.sessionId)) {
+          console.log(`[CaptainWatch] Patrol ${who}: ${event.sessionId.substring(0, 8)} quiet after answering the Captain; not waking`);
+          continue;
+        }
+        kept.push(event);
+      }
+      if (!kept.length) return;
+      console.log(`[CaptainWatch] Patrol ${who}: ${kept.map((e) => `${e.sessionId.substring(0, 8)}=${e.kind}`).join(', ')}`);
+      for (const event of kept) this.note(event.sessionId, event.kind, event.detail);
+    } catch (error) {
+      console.warn(`[CaptainWatch] Patrol failed for ${who}:`, error instanceof Error ? error.message : error);
     }
   }
 
@@ -123,12 +146,12 @@ class CaptainWatchService {
   private note(sessionId: string, kind: CrewEventKind, detail?: string): void {
     try {
       const session = captainService.getSession(sessionId);
-      if (!session || isCaptainSession(session) || isSessionArchived(session)) return;
-      const project = captainService.projectOfSession(sessionId);
-      if (!project?.captainSessionId || project.captainWatchesCrew === false) return;
+      if (!session || isCaptainSession(session) || captainService.isArchived(session)) return;
+      // The mission Captain that started the chat, else the project's own Captain.
+      const owner = captainService.captainOfSession(sessionId);
+      if (!owner || owner.project.captainWatchesCrew === false) return;
+      const { captain, project } = owner;
       if (!mayDriveCaptain(project.id)) return;
-      const captain = captainService.getSession(project.captainSessionId);
-      if (!captain || !isCaptainSession(captain) || isSessionArchived(captain)) return;
       const captainId = captain.id;
 
       const now = Date.now();
@@ -170,9 +193,15 @@ class CaptainWatchService {
     this.batches.delete(captainId);
 
     const project = workspaceRegistry.getProject(batch.projectId);
-    if (!project || project.captainWatchesCrew === false || project.captainSessionId !== captainId) return;
+    if (!project || project.captainWatchesCrew === false) return;
+    const ctx = captainService.contextFor(captainId);
+    if (!ctx || ctx.project.id !== project.id) return;
+    // The project's Captain must still be the linked one; a mission Captain must still be in use.
+    if (ctx.scope === 'project' ? project.captainSessionId !== captainId : captainService.isArchived(ctx.captain)) return;
     if (!mayDriveCaptain(project.id)) return;
-    const events = mergeCrewEvents(batch.events);
+    // Chats that changed Captain while the batch waited (a mission Captain retired) are not this Captain's news.
+    const events = mergeCrewEvents(batch.events).filter((event) => captainService.captainOfSession(event.sessionId)?.captain.id === captainId);
+    if (!events.length) return;
     await Promise.all(events.map(async (event) => {
       event.lastReply = await captainService.lastAssistantText(event.sessionId).catch(() => undefined);
       if (event.kind === 'finished' || event.kind === 'errored') {
@@ -184,7 +213,7 @@ class CaptainWatchService {
     const id = `crew-${randomUUID()}`;
     try {
       const handoff = await localAgentBusTransport.deliver({ id, fromSessionId: captainId, toSessionId: captainId, text });
-      console.log(`[CaptainWatch] Woke Captain ${captainId.substring(0, 8)} (${project.name}) with ${events.length} crew event(s) via ${handoff.route}: ${events.map((e) => `${e.title.slice(0, 30)}=${e.kind}`).join(', ')}`);
+      console.log(`[CaptainWatch] Woke ${ctx.scope === 'crew' ? 'mission ' : ''}Captain ${captainId.substring(0, 8)} (${project.name}) with ${events.length} crew event(s) via ${handoff.route}: ${events.map((e) => `${e.title.slice(0, 30)}=${e.kind}`).join(', ')}`);
     } catch (error) {
       console.warn('[CaptainWatch] crew update delivery failed:', error);
     }

@@ -46,6 +46,9 @@ export interface LocalSessionInput {
   projectId?: string;
   model?: string;
   role?: 'captain';
+  captainScope?: 'crew';
+  /** The Captain that started this chat. */
+  captainSessionId?: string;
   /** Sidebar project label; defaults to the session name. */
   projectName?: string;
 }
@@ -63,6 +66,9 @@ export interface SshSessionInput {
   projectId?: string;
   model?: string;
   role?: 'captain';
+  captainScope?: 'crew';
+  /** The Captain that started this chat. */
+  captainSessionId?: string;
   /** Keep `name` even after a worktree script moves the working directory. */
   preserveName?: boolean;
   /** Workspace status hooks (not persisted). */
@@ -287,6 +293,8 @@ export async function createLocalSession(data: LocalSessionInput): Promise<Sessi
     ...(data.machineId ? { machineId: data.machineId } : {}),
     ...(data.projectId ? { projectId: data.projectId } : {}),
     ...(data.role ? { role: data.role } : {}),
+    ...(data.role && data.captainScope ? { captainScope: data.captainScope } : {}),
+    ...(data.captainSessionId ? { captainSessionId: data.captainSessionId } : {}),
   };
 
   // Save session
@@ -343,6 +351,8 @@ export async function createSshSession(data: SshSessionInput): Promise<Session> 
       ...(data.machineId ? { machineId: data.machineId } : {}),
       ...(data.projectId ? { projectId: data.projectId } : {}),
       ...(data.role ? { role: data.role } : {}),
+      ...(data.role && data.captainScope ? { captainScope: data.captainScope } : {}),
+      ...(data.captainSessionId ? { captainSessionId: data.captainSessionId } : {}),
     };
 
     const localResumeSource = data.resumeSessionId

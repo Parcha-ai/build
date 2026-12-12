@@ -10,6 +10,7 @@ import * as os from 'os';
 import * as path from 'path';
 import type { CookiesSetDetails, Session as ElectronSession } from 'electron';
 import type { ArcBrowserProfile, ArcCookieImportResult } from '../../shared/types';
+import { hostMatchesSuffixes, normalizeArcCursor } from '../../shared/utils/arc-sync';
 
 const ARC_SAFE_STORAGE_SERVICE = 'Arc Safe Storage';
 const CHROMIUM_EPOCH_OFFSET_SECONDS = 11_644_473_600n;
@@ -39,6 +40,24 @@ interface ArcCookieRow {
   hasExpires: number;
   sameSite: number;
   sourceScheme: number;
+}
+
+/** One cookie jar to fill. `hostSuffixes` limits it to those sites (and their subdomains). */
+export interface ArcImportTarget {
+  session: ElectronSession;
+  hostSuffixes?: string[];
+}
+
+export interface ArcMultiImportResult {
+  profileId: string;
+  profileName: string;
+  importedAt: string;
+  /** One entry per target, in the order given. */
+  results: Array<{ imported: number; skipped: number; failed: number }>;
+  /** Newest last_update_utc in Arc's cookie DB at the time of the import (decimal µs), when the DB has it. */
+  cursor?: string;
+  /** True when only cookies updated after `sinceUpdateUtc` were read. */
+  incremental: boolean;
 }
 
 interface CommandResult {
@@ -245,6 +264,23 @@ export class ArcBrowserImportService {
       .sort((left, right) => Number(right.isDefault) - Number(left.isDefault) || left.name.localeCompare(right.name));
   }
 
+  /**
+   * One profile by id, without counting cookies: a background sync runs often
+   * and must not start a sqlite3 process per Arc profile just to check a name.
+   */
+  private async findProfile(profileId: string): Promise<{ id: string; name: string } | null> {
+    if (profileId !== 'Default' && !/^Profile \d+$/.test(profileId)) return null;
+    const localState = await this.readLocalState();
+    const name = localState.profile?.info_cache?.[profileId]?.name?.trim() || profileId;
+    if (name === '__ARC_SYSTEM_PROFILE') return null;
+    try {
+      await fs.access(path.join(this.userDataPath, profileId, 'Cookies'));
+    } catch {
+      return null;
+    }
+    return { id: profileId, name };
+  }
+
   private async createCookieDatabaseSnapshot(sourcePath: string): Promise<{ path: string; cleanup: () => Promise<void> }> {
     const temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'build-arc-cookie-import-'));
     const snapshotPath = path.join(temporaryDirectory, 'Cookies');
@@ -263,12 +299,26 @@ export class ArcBrowserImportService {
     };
   }
 
-  private async readCookieRows(cookieDbPath: string): Promise<{ version: number; rows: ArcCookieRow[] }> {
+  /**
+   * Read cookie rows from a snapshot. With `sinceUpdateUtc` (and a DB that has
+   * last_update_utc, Chromium cookie DB v18+), only rows Arc wrote after that
+   * moment are read, which keeps a background sync small.
+   */
+  private async readCookieRows(
+    cookieDbPath: string,
+    sinceUpdateUtc?: string,
+  ): Promise<{ version: number; rows: ArcCookieRow[]; cursor?: string; incremental: boolean }> {
     const versionResult = await runFile(
       SQLITE_PATH,
       ['-readonly', cookieDbPath, "SELECT value FROM meta WHERE key = 'version';"],
     );
     const version = Number.parseInt(versionResult.stdout.trim(), 10) || 0;
+    const columns = await runFile(
+      SQLITE_PATH,
+      ['-readonly', cookieDbPath, "SELECT name FROM pragma_table_info('cookies');"],
+    );
+    const hasUpdateTime = columns.stdout.split('\n').some((name) => name.trim() === 'last_update_utc');
+    const since = hasUpdateTime ? normalizeArcCursor(sinceUpdateUtc) : undefined;
     const query = `
       SELECT
         host_key AS hostKey,
@@ -283,13 +333,21 @@ export class ArcBrowserImportService {
         has_expires AS hasExpires,
         samesite AS sameSite,
         source_scheme AS sourceScheme
-      FROM cookies;
+      FROM cookies${since ? ` WHERE last_update_utc > ${since}` : ''};
     `;
     const cookieResult = await runFile(SQLITE_PATH, ['-readonly', '-json', cookieDbPath, query], 30_000);
     const rows = cookieResult.stdout.trim()
       ? JSON.parse(cookieResult.stdout) as ArcCookieRow[]
       : [];
-    return { version, rows };
+    let cursor: string | undefined;
+    if (hasUpdateTime) {
+      const newest = await runFile(
+        SQLITE_PATH,
+        ['-readonly', cookieDbPath, 'SELECT CAST(MAX(last_update_utc) AS TEXT) FROM cookies;'],
+      );
+      cursor = normalizeArcCursor(newest.stdout.trim());
+    }
+    return { version, rows, cursor, incremental: !!since };
   }
 
   private async getSafeStoragePassword(): Promise<string> {
@@ -307,88 +365,111 @@ export class ArcBrowserImportService {
     }
   }
 
+  /** Arc's cookie key for this app run. Asking the Keychain once keeps a background sync from prompting again. */
+  private cookieKey: Buffer | undefined;
+
+  private async getCookieKey(): Promise<Buffer> {
+    if (!this.cookieKey) this.cookieKey = deriveArcCookieKey(await this.getSafeStoragePassword());
+    return this.cookieKey;
+  }
+
   /**
    * Copy an Arc profile's cookies into an Electron session. `hostSuffixes` limits the
    * copy to those sites (e.g. the Q panel only takes ChatGPT/OpenAI sign-in cookies).
    */
   async importCookies(profileId: string, targetSession: ElectronSession, options: { hostSuffixes?: string[] } = {}): Promise<ArcCookieImportResult> {
+    const result = await this.importCookiesInto(profileId, [{ session: targetSession, hostSuffixes: options.hostSuffixes }]);
+    return {
+      profileId: result.profileId,
+      profileName: result.profileName,
+      ...result.results[0],
+      importedAt: result.importedAt,
+    };
+  }
+
+  /**
+   * Copy an Arc profile's cookies into several cookie jars in one pass: Arc's
+   * database is read and decrypted once, then each jar gets the cookies for its
+   * sites. With `sinceUpdateUtc`, only cookies Arc changed after that moment.
+   */
+  async importCookiesInto(
+    profileId: string,
+    targets: ArcImportTarget[],
+    options: { sinceUpdateUtc?: string } = {},
+  ): Promise<ArcMultiImportResult> {
     this.assertSupported();
     if (!profileId || profileId.includes('/') || profileId.includes('\\') || profileId.includes('\0')) {
       throw new Error('Invalid Arc profile.');
     }
+    if (targets.length === 0) throw new Error('No browser to import into.');
 
-    const profile = (await this.listProfiles()).find((candidate) => candidate.id === profileId);
+    const profile = await this.findProfile(profileId);
     if (!profile) throw new Error('That Arc profile is no longer available.');
 
     const sourcePath = path.join(this.userDataPath, profile.id, 'Cookies');
     const snapshot = await this.createCookieDatabaseSnapshot(sourcePath);
-    let key: Buffer | undefined;
 
     try {
-      const { version, rows } = await this.readCookieRows(snapshot.path);
-      if (rows.some((row) => row.encryptedValueHex)) {
-        key = deriveArcCookieKey(await this.getSafeStoragePassword());
-      }
+      const { version, rows, cursor, incremental } = await this.readCookieRows(snapshot.path, options.sinceUpdateUtc);
+      const key = rows.some((row) => row.value === '' && row.encryptedValueHex)
+        ? await this.getCookieKey()
+        : undefined;
 
-      let imported = 0;
-      let skipped = 0;
-      let failed = 0;
+      const results = targets.map(() => ({ imported: 0, skipped: 0, failed: 0 }));
       const nowSeconds = Date.now() / 1000;
 
       // Keep the Electron cookie store responsive while importing a large Arc
       // profile rather than scheduling thousands of writes simultaneously.
       for (let start = 0; start < rows.length; start += 50) {
         const batch = rows.slice(start, start + 50);
-        const results = await Promise.all(batch.map(async (row): Promise<'imported' | 'skipped' | 'failed'> => {
+        await Promise.all(batch.map(async (row) => {
+          const wanted = targets.map((target) => hostMatchesSuffixes(row.hostKey, target.hostSuffixes));
+          const skipAll = () => { results.forEach((result) => { result.skipped += 1; }); };
+          if (!wanted.some(Boolean)) { skipAll(); return; }
+
           // Electron's cookie API cannot faithfully represent CHIPS partition
           // keys, so do not widen partitioned cookies into global cookies.
-          if (row.topFrameSiteKey) return 'skipped';
-          if (options.hostSuffixes?.length) {
-            const host = row.hostKey.replace(/^\./, '').toLowerCase();
-            if (!options.hostSuffixes.some((suffix) => host === suffix || host.endsWith(`.${suffix}`))) return 'skipped';
-          }
+          if (row.topFrameSiteKey) { skipAll(); return; }
 
           const expirationDate = row.hasExpires
             ? chromiumCookieTimeToUnixSeconds(row.expiresUtc)
             : undefined;
-          if (row.hasExpires && (!expirationDate || expirationDate <= nowSeconds)) return 'skipped';
+          if (row.hasExpires && (!expirationDate || expirationDate <= nowSeconds)) { skipAll(); return; }
 
           const value = row.value !== ''
             ? row.value
             : row.encryptedValueHex
               ? (key ? decryptArcCookieValue(row.encryptedValueHex, row.hostKey, version, key) : null)
               : '';
-          if (value === null) return 'skipped';
+          if (value === null) { skipAll(); return; }
 
           const details = cookieSetDetails(row, value);
-          if (!details) return 'skipped';
+          if (!details) { skipAll(); return; }
 
-          try {
-            await targetSession.cookies.set(details);
-            return 'imported';
-          } catch {
-            return 'failed';
-          }
+          await Promise.all(targets.map(async (target, index) => {
+            if (!wanted[index]) { results[index].skipped += 1; return; }
+            try {
+              await target.session.cookies.set(details);
+              results[index].imported += 1;
+            } catch {
+              results[index].failed += 1;
+            }
+          }));
         }));
-
-        for (const result of results) {
-          if (result === 'imported') imported += 1;
-          else if (result === 'skipped') skipped += 1;
-          else failed += 1;
-        }
       }
 
-      await targetSession.cookies.flushStore();
+      await Promise.all(targets.map((target, index) => (
+        results[index].imported > 0 ? target.session.cookies.flushStore() : undefined
+      )));
       return {
         profileId: profile.id,
         profileName: profile.name,
-        imported,
-        skipped,
-        failed,
         importedAt: new Date().toISOString(),
+        results,
+        cursor,
+        incremental,
       };
     } finally {
-      key?.fill(0);
       await snapshot.cleanup();
     }
   }

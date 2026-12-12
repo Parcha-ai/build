@@ -185,8 +185,15 @@ export interface Session {
   machineId?: string;
   /** Workspace Project id the chat was created in. */
   projectId?: string;
-  /** 'captain' = the project's coordinator chat; hidden from session lists and the Factory board. */
+  /** 'captain' = a coordinator chat; shown as a crown row with its crew nested under it, never as a task card. */
   role?: 'captain';
+  /**
+   * Captains only. 'crew' = a Captain AJ started for one mission: it runs only the
+   * agents it started. Absent = the project's own Captain, which follows the whole project.
+   */
+  captainScope?: 'crew';
+  /** The Captain that started this chat: the chat is part of that Captain's crew and nests under it. */
+  captainSessionId?: string;
   openclawConfig?: OpenClawConfig; // Present if this is an OpenClaw Gateway session
   agentrunConfig?: AgentRunSessionConfig; // Present when this chat's turns run on an AgentRun server
   managedJobId?: string; // Shared Job Room / managed-work identifier for this tab group
@@ -694,6 +701,31 @@ export interface ArcCookieImportResult {
   skipped: number;
   failed: number;
   importedAt: string;
+}
+
+/** Outcome of one Arc sync across every Build browser (see shared/utils/arc-sync.ts). */
+export interface ArcSyncResult extends ArcCookieImportResult {
+  /** How many Build browsers got cookies (chat browser, Q, Calendar). */
+  browsers: number;
+  /** True when only cookies changed in Arc since the last sync were copied. */
+  incremental: boolean;
+}
+
+/**
+ * The one Arc sync setting for the whole app. Sign-ins from the chosen Arc
+ * profile go into every Build browser, not one chat's. Never carries cookie values.
+ */
+export interface ArcSyncState {
+  /** The Arc profile Build follows (set by the first sync). */
+  profileId?: string;
+  profileName?: string;
+  /** Keep following Arc without being asked (on by default once a profile is chosen). */
+  auto: boolean;
+  syncing: boolean;
+  lastSyncAt?: string;
+  lastResult?: ArcSyncResult;
+  /** Why the last sync failed. An automatic sync stops retrying until a manual one works. */
+  lastError?: string;
 }
 
 /** 1Password CLI availability, as seen by the main process. Never carries secrets. */

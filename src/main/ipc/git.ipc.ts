@@ -4,7 +4,7 @@ import { IPC_CHANNELS } from '../../shared/constants/channels';
 import { GitService } from '../services/git.service';
 import { sshService } from '../services/ssh.service';
 import { getSessionStoreName } from '../store-names';
-import { dedupeSessionsByConversation, isStalePullRequestForSession } from '../../shared/utils/factory-columns';
+import { dedupeSessionsByConversation, isStalePullRequestForSession, withoutOwnTranscriptMirrors } from '../../shared/utils/factory-columns';
 import { isCaptainSession } from '../../shared/utils/captain';
 import type { BoardPullRequestResult, PullRequestStatus, PullRequestStatusResult, Session } from '../../shared/types';
 import { latestReferencedPullRequest, normalizeGitHubRepository, parsePullRequestStatus } from '../../shared/utils/pull-request-status';
@@ -136,10 +136,13 @@ function sharesCheckoutWithOtherChats(sessionId: string): boolean {
   const key = session ? checkoutKey(session) : null;
   if (!session || !key) return false;
   if (!checkoutCounts || Date.now() - checkoutCounts.at > 30_000) {
-    const all = [
-      ...Object.values((sessionStore.get('sessions') || {}) as Record<string, Session>),
-      ...Object.values((sessionStore.get('discoveredSessions') || {}) as Record<string, Session>),
-    ].filter((s) => s && s.id && !isCaptainSession(s) && !s.parentSessionId);
+    const owned = Object.values((sessionStore.get('sessions') || {}) as Record<string, Session>).filter((s) => s && s.id);
+    const discovered = Object.values((sessionStore.get('discoveredSessions') || {}) as Record<string, Session>).filter((s) => s && s.id);
+    // A chat's own transcript is also discovered on disk (under its SDK session id). That mirror
+    // is the chat itself, not a second chat in the folder: counting it took PR status away from
+    // every local chat, including each agent a Captain starts in its own worktree.
+    const mirrors = withoutOwnTranscriptMirrors(owned, discovered, (sessionStore.get('sdkSessionMappings') || {}) as Record<string, string>);
+    const all = [...owned, ...mirrors].filter((s) => !isCaptainSession(s) && !s.parentSessionId);
     const counts = new Map<string, number>();
     for (const s of dedupeSessionsByConversation(all)) {
       const k = checkoutKey(s);

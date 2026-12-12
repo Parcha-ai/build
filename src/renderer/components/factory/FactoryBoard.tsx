@@ -12,7 +12,7 @@ import {
   type FactoryColumnId,
 } from '../../utils/factory-columns';
 import FactoryCard from './FactoryCard';
-import { captainThreadsBySession, isCaptainSession } from '../../../shared/utils/captain';
+import { captainCrew, captainThreadsBySession, isCaptainSession } from '../../../shared/utils/captain';
 import { dedupeSessionsByConversation } from '../../../shared/utils/factory-columns';
 import { isSessionArchived } from '../../../shared/utils/session-archive';
 import { useCaptainStore } from '../../stores/captain.store';
@@ -47,13 +47,22 @@ function updatedMs(session: Session): number {
 interface FactoryBoardProps {
   /** Project view: show only this project's chats. */
   projectId?: string;
+  /** A mission Captain's view: show only the agents that Captain started (needs projectId). */
+  captainId?: string;
+  /** Project view: open a card's PR link inside the app instead of the system browser. */
+  onOpenLink?: (url: string) => void;
 }
 
-export default function FactoryBoard({ projectId }: FactoryBoardProps = {}) {
+export default function FactoryBoard({ projectId, captainId, onOpenLink }: FactoryBoardProps = {}) {
   const sessions = useSessionStore((s) => s.sessions);
   const workspaceSnapshot = useWorkspaceStore((s) => s.snapshot);
   const captainLog = useCaptainStore(useCallback((s) => (projectId ? s.logs[projectId] : undefined), [projectId]));
-  const captainThreads = useMemo(() => (captainLog ? captainThreadsBySession(captainLog) : null), [captainLog]);
+  const captainThreads = useMemo(() => {
+    if (!captainLog) return null;
+    // A mission Captain's board only shows that Captain's own messages on the cards.
+    const log = captainId ? captainLog.filter((e) => e.fromSessionId === captainId || e.toSessionId === captainId) : captainLog;
+    return captainThreadsBySession(log);
+  }, [captainLog, captainId]);
   const isStreamingMap = useSessionStore((s) => s.isStreaming);
   const activityMap = useSessionStore((s) => s.sessionActivity);
   const pendingPermission = useSessionStore((s) => s.pendingPermission);
@@ -72,8 +81,10 @@ export default function FactoryBoard({ projectId }: FactoryBoardProps = {}) {
   const projectSessionIds = useMemo(() => {
     if (!projectId) return null;
     const { projectOf } = mapSessionsToProjects(sessions, workspaceSnapshot);
-    return new Set(sessions.filter((s) => projectOf.get(s.id) === projectId).map((s) => s.id));
-  }, [projectId, sessions, workspaceSnapshot]);
+    const inProject = sessions.filter((s) => projectOf.get(s.id) === projectId);
+    const captain = captainId ? inProject.find((s) => s.id === captainId) : undefined;
+    return new Set((captain ? captainCrew(captain, inProject) : inProject).map((s) => s.id));
+  }, [projectId, captainId, sessions, workspaceSnapshot]);
 
   // Candidate sessions: every agent conversation except closed fork tabs and
   // project Captains (coordinators, not tasks).
@@ -158,7 +169,7 @@ export default function FactoryBoard({ projectId }: FactoryBoardProps = {}) {
   const withPr = candidates.filter((session) => prResults[session.id]?.pr).length;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-ink-0" data-factory-board data-factory-project={projectId || undefined}>
+    <div className="flex h-full min-h-0 flex-col bg-ink-0" data-factory-board data-factory-project={projectId || undefined} data-factory-captain={captainId || undefined}>
       {/* Toolbar */}
       <div className="flex h-[44px] flex-shrink-0 items-center gap-3 border-b border-line px-4">
         <div
@@ -242,6 +253,7 @@ export default function FactoryBoard({ projectId }: FactoryBoardProps = {}) {
                     captainThread={captainThreads?.get(entry.session.id)}
                     archived={filter === 'archived'}
                     onOpen={openSession}
+                    onOpenLink={onOpenLink}
                   />
                 ))}
               </div>
@@ -250,7 +262,9 @@ export default function FactoryBoard({ projectId }: FactoryBoardProps = {}) {
         })}
         {total === 0 && (
           <div className="flex flex-1 items-center justify-center text-[13px] text-fg-4">
-            {filter === 'active'
+            {captainId && filter !== 'archived'
+              ? 'No agents in this crew yet. Give the Captain a goal: each agent it starts shows here and nests under it in the sidebar.'
+              : filter === 'active'
               ? `No active agents${projectId ? ' in this project' : ''} in the last 7 days.`
               : filter === 'archived'
                 ? `Nothing archived${projectId ? ' in this project' : ''}. Chats idle for 30 days move here automatically.`

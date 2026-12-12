@@ -67,7 +67,10 @@ export interface Project {
   lastModel?: string;
   /** Codex "Local vs Worktree" run mode remembered per project. */
   runMode?: 'local' | 'worktree';
-  /** The project's Captain: one coordinator chat (Session.role === 'captain'), created lazily. */
+  /**
+   * The project's own Captain: one coordinator chat (Session.role === 'captain'), created lazily.
+   * A project can also hold mission Captains (Session.captainScope === 'crew'), started by hand.
+   */
   captainSessionId?: string;
   /** Model the Captain runs on (default DEFAULT_CAPTAIN_MODEL in shared/utils/captain.ts). */
   captainModel?: string;
@@ -130,8 +133,18 @@ export interface CreateChatInProjectOptions {
   runMode?: 'local' | 'worktree';
   /** Branch to base a worktree on (default: current branch). */
   baseBranch?: string;
-  /** Internal: create the project's Captain session (always runs in the project folder). */
+  /** Internal: create a Captain session (always runs in the project folder). */
   role?: 'captain';
+  /** Internal, with role 'captain': 'crew' = a mission Captain that runs only the agents it starts. */
+  captainScope?: 'crew';
+  /** Internal: the Captain starting this chat (the chat joins that Captain's crew). */
+  captainSessionId?: string;
+}
+
+/** Options for "Start a Captain" in a project (a mission Captain with its own nested crew). */
+export interface StartCaptainOptions {
+  name?: string;
+  model?: string;
 }
 
 /**
@@ -171,6 +184,7 @@ export const WORKSPACE_CHANNELS = {
   CHAT_PREPARE_WORKTREE: 'workspace:chat-prepare-worktree', // (sessionId, baseBranch?) => Session   (before the first turn only)
   // Captain (per-project coordinator chat)
   CAPTAIN_ENSURE: 'workspace:captain-ensure',         // (projectId) => Session   (creates lazily)
+  CAPTAIN_START: 'workspace:captain-start',           // (projectId, opts?: StartCaptainOptions) => Session   (a new mission Captain)
   CAPTAIN_DELIVER: 'workspace:captain-deliver',       // main → renderer event: AgentBusDelivery
   CAPTAIN_DELIVER_ACK: 'workspace:captain-deliver-ack', // (id, state: 'delivered' | 'queued' | 'failed', error?) => void
   CAPTAIN_MESSAGES_LIST: 'workspace:captain-messages-list', // (projectId) => AgentBusLogEntry[]

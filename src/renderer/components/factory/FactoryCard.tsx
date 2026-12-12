@@ -45,6 +45,8 @@ interface FactoryCardProps {
   /** Shown under the Archived filter: offers Unarchive instead of Archive. */
   archived?: boolean;
   onOpen: (sessionId: string) => void;
+  /** Open a web link (the PR) inside the app. Absent: links open in the system browser. */
+  onOpenLink?: (url: string) => void;
 }
 
 const CAPTAIN_TONE: Record<AgentBusLogEntry['state'], string> = {
@@ -181,7 +183,7 @@ function modelTag(model: string | undefined): string | null {
     .toUpperCase();
 }
 
-function PullRequestChip({ result }: { result: BoardPullRequestResult | undefined }) {
+function PullRequestChip({ result, onOpenLink }: { result: BoardPullRequestResult | undefined; onOpenLink?: (url: string) => void }) {
   if (!result) {
     return <span className="inline-flex items-center gap-1 text-[11px] text-fg-5"><Loader2 size={10} className="animate-spin" />PR</span>;
   }
@@ -204,9 +206,12 @@ function PullRequestChip({ result }: { result: BoardPullRequestResult | undefine
       className={`inline-flex h-[20px] items-center gap-1 rounded-sm px-1.5 text-[11px] font-medium hover:bg-white/[0.06] ${tone}`}
       style={{ boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.1)' }}
       title={`${pr.title} · open on GitHub`}
+      data-pr-link={pr.url}
       onClick={(event) => {
         event.stopPropagation();
-        void window.electronAPI.app.openExternal(pr.url);
+        // Captain mode opens the PR in the in-app browser beside the Captain; the Factory overview has no side panel.
+        if (onOpenLink) onOpenLink(pr.url);
+        else void window.electronAPI.app.openExternal(pr.url);
       }}
     >
       <Icon size={11} strokeWidth={2} />
@@ -240,7 +245,7 @@ function SignalRow({ result }: { result: BoardPullRequestResult | undefined }) {
   );
 }
 
-function FactoryCardImpl({ session, column, prResult, isStreaming, needsYou, needsYouLabel, captainThread, archived = false, onOpen }: FactoryCardProps) {
+function FactoryCardImpl({ session, column, prResult, isStreaming, needsYou, needsYouLabel, captainThread, archived = false, onOpen, onOpenLink }: FactoryCardProps) {
   const sessionId = session.id;
   const cardRef = useRef<HTMLDivElement>(null);
   const [isVisible, setIsVisible] = useState(false);
@@ -408,7 +413,7 @@ function FactoryCardImpl({ session, column, prResult, isStreaming, needsYou, nee
           </span>
         )}
         <div className="flex-1" />
-        <PullRequestChip result={prResult} />
+        <PullRequestChip result={prResult} onOpenLink={onOpenLink} />
       </div>
       <SignalRow result={prResult} />
 
