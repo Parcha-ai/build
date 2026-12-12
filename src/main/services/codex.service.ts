@@ -18,6 +18,8 @@ import * as os from 'os';
 import * as readline from 'readline';
 import type { Client, SFTPWrapper } from 'ssh2';
 import { sshService } from './ssh.service';
+import { extensionService } from './extension.service';
+import { formatSkillCatalog } from './skill-catalog';
 import type { SpawnedProcess } from './ssh.service';
 import type { Attachment, ChatMessage, SSHConfig } from '../../shared/types';
 import { terminateProcessTree } from '../utils/process-tree';
@@ -478,10 +480,26 @@ class CodexServiceImpl {
     return context;
   }
 
+  /** Claude-only skills Codex can't discover in .agents/skills or ~/.codex/skills. */
+  private async buildCodexSkillCatalog(sessionId: string, workingDir: string, sshConfig?: SSHConfig): Promise<string> {
+    try {
+      const skills = sshConfig
+        ? await sshService.scanRemoteSkills(sessionId, sshConfig, workingDir)
+        : await extensionService.scanSkills(workingDir);
+      return formatSkillCatalog(skills, 'codex');
+    } catch (error) {
+      console.warn('[Codex Service] Could not build skill catalog:', error);
+      return '';
+    }
+  }
+
   private async prependCodexInstructionContext(sessionId: string, prompt: string, workingDir: string, sshConfig?: SSHConfig): Promise<string> {
-    if (prompt.includes('<project_harness_context>')) return prompt;
-    const instructionContext = await this.buildCodexInstructionContext(sessionId, workingDir, sshConfig);
-    return instructionContext ? `${instructionContext}\n\n${prompt}` : prompt;
+    const [instructionContext, skillCatalog] = await Promise.all([
+      prompt.includes('<project_harness_context>') ? '' : this.buildCodexInstructionContext(sessionId, workingDir, sshConfig),
+      prompt.includes('<skill_catalog>') ? '' : this.buildCodexSkillCatalog(sessionId, workingDir, sshConfig),
+    ]);
+    const prefix = [skillCatalog, instructionContext].filter(Boolean).join('\n\n');
+    return prefix ? `${prefix}\n\n${prompt}` : prompt;
   }
 
   /**
@@ -1700,10 +1718,14 @@ class CodexServiceImpl {
       const shouldSeedDeveloperInstructions = !nativeThread.resumeThreadId
         || !this.hasSeededDeveloperInstructions(sessionId, nativeThread.resumeThreadId);
       if (shouldSeedDeveloperInstructions) {
-        const projectInstructions = await this.buildCodexInstructionContext(sessionId, workingDir, sshConfig);
+        const [projectInstructions, skillCatalog] = await Promise.all([
+          this.buildCodexInstructionContext(sessionId, workingDir, sshConfig),
+          this.buildCodexSkillCatalog(sessionId, workingDir, sshConfig),
+        ]);
         const developerInstructions = [
           nativeThread.developerInstructions,
           projectInstructions,
+          skillCatalog,
         ].filter((value): value is string => Boolean(value?.trim())).join('\n\n');
         preparedNativeThread = {
           ...nativeThread,

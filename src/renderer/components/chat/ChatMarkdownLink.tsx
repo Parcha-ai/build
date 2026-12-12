@@ -2,6 +2,7 @@ import React from 'react';
 import { bareUrlFromInlineCode, chatFilePathFromHref, classifyChatLink } from '../../../shared/utils/chat-links';
 import { useEditorStore } from '../../stores/editor.store';
 import { openLinkInAppBrowser } from '../../utils/open-link-in-browser';
+import { shortGithubLabel } from '../../../shared/utils/github-refs';
 
 interface ChatMarkdownLinkProps {
   href?: string;
@@ -18,6 +19,9 @@ export default function ChatMarkdownLink({ href = '', sessionId, children }: Cha
     : kind === 'local-artifact'
       ? `Open ${href}`
       : undefined;
+
+  // A raw GitHub URL as its own text reads better as owner/repo#12.
+  const shortLabel = linkText === href ? shortGithubLabel(href) : undefined;
 
   const activate = async (): Promise<void> => {
     if (kind === 'local-editor') {
@@ -46,10 +50,10 @@ export default function ChatMarkdownLink({ href = '', sessionId, children }: Cha
           console.error(`[Chat] Failed to open link ${href}:`, error);
         });
       }}
-      className={`${isLocal ? 'font-mono text-[0.92em]' : ''} text-accent-text hover:text-[#B5D3FF] underline decoration-[rgba(141,187,255,0.35)] underline-offset-2 hover:decoration-current cursor-pointer`}
-      title={title}
+      className={`${isLocal ? 'font-mono text-[0.92em]' : ''} [&_code]:!text-accent-text hover:[&_code]:!text-[#B5D3FF] hover:[&_code]:bg-[#262626] text-accent-text hover:text-[#B5D3FF] underline decoration-[rgba(141,187,255,0.35)] underline-offset-2 hover:decoration-current cursor-pointer`}
+      title={title ?? (shortLabel ? href : undefined)}
     >
-      {children}
+      {shortLabel ?? children}
     </a>
   );
 }

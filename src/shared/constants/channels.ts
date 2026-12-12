@@ -86,6 +86,8 @@ export const IPC_CHANNELS = {
   CLAUDE_STREAM_CHUNK: 'claude:stream-chunk',
   CLAUDE_THINKING_CHUNK: 'claude:thinking-chunk',
   CLAUDE_STREAM_END: 'claude:stream-end',
+  /** A steer split the running turn: finalized pre-steer output + the steer rows. */
+  CLAUDE_STREAM_SEGMENT: 'claude:stream-segment',
   CLAUDE_STREAM_ERROR: 'claude:stream-error',
   CLAUDE_TOOL_CALL: 'claude:tool-call',
   CLAUDE_TOOL_RESULT: 'claude:tool-result',

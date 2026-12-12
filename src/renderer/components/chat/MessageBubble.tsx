@@ -18,6 +18,7 @@ import type { ChatMessage, ToolCall } from '../../../shared/types';
 import { AGENT_COLORS } from '../../../shared/types';
 import { buildMissingToolCall, getMessageRenderArtifacts, getRenderedBlockText } from '../../../shared/utils/message-rendering';
 import { isTranscriptVisibleToolCall } from '../../../shared/utils/tool-call-transformer';
+import { linkifyGithubRefs } from '../../../shared/utils/github-refs';
 import ChatMarkdownLink, { bareUrlFromInlineCode, InlineCodeLink } from './ChatMarkdownLink';
 import { APP_NAME } from '../../../shared/constants/brand';
 
@@ -226,7 +227,7 @@ function TextContentBlock({
             },
           }}
         >
-          {content}
+          {linkifyGithubRefs(content)}
         </ReactMarkdown>
       </div>
     </div>
@@ -932,7 +933,7 @@ function MessageBubble({
                     },
                   }}
                 >
-                  {message.content}
+                  {linkifyGithubRefs(message.content)}
                 </ReactMarkdown>
                 </div>
               </div>

@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Brain, Loader2, ChevronRight, ChevronDown, Zap } from 'lucide-react';
-import { thinkingStreamTail } from '../../../shared/utils/thinking-line';
+import { thinkingMarqueeWindow } from '../../../shared/utils/thinking-line';
 import type { CompactionStatus } from '../../../shared/types';
 
 interface ThinkingBlockProps {
@@ -83,7 +83,9 @@ export default function ThinkingBlock({ content, isStreaming, isCompacting, comp
   const baseLabel = isCompacting ? 'Compacting' : isStreaming ? 'Thinking' : 'Thought';
   const label = hasGStack ? `[${gstackLabel}] ${baseLabel}` : baseLabel;
   const Icon = isCompacting ? Zap : Brain;
-  const liveLine = isStreaming ? thinkingStreamTail(content) : '';
+  // While reasoning streams (collapsed), the reasoning itself replaces the label.
+  const marquee = isStreaming && !isCompacting && !isExpanded ? thinkingMarqueeWindow(content) : null;
+  const showMarquee = Boolean(marquee?.text);
 
   return (
     <div className="text-[12.5px]">
@@ -109,8 +111,12 @@ export default function ThinkingBlock({ content, isStreaming, isCompacting, comp
           <Icon size={12} className="flex-shrink-0 text-fg-5" />
         )}
 
-        {/* Label */}
-        <span className={isLive ? 'text-shimmer font-medium' : ''} style={labelStyle}>{label}</span>
+        {/* Label, or the live reasoning marquee in its place */}
+        {showMarquee && marquee ? (
+          <ThinkingMarquee text={marquee.text} start={marquee.start} />
+        ) : (
+          <span className={isLive ? 'text-shimmer font-medium' : ''} style={labelStyle}>{label}</span>
+        )}
 
         {/* Compaction telemetry */}
         {isCompacting && isExpanded && compactionStatusLine && (
@@ -118,23 +124,10 @@ export default function ThinkingBlock({ content, isStreaming, isCompacting, comp
         )}
 
         {/* Loading spinner for active thinking/compacting */}
-        {isLive && (
+        {isLive && !showMarquee && (
           <Loader2 size={11} className="flex-shrink-0 animate-spin text-fg-5" />
         )}
 
-        {/* Live ticker: newest reasoning line, replaced as the next one arrives */}
-        {isStreaming && !isCompacting && !isExpanded && liveLine && (
-          <span
-            data-testid="thinking-live-line"
-            className="flex min-w-0 flex-1 justify-end overflow-hidden whitespace-nowrap text-fg-5"
-            style={{
-              maskImage: 'linear-gradient(to right, transparent, black 18%)',
-              WebkitMaskImage: 'linear-gradient(to right, transparent, black 18%)',
-            }}
-          >
-            <span className="flex-shrink-0">{liveLine}</span>
-          </span>
-        )}
       </button>
 
       {/* Expanded content - fixed height with scroll, won't push input down */}
@@ -155,5 +148,59 @@ export default function ThinkingBlock({ content, isStreaming, isCompacting, comp
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * One-line marquee of the streaming reasoning: newest text is pinned to the
+ * right edge and the line glides left as tokens arrive; older text fades out.
+ */
+function ThinkingMarquee({ text, start }: { text: string; start: number }) {
+  const boxRef = useRef<HTMLSpanElement>(null);
+  const lineRef = useRef<HTMLSpanElement>(null);
+  const lastStart = useRef(start);
+
+  const place = (animate: boolean) => {
+    const box = boxRef.current;
+    const line = lineRef.current;
+    if (!box || !line) return;
+    const shift = Math.max(0, line.scrollWidth - box.clientWidth);
+    line.style.transition = animate ? 'transform 700ms cubic-bezier(0.25, 0.1, 0.25, 1)' : 'none';
+    line.style.transform = `translateX(${-shift}px)`;
+  };
+
+  // New tokens: glide left. When the window jumps (older text dropped), re-pin instantly.
+  useLayoutEffect(() => {
+    place(lastStart.current === start);
+    lastStart.current = start;
+  }, [text, start]);
+
+  // Row width changes (panel resize): re-pin instantly. Ignore the observer's
+  // initial callback so it doesn't cancel the glide in flight.
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    let width = box.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (box.clientWidth === width) return;
+      width = box.clientWidth;
+      place(false);
+    });
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
+
+  return (
+    <span
+      ref={boxRef}
+      data-testid="thinking-live-line"
+      className="relative min-w-0 flex-1 overflow-hidden whitespace-nowrap"
+      style={{
+        maskImage: 'linear-gradient(to right, transparent, black 15%)',
+        WebkitMaskImage: 'linear-gradient(to right, transparent, black 15%)',
+      }}
+    >
+      <span ref={lineRef} className="text-shimmer inline-block will-change-transform">{text}</span>
+    </span>
   );
 }

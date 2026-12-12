@@ -5,6 +5,12 @@ import { skillDescription } from './skill-description';
 
 const EXTENSION_SCAN_DEBUG = process.env.GREP_DEBUG_EXTENSION_SCANS === '1';
 const EXTENSION_SCAN_CACHE_TTL_MS = 5 * 60 * 1000;
+/** User-level skill folders, highest precedence first: Claude, Agent Skills, Codex. */
+const USER_SKILL_DIRS = (): string[] => [
+  path.join(os.homedir(), '.claude', 'skills'),
+  path.join(os.homedir(), '.agents', 'skills'),
+  path.join(os.homedir(), '.codex', 'skills'),
+];
 
 function debugExtensionScan(...args: unknown[]): void {
   if (EXTENSION_SCAN_DEBUG) console.log(...args);
@@ -141,11 +147,14 @@ export class ExtensionService {
     return this.cachedScan('skills', projectPath, async () => {
     const skills: Skill[] = [];
 
-    const userSkillsDir = path.join(os.homedir(), '.claude', 'skills');
-    debugExtensionScan('[ExtensionService] Scanning user skills:', userSkillsDir);
-    const userSkills = await this.scanSkillsRec(userSkillsDir, 'user');
-    debugExtensionScan('[ExtensionService] Found user skills:', userSkills.length);
-    skills.push(...userSkills);
+    // Claude's user skills, then the Agent Skills and Codex user folders.
+    // Earlier folders win on a name clash (byName below keeps the first).
+    for (const userSkillsDir of USER_SKILL_DIRS()) {
+      debugExtensionScan('[ExtensionService] Scanning user skills:', userSkillsDir);
+      const userSkills = await this.scanSkillsRec(userSkillsDir, 'user');
+      debugExtensionScan('[ExtensionService] Found user skills:', userSkills.length);
+      skills.push(...userSkills);
+    }
 
     // Scan project root .claude directory.
     if (projectPath) {
@@ -212,6 +221,8 @@ export class ExtensionService {
       const entries = await fs.readdir(dir, { withFileTypes: true });
 
       for (const entry of entries) {
+        // Hidden folders hold harness internals (Codex's .system), not user skills.
+        if (entry.name.startsWith('.')) continue;
         // Handle both directories and symlinks to directories
         const isDir = entry.isDirectory();
         const isSymlink = entry.isSymbolicLink();

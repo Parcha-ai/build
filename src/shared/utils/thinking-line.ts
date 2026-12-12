@@ -33,3 +33,27 @@ export function thinkingStreamTail(content: string | undefined, maxChars = 240):
   const wordStart = tail.indexOf(' ');
   return (wordStart >= 0 && wordStart < 20 ? tail.slice(wordStart + 1) : tail).trimStart();
 }
+
+/**
+ * Reasoning flattened to one line for the live marquee. The window's start only
+ * moves in `step`-sized jumps, so the text stays prefix-stable while tokens
+ * stream in and the marquee can glide; `start` tells the view when it jumped.
+ */
+export function thinkingMarqueeWindow(
+  content: string | undefined,
+  keep = 1200,
+  step = 400,
+): { text: string; start: number } {
+  if (!content) return { text: '', start: 0 };
+  const flat = content
+    .split('\n')
+    .map((line) => line.replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6}|>)\s+/, '').trim())
+    .filter((line) => line && !/^[-*_]{3,}$/.test(line))
+    .join(' · ')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (flat.length <= keep) return { text: flat, start: 0 };
+  const start = Math.floor((flat.length - keep) / step) * step + step;
+  return { text: flat.slice(start), start };
+}

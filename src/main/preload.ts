@@ -307,6 +307,11 @@ const electronAPI = {
       ipcRenderer.on(IPC_CHANNELS.CLAUDE_STREAM_END, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.CLAUDE_STREAM_END, handler);
     },
+    onStreamSegment: (callback: (data: { sessionId: string; message: ChatMessage | null; steeredMessages: ChatMessage[] }) => void) => {
+      const handler = (_: IpcRendererEvent, data: { sessionId: string; message: ChatMessage | null; steeredMessages: ChatMessage[] }) => callback(data);
+      ipcRenderer.on(IPC_CHANNELS.CLAUDE_STREAM_SEGMENT, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.CLAUDE_STREAM_SEGMENT, handler);
+    },
     onStreamError: (callback: (data: { sessionId: string; error: string }) => void) => {
       const handler = (_: IpcRendererEvent, data: { sessionId: string; error: string }) => callback(data);
       ipcRenderer.on(IPC_CHANNELS.CLAUDE_STREAM_ERROR, handler);

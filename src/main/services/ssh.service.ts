@@ -4489,9 +4489,13 @@ for p in glob.iglob(os.path.join(root,'**','*.jsonl'),recursive=True):
     try {
       const client = await this.getConnection(sessionId, config);
 
-      // Scan user skills (~/.claude/skills/*/SKILL.md)
+      // Scan user skills: Claude's ~/.claude/skills, then the Agent Skills
+      // (~/.agents/skills) and Codex (~/.codex/skills) user folders. Earlier
+      // folders win on a name clash; hidden folders (Codex's .system) are skipped.
       const userSkillsScript = `
-        find -L "$HOME/.claude/skills" -maxdepth 3 -name "SKILL.md" -type f 2>/dev/null | head -500 | while read f; do
+        for d in "$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.codex/skills"; do
+          find -L "$d" -maxdepth 3 -name "SKILL.md" -type f ! -path "$d/.*" 2>/dev/null | sort | head -500
+        done | while read f; do
           echo "___FILE_START___"
           echo "$f"
           cat "$f"
@@ -4687,9 +4691,7 @@ find "$HOME/.claude/commands" -name "*.md" -type f 2>/dev/null | head -n 8 | whi
   emit_context_file "remote user command: $(basename "$f")" "$f"
 done
 
-find "$HOME/.claude/skills" -path "*/SKILL.md" -type f 2>/dev/null | head -n 18 | while IFS= read -r f; do
-  emit_context_file "remote user skill: $(basename "$(dirname "$f")")" "$f"
-done
+# User skills are listed by the <skill_catalog>, not inlined.
 `;
 
       const result = await this.execCommand(client, script);

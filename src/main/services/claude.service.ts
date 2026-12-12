@@ -47,6 +47,8 @@ import { stagehandService } from './stagehand.service';
 import { computerUseService } from './computer-use.service';
 import { documentService } from './document.service';
 import { sshService } from './ssh.service';
+import { extensionService } from './extension.service';
+import { formatSkillCatalog } from './skill-catalog';
 import type { RemoteCliCapabilities } from './ssh.service';
 import { memoryService, MemoryCategory } from './memory.service';
 import { qmdService } from './qmd.service';
@@ -1657,6 +1659,32 @@ Read or source that file if you need the actual values. Do not print secret valu
     }
   }
 
+  /**
+   * Index of the skills `harness` can't discover in its own folders (Codex
+   * skills for Claude, Claude skills for Codex, all of them for Antigravity
+   * and the rest). Uses the same cached scan as the slash menu.
+   */
+  private async buildSkillCatalogContext(
+    sessionId: string,
+    session: Session,
+    projectPath: string,
+    harness: Harness,
+  ): Promise<string> {
+    try {
+      const skills = session.sshConfig
+        ? await sshService.scanRemoteSkills(
+          sessionId,
+          session.sshConfig,
+          session.worktreePath || session.sshConfig.remoteWorkdir || projectPath,
+        )
+        : await extensionService.scanSkills(session.worktreePath || session.repoPath || projectPath);
+      return formatSkillCatalog(skills, harness);
+    } catch (error) {
+      console.warn(`[Claude Service] Could not build skill catalog for ${harness}:`, error);
+      return '';
+    }
+  }
+
   private async buildRemoteProjectInstructionContext(
     sessionId: string,
     session: Session,
@@ -2455,6 +2483,9 @@ ${planContent}
     const remoteProjectContext = options.includeProjectInstructionContext === false
       ? ''
       : await this.buildRemoteProjectInstructionContext(sessionId, session, projectPath, contextLimits);
+    const skillCatalogContext = options.includeProjectInstructionContext === false
+      ? ''
+      : await this.buildSkillCatalogContext(sessionId, session, projectPath, currentHarness);
     const handoffReferences = this.buildAutoBuildHandoffReferences(sessionId, session, projectPath);
     // CLI harnesses do not share Claude's system prompt. Embed the same
     // app-owned default in their unified handoff unless a native thread will
@@ -2472,7 +2503,7 @@ ${planContent}
       messages: mergedMessages,
       currentHarness: options.includeCurrentHarnessMessages ? undefined : currentHarness,
       projectPath,
-      additionalProjectContext: remoteProjectContext,
+      additionalProjectContext: [skillCatalogContext, remoteProjectContext].filter(Boolean).join('\n\n'),
       orchestrationContext: orchestrationAndPlanContext,
       continuityContext: pinnedBuildContinuityContext,
       handoffReferences,
@@ -8050,6 +8081,8 @@ Begin by creating the task structure now.
         } as SDKUserMessage
         : prompt;
       const persistentPromptInput = new ClaudePersistentInput(initialSdkInput);
+      // Claude Code finds .claude/skills itself; list the Codex/Agent Skills ones.
+      const skillCatalogPrompt = await this.buildSkillCatalogContext(sessionId, session, projectPath, 'claude');
 
       const messages = query({
         // Always use a persistent AsyncIterable. Passing a string makes the
@@ -8098,6 +8131,7 @@ Begin by creating the task structure now.
               ),
               captainService.systemPromptFor(session, captainHasTools),
               captainSnapshotFallback,
+              skillCatalogPrompt,
             ].filter(Boolean).join('\n\n'),
           },
           // Enable CLAUDE.md and Skills from both user (~/.claude/) and project (.claude/)

@@ -2504,6 +2504,27 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   updateToolCall: (sessionId, toolCallId, updates) => {
+    const live = get().currentToolCalls[sessionId] || [];
+    if (!live.some((tc) => tc.id === toolCallId)) {
+      // A steer may have finalized this tool's message mid-turn; its late
+      // result still belongs there.
+      const messages = get().messages[sessionId] || [];
+      for (let i = messages.length - 1; i >= Math.max(0, messages.length - 20); i -= 1) {
+        const owner = messages[i];
+        if (owner.role !== 'assistant' || !owner.toolCalls?.some((tc) => tc.id === toolCallId)) continue;
+        const updatedOwner: ChatMessage = {
+          ...owner,
+          toolCalls: owner.toolCalls.map((tc) => tc.id === toolCallId ? mergeToolCall(tc, updates) : tc),
+        };
+        set((state) => ({
+          messages: {
+            ...state.messages,
+            [sessionId]: (state.messages[sessionId] || []).map((m) => m.id === owner.id ? updatedOwner : m),
+          },
+        }));
+        return;
+      }
+    }
     set((state) => ({
       currentToolCalls: {
         ...state.currentToolCalls,
@@ -3586,6 +3607,58 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       updateThinkingContent(sessionId, content);
     });
 
+    // A steer (Codex / Antigravity) split the running turn. Main finalized the
+    // output streamed before it as its own message (and recorded it in the
+    // transcript); move it out of the live buffers into the timeline, then add
+    // the steer rows, so the live stream that follows renders below them.
+    const unsubSegment = window.electronAPI.claude.onStreamSegment(({ sessionId, message, steeredMessages }) => {
+      if (message) {
+        const segment = normalizeChatMessageTimestamp(message);
+        if (segment.harness && segment.harness !== 'claude') {
+          persistSupplementalMessage(sessionId, segment);
+        }
+        set((state) => {
+          const current = state.messages[sessionId] || [];
+          if (current.some((existing) => existing.id === segment.id)) return {};
+          // Follow-ups typed during the turn are echoed into the chat while they
+          // wait in the queue. The segment was produced before them.
+          const queuedIds = new Set((state.messageQueue[sessionId] || []).map((queued) => queued.id));
+          let insertAt = current.length;
+          while (insertAt > 0 && current[insertAt - 1].role === 'user' && queuedIds.has(current[insertAt - 1].id)) insertAt -= 1;
+          return {
+            messages: {
+              ...state.messages,
+              [sessionId]: [...current.slice(0, insertAt), segment, ...current.slice(insertAt)],
+            },
+          };
+        });
+        set((state) => ({
+          currentStreamContent: { ...state.currentStreamContent, [sessionId]: '' },
+          currentThinkingContent: { ...state.currentThinkingContent, [sessionId]: '' },
+          currentToolCalls: { ...state.currentToolCalls, [sessionId]: [] },
+          streamEvents: { ...state.streamEvents, [sessionId]: [] },
+        }));
+      }
+      if (steeredMessages?.length) {
+        // The steer was delivered now: place it (moving its queued echo, if
+        // any) after everything already in the timeline, with main's timestamp.
+        const steered = steeredMessages
+          .filter((m) => m.content?.trim())
+          .map((m) => normalizeChatMessageTimestamp(m));
+        const steeredIds = new Set(steered.map((m) => m.id));
+        set((state) => {
+          const current = state.messages[sessionId] || [];
+          const echoes = new Map(current.filter((m) => steeredIds.has(m.id)).map((m) => [m.id, m]));
+          const rest = current.filter((m) => !steeredIds.has(m.id));
+          const placed = steered.map((m) => {
+            const echo = echoes.get(m.id);
+            return echo ? { ...echo, timestamp: m.timestamp, harness: m.harness || echo.harness } : m;
+          });
+          return { messages: { ...state.messages, [sessionId]: [...rest, ...placed] } };
+        });
+      }
+    });
+
     const unsubToolCall = window.electronAPI.claude.onToolCall(({ sessionId, toolCall }) => {
 
       const tc = normalizeToolCall(toolCall as ToolCall);
@@ -4665,15 +4738,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     // Listen for queue:state-changed to keep the renderer in sync with the
     // main-process queue (source of truth).
     const unsubQueueStateChanged = window.electronAPI.claude.onQueueStateChanged((sessionId: string, state: any) => {
-      // Codex steering: rows that leave the queue mid-turn were delivered into the
-      // running turn (main records them in the transcript with the same ids).
-      // Show them now instead of waiting for the next transcript reload.
-      const before = get();
-      const incomingIds = new Set((Array.isArray(state.messages) ? state.messages : []).map((m: any) => m.id));
-      const streamModel = before.activeStreamModel[sessionId] || getSessionModel(before, sessionId) || '';
-      const steered = before.isStreaming[sessionId] && streamModel.startsWith('codex')
-        ? (before.messageQueue[sessionId] || []).filter((m) => !incomingIds.has(m.id) && !m.suppressUserMessage && m.message?.trim())
-        : [];
+      // Steered rows (Codex / Antigravity) reach the timeline via
+      // onStreamSegment, after the output that preceded them.
       set((s) => ({
         ...(() => {
           const incomingMessages = Array.isArray(state.messages) ? state.messages : [];
@@ -4702,21 +4768,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           })),
         },
       }));
-      if (steered.length) {
-        set((s) => {
-          const current = s.messages[sessionId] || [];
-          const known = new Set(current.map((m) => m.id));
-          const added = steered
-            .filter((m) => !known.has(m.id))
-            .map((m) => ({ id: m.id, role: 'user' as const, content: m.message, timestamp: new Date(), harness: 'codex' } as ChatMessage));
-          return added.length ? { messages: { ...s.messages, [sessionId]: [...current, ...added] } } : {};
-        });
-      }
     });
 
     return () => {
       unsubChunk();
       unsubThinking();
+      unsubSegment();
       unsubToolCall();
       unsubToolResult();
       unsubSystemInfo();

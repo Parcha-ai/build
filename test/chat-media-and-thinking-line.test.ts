@@ -28,3 +28,13 @@ assert.strictEqual(thinkingStreamTail('**Plan**\n\n- check timing\n- fix pacing'
 const tail = thinkingStreamTail(('word '.repeat(100)) + 'newest thought', 60);
 assert.ok(tail.endsWith('newest thought') && tail.length <= 60 && !tail.startsWith(' '));
 console.log('thinking stream tail: ok');
+
+// Marquee window: prefix-stable while streaming, start jumps in steps.
+import { thinkingMarqueeWindow } from '../src/shared/utils/thinking-line';
+assert.deepStrictEqual(thinkingMarqueeWindow('**Plan**\n- a'), { text: 'Plan · a', start: 0 });
+const w1 = thinkingMarqueeWindow('x'.repeat(1300), 1200, 400);
+const w2 = thinkingMarqueeWindow('x'.repeat(1350), 1200, 400);
+assert.strictEqual(w1.start, w2.start);
+assert.ok(w2.text.startsWith(w1.text));
+assert.ok(w1.text.length >= 800 && w1.text.length <= 1200);
+console.log('thinking marquee window: ok');

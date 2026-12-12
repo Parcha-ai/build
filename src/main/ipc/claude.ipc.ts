@@ -19,7 +19,13 @@ import {
   filterInternalPromptEchoes,
   type PersistedChatMessage,
 } from '../../shared/utils/message-recovery';
-import { buildCompletedStreamMessage } from '../../shared/utils/stream-finalization';
+import {
+  appendStreamSegmentCut,
+  buildCompletedStreamMessage,
+  buildStreamSegmentMessage,
+  emptyStreamSegmentCut,
+  stripSegmentedOutput,
+} from '../../shared/utils/stream-finalization';
 import { transcriptService, type TranscriptEntry } from '../services/transcript.service';
 import { codexService } from '../services/codex.service';
 import { captainWatch } from '../services/captain-watch.service';
@@ -50,6 +56,22 @@ const drainRemoteJobProgress = new Map<string, { jobDir: string; logBytes: numbe
 // Consecutive injection failures per session. After MAX_INJECTION_RETRIES the
 // drain falls back to sending the queued message as a new turn (old behavior).
 const drainInjectionFailures = new Map<string, number>();
+
+/**
+ * Steering (Codex, Antigravity) delivers a follow-up into the running turn.
+ * The live SEND_MESSAGE loop registers these hooks so the queue drain can
+ * close off the output streamed so far as its own assistant message before
+ * the steer's user row is recorded; otherwise the steer lands above output
+ * that was produced before it, both live and after a transcript reload.
+ */
+interface SteeredRow { id: string; text: string }
+interface ActiveStreamSegmenter {
+  /** Finalize the output streamed so far as its own message. Returns its timestamp. */
+  cut(): number | null;
+  /** Record steer rows (transcript + renderer) right after the last cut. */
+  recordSteered(rows: SteeredRow[], afterMs: number | null): void;
+}
+const activeStreamSegmenters = new Map<string, ActiveStreamSegmenter>();
 const MAX_INJECTION_RETRIES = 3;
 
 async function resolveCrossHarnessWorkflowMessage(
@@ -624,7 +646,13 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
       const turnLockOwner = Symbol('claude-ipc-send-message');
       const accumulatedToolCalls: ToolCall[] = [];
       const accumulatedContentBlocks: ContentBlock[] = [];
-      const transcriptSnapshot = createTranscriptSnapshotWriter(sessionId, model);
+      let transcriptSnapshot = createTranscriptSnapshotWriter(sessionId, model);
+      // Output already closed off as its own message by a steer (see
+      // activeStreamSegmenters). Harnesses report the whole turn at
+      // message_complete, so this is stripped from that final message.
+      let segmentCut = emptyStreamSegmentCut();
+      const segmentMessages = new Map<string, { message: ChatMessage; thinking: string }>();
+      const segmentIdByToolCallId = new Map<string, string>();
       const persistTranscriptSnapshot = (force = false, interrupted = false): void => {
         transcriptSnapshot.update({
           content: fullMessageContent,
@@ -659,6 +687,94 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
         if (accumulatedContentBlocks.some(block => block.type === 'tool_use' && block.toolCallId === toolCall.id)) return;
         accumulatedContentBlocks.push({ type: 'tool_use', toolCallId: toolCall.id, agentId: toolCall.agentId || agentId });
       };
+      // A late tool_use/tool_result for a tool that started before a steer
+      // belongs to that earlier segment, not to the post-steer message.
+      const updateSegmentToolCall = (toolCall: ToolCall | undefined): boolean => {
+        if (!toolCall?.id) return false;
+        const segmentId = segmentIdByToolCallId.get(toolCall.id);
+        const segment = segmentId ? segmentMessages.get(segmentId) : undefined;
+        if (!segment) return false;
+        const compactToolCall = slimToolCallForRenderer(toolCall) || toolCall;
+        const updated: ChatMessage = {
+          ...segment.message,
+          toolCalls: (segment.message.toolCalls || []).map((existing) => existing.id === compactToolCall.id
+            ? { ...existing, ...compactToolCall, input: Object.keys(compactToolCall.input || {}).length ? compactToolCall.input : existing.input }
+            : existing),
+        };
+        segment.message = updated;
+        writeAssistantToTranscript(sessionId, updated, {
+          accumulatedThinking: segment.thinking,
+          model,
+          resolvedModel: latestResolvedModel,
+        });
+        recordCompletedStreamMessage(sessionId, updated);
+        return true;
+      };
+      const streamSegmenter: ActiveStreamSegmenter = {
+        cut: () => {
+          batcher.flush();
+          const hasOutput = Boolean(
+            fullMessageContent.trim() || accumulatedToolCalls.length || accumulatedContentBlocks.length
+          );
+          if (!hasOutput) return null;
+          const draft = buildStreamSegmentMessage({
+            id: randomUUID(),
+            content: fullMessageContent,
+            toolCalls: accumulatedToolCalls,
+            contentBlocks: accumulatedContentBlocks,
+            model,
+            resolvedModel: latestResolvedModel,
+          });
+          const segment = transcriptSnapshot.finalize(draft, {
+            accumulatedThinking,
+            resolvedModel: latestResolvedModel,
+          });
+          recordCompletedStreamMessage(sessionId, segment);
+          segmentCut = appendStreamSegmentCut(segmentCut, {
+            content: fullMessageContent,
+            toolCalls: accumulatedToolCalls,
+            contentBlocks: accumulatedContentBlocks,
+          });
+          segmentMessages.set(segment.id, { message: segment, thinking: accumulatedThinking });
+          for (const toolCall of accumulatedToolCalls) segmentIdByToolCallId.set(toolCall.id, segment.id);
+          fullMessageContent = '';
+          accumulatedThinking = '';
+          accumulatedToolCalls.length = 0;
+          accumulatedContentBlocks.length = 0;
+          transcriptSnapshot = createTranscriptSnapshotWriter(sessionId, model);
+          sendToSender(IPC_CHANNELS.CLAUDE_STREAM_SEGMENT, {
+            sessionId,
+            message: slimMessageForRenderer(segment),
+            steeredMessages: [],
+          });
+          console.log(`[Claude IPC] Steer split the turn for ${sessionId.substring(0, 8)}: segment ${segment.id} (${(segment.content || '').length} chars, ${segment.toolCalls?.length || 0} tools)`);
+          const timestamp = segment.timestamp instanceof Date ? segment.timestamp.getTime() : Date.now();
+          return timestamp;
+        },
+        recordSteered: (rows, afterMs) => {
+          if (!rows.length) return;
+          const base = Math.max(Date.now(), (afterMs ?? 0) + 1);
+          const harness = harnessFromModel(latestResolvedModel || model);
+          const steeredMessages: ChatMessage[] = rows.map((row, index) => ({
+            id: row.id,
+            role: 'user',
+            content: row.text,
+            timestamp: new Date(base + index),
+            harness,
+          }));
+          for (const steered of steeredMessages) {
+            transcriptService.appendMessage(sessionId, {
+              id: steered.id,
+              role: 'user',
+              content: steered.content,
+              timestamp: (steered.timestamp as Date).toISOString(),
+              harness,
+            });
+          }
+          sendToSender(IPC_CHANNELS.CLAUDE_STREAM_SEGMENT, { sessionId, message: null, steeredMessages });
+        },
+      };
+      activeStreamSegmenters.set(sessionId, streamSegmenter);
       const notifyQueueStreamEnd = (allowRemoteActiveDrain: boolean): void => {
         if (notifiedQueueStreamEnd) return;
         notifiedQueueStreamEnd = true;
@@ -712,9 +828,11 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
                 break;
 
               case 'tool_use':
-                upsertAccumulatedToolCall(event.toolCall as ToolCall | undefined);
-                appendToolContentBlock(event.toolCall as ToolCall | undefined, event.agentId);
-                persistTranscriptSnapshot(true);
+                if (!updateSegmentToolCall(event.toolCall as ToolCall | undefined)) {
+                  upsertAccumulatedToolCall(event.toolCall as ToolCall | undefined);
+                  appendToolContentBlock(event.toolCall as ToolCall | undefined, event.agentId);
+                  persistTranscriptSnapshot(true);
+                }
                 sendToSender(IPC_CHANNELS.CLAUDE_TOOL_CALL, {
                   sessionId,
                   toolCall: slimToolCallForRenderer(event.toolCall as ToolCall | undefined),
@@ -723,10 +841,13 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
                 break;
 
               case 'tool_result':
-                // Update the accumulated tool call with result
-                upsertAccumulatedToolCall(event.toolCall as ToolCall | undefined);
-                appendToolContentBlock(event.toolCall as ToolCall | undefined, event.agentId);
-                persistTranscriptSnapshot(true);
+                // Update the accumulated tool call with result (or the earlier
+                // steer segment that owns it).
+                if (!updateSegmentToolCall(event.toolCall as ToolCall | undefined)) {
+                  upsertAccumulatedToolCall(event.toolCall as ToolCall | undefined);
+                  appendToolContentBlock(event.toolCall as ToolCall | undefined, event.agentId);
+                  persistTranscriptSnapshot(true);
+                }
                 sendToSender(IPC_CHANNELS.CLAUDE_TOOL_RESULT, {
                   sessionId,
                   toolCall: slimToolCallForRenderer(event.toolCall as ToolCall | undefined),
@@ -895,7 +1016,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
 
                 // Send STREAM_END (Stop hook handles Ralph Loop iteration)
                 const finalMessage = buildCompletedStreamMessage({
-                  message: event.message,
+                  message: stripSegmentedOutput(event.message, segmentCut),
                   content: fullMessageContent,
                   toolCalls: accumulatedToolCalls,
                   contentBlocks: accumulatedContentBlocks,
@@ -969,6 +1090,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
           }
           hadError = true;
         } finally {
+          if (activeStreamSegmenters.get(sessionId) === streamSegmenter) activeStreamSegmenters.delete(sessionId);
           claudeService.clearSessionRenderer(sessionId, senderContents);
           const completedSession = streamSession || await sessionService.getSession(sessionId).catch(() => null);
           let recoverableRemoteTurn = false;
@@ -1626,6 +1748,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
           // chat. Capture the queued rows now and record them once Codex accepts.
           const steeringCodex = codexService.canSteer(sessionId)
             || getAntigravityService().canSteer(sessionId);
+          const steerHarness = codexService.canSteer(sessionId) ? 'codex' : 'antigravity';
           const steerSourceIds = new Set(next.sourceIds?.length ? next.sourceIds : [next.id]);
           const steeredRows = steeringCodex
             ? messageQueueService.getState(sessionId).messages.filter((item) => steerSourceIds.has(item.id) && !item.suppressUserMessage)
@@ -1639,6 +1762,10 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
           );
           const injectElapsedMs = Date.now() - injectStartMs;
           console.log(`[Queue] Injection ${injected ? 'succeeded' : 'FAILED'} for ${sessionId} in ${injectElapsedMs}ms | sourceIds=${JSON.stringify(next.sourceIds)} queueLen=${messageQueueService.length(sessionId)}`);
+          // Close off what the running turn streamed before the steer as its own
+          // assistant message, so the steer row sits between the two halves.
+          const steerSegmenter = injected && steeringCodex ? activeStreamSegmenters.get(sessionId) : undefined;
+          const steerCutAt = steerSegmenter ? steerSegmenter.cut() : null;
           if (injected) {
             // streamInput can resolve exactly as the query completes (observed
             // resolving after a 7-minute wait in the same millisecond as
@@ -1658,14 +1785,19 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
               return;
             }
             drainInjectionFailures.delete(sessionId);
-            for (const row of steeredRows) {
-              transcriptService.appendMessage(sessionId, {
-                id: row.id,
-                role: 'user',
-                content: row.text,
-                timestamp: new Date().toISOString(),
-                harness: 'codex',
-              });
+            const liveSegmenter = activeStreamSegmenters.get(sessionId);
+            if (liveSegmenter) {
+              liveSegmenter.recordSteered(steeredRows.map((row) => ({ id: row.id, text: row.text })), steerCutAt);
+            } else {
+              for (const row of steeredRows) {
+                transcriptService.appendMessage(sessionId, {
+                  id: row.id,
+                  role: 'user',
+                  content: row.text,
+                  timestamp: new Date().toISOString(),
+                  harness: steerHarness,
+                });
+              }
             }
             if (steeredRows.length) console.log(`[Queue] Recorded ${steeredRows.length} steered message(s) in the transcript for ${sessionId.substring(0, 8)}`);
             const hasRemaining = messageQueueService.length(sessionId) > (next.sourceIds?.length || 1);

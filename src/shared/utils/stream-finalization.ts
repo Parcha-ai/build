@@ -135,3 +135,101 @@ export function buildCompletedStreamMessage({
 
   return withFallbackHarness(finalMessage, model, resolvedModel);
 }
+
+/**
+ * Output that was already finalized as its own assistant message because the
+ * user steered the running turn. Harnesses (Codex, Antigravity) still report
+ * the whole turn in `message_complete`, so this is what to subtract from it.
+ */
+export interface StreamSegmentCut {
+  /** Streamed text of every segment cut so far, concatenated in order. */
+  content: string;
+  /** Ids of tool calls that belong to an earlier segment. */
+  toolCallIds: string[];
+  /** Trimmed text blocks that belong to an earlier segment. */
+  textBlocks: string[];
+}
+
+export function emptyStreamSegmentCut(): StreamSegmentCut {
+  return { content: '', toolCallIds: [], textBlocks: [] };
+}
+
+export function appendStreamSegmentCut(cut: StreamSegmentCut, segment: {
+  content: string;
+  toolCalls?: ToolCall[];
+  contentBlocks?: ContentBlock[];
+}): StreamSegmentCut {
+  const textBlocks = (segment.contentBlocks || [])
+    .filter((block) => block.type === 'text' && block.text?.trim())
+    .map((block) => (block.text || '').trim());
+  return {
+    content: cut.content + segment.content,
+    toolCallIds: [...cut.toolCallIds, ...(segment.toolCalls || []).map((toolCall) => toolCall.id)],
+    textBlocks: [...cut.textBlocks, ...textBlocks],
+  };
+}
+
+function removeSegmentedContent(content: string, cutContent: string): string {
+  if (!content || !cutContent) return content;
+  if (content.startsWith(cutContent)) return content.slice(cutContent.length);
+  const trimmedCut = cutContent.trim();
+  if (!trimmedCut) return content;
+  const trimmedContent = content.trimStart();
+  if (trimmedContent.startsWith(trimmedCut)) return trimmedContent.slice(trimmedCut.length);
+  const index = content.indexOf(trimmedCut);
+  if (index >= 0) return content.slice(0, index) + content.slice(index + trimmedCut.length);
+  return content;
+}
+
+/**
+ * Remove output that already went out as an earlier steer segment from the
+ * harness's end-of-turn message, so the final assistant message only holds what
+ * was produced after the last steer.
+ */
+export function stripSegmentedOutput(message: ChatMessage | undefined, cut: StreamSegmentCut): ChatMessage | undefined {
+  if (!message) return message;
+  if (!cut.content && cut.toolCallIds.length === 0 && cut.textBlocks.length === 0) return message;
+  const cutToolIds = new Set(cut.toolCallIds);
+  const cutText = new Set(cut.textBlocks);
+  const toolCalls = message.toolCalls?.filter((toolCall) => !cutToolIds.has(toolCall.id));
+  const contentBlocks = message.contentBlocks?.filter((block) => block.type === 'tool_use'
+    ? !cutToolIds.has(block.toolCallId || '')
+    : !cutText.has((block.text || '').trim()));
+  return {
+    ...message,
+    content: removeSegmentedContent(message.content || '', cut.content),
+    toolCalls: toolCalls?.length ? toolCalls : undefined,
+    contentBlocks: contentBlocks?.length ? contentBlocks : undefined,
+  };
+}
+
+/**
+ * The output streamed before a steer, as its own assistant message. Unlike a
+ * completed turn it may legitimately be tools-only, so no fallback text.
+ */
+export function buildStreamSegmentMessage({
+  id,
+  content,
+  toolCalls = [],
+  contentBlocks = [],
+  model,
+  resolvedModel,
+  timestamp,
+}: {
+  id: string;
+  content: string;
+  toolCalls?: ToolCall[];
+  contentBlocks?: ContentBlock[];
+  model?: string | null;
+  resolvedModel?: string | null;
+  timestamp?: Date;
+}): ChatMessage {
+  return withFallbackHarness({
+    id,
+    role: 'assistant',
+    content: stripTransientStatusLines(content),
+    timestamp: timestamp || new Date(),
+    toolCalls: mergeToolCalls(toolCalls),
+    contentBlocks: stripTransientStatusBlocks(mergeContentBlocks(contentBlocks)),
+  }, model, resolvedModel);
+}

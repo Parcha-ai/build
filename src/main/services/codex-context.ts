@@ -442,11 +442,9 @@ export function buildProjectInstructionContext(projectPath?: string, options: Pr
     addUniqueContextFile(files, seen, readContextFile(filePath, `user command: ${relative}`, PROJECT_CONTEXT_FILE_MAX_CHARS));
   }
 
-  const userSkillsDir = path.join(userClaudeDir, 'skills');
-  for (const filePath of collectFilesByPredicate(userSkillsDir, (name) => name === 'SKILL.md', 12)) {
-    const skillName = path.basename(path.dirname(filePath));
-    addUniqueContextFile(files, seen, readContextFile(filePath, `user skill: ${skillName}`, SKILL_CONTEXT_FILE_MAX_CHARS));
-  }
+  // User skills are not inlined: the <skill_catalog> (skill-catalog.ts) lists
+  // every skill the harness can't discover natively, and the model opens the
+  // SKILL.md it needs.
 
   const userCodexDir = path.join(os.homedir(), '.codex');
   for (const name of ['AGENTS.md', 'AGENT.md', 'agent.md']) {
