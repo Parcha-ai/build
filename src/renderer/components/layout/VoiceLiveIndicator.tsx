@@ -1,6 +1,7 @@
 import React from 'react';
 import { Loader2, Mic } from 'lucide-react';
 import { useAudioStore } from '../../stores/audio.store';
+import { useUIStore } from '../../stores/ui.store';
 import { APP_VOICE_SESSION_ID } from '../../utils/voice-session-directory';
 import { voiceIndicatorState } from '../../utils/voice-indicator';
 
@@ -9,12 +10,14 @@ const BARS = [0.55, 1, 0.7, 0.9, 0.5];
 /**
  * App-wide "voice is on" pill for the top bar. Voice is a single app-level
  * session, so it keeps running when the user changes chats or opens a view with
- * no composer. This pill is visible on every main view until voice is turned off.
+ * no composer. Its home is the side nav (SidebarVoiceAgentRow); this pill only
+ * stands in while the sidebar is hidden, so "voice is on" is always visible.
  */
 export function VoiceLiveIndicator() {
   const voice = useAudioStore((state) => state.voiceModeStates[APP_VOICE_SESSION_ID]);
+  const sidebarOpen = useUIStore((state) => state.isSidebarOpen);
   const indicator = voiceIndicatorState(voice);
-  if (!indicator) return null;
+  if (!indicator || sidebarOpen) return null;
 
   const shortcut = /mac/i.test(navigator.platform) ? '⌘⇧Y' : 'Ctrl+Shift+Y';
   return (

@@ -7,6 +7,7 @@ import TaskList from '../tasks/TaskList';
 import NewSessionDialog from '../session/NewSessionDialog';
 import { LogOut, GripVertical, LayoutGrid, Users, BarChart3, SlidersHorizontal, SquarePen, Search, KanbanSquare, ListTodo } from 'lucide-react';
 import { useEditorStore } from '../../stores/editor.store';
+import { SidebarVoiceAgentRow } from './SidebarVoiceAgentRow';
 
 export default function Sidebar() {
   const { logout, user } = useAuthStore();
@@ -149,6 +150,7 @@ export default function Sidebar() {
               <span className="font-mono text-[11px] text-fg-5">${todayCost.toFixed(2)}</span>
             )}
           </button>
+          <SidebarVoiceAgentRow className={navRowClass(false)} />
         </div>
       </div>
 

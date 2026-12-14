@@ -122,7 +122,9 @@ class ArcSyncService {
           session: electronSession.fromPartition(target.partition),
           hostSuffixes: target.hostSuffixes,
         })),
-        { sinceUpdateUtc: since },
+        // A background pass never replaces a cookie Build already has live: that
+        // would swap a session out from under open pages (see keepLiveCookies).
+        { sinceUpdateUtc: since, keepLiveCookies: !manual },
       );
       // The chat browser takes every site, so its numbers describe the sync.
       const result: ArcSyncResult = {

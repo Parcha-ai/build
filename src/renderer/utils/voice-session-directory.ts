@@ -137,14 +137,35 @@ function topicAliasesForTab(state: VoiceDirectoryState, tabId: string): string[]
     .map((message) => excerpt(message.content, 500));
 }
 
-function scoreAliases(query: string, aliases: string[]): number {
+/** One spoken word matches a name word when it is that word or a clear stem of it. */
+function wordMatches(spoken: string, nameWords: string[]): boolean {
+  return nameWords.some((word) => word === spoken
+    || (spoken.length >= 4 && word.startsWith(spoken))
+    || (word.length >= 4 && spoken.startsWith(word)));
+}
+
+/**
+ * 4 exact, 3 prefix, 2 substring, 1 every word present. With `partial`, a name
+ * that shares at least half of the spoken words scores between 0.7 and 0.9 (more
+ * shared words, higher), so "direct agent import" still finds "Add direct agent
+ * run task option": people rarely remember a tab's exact title.
+ */
+function scoreAliases(query: string, aliases: string[], partial = false): number {
   query = normalizeDestinationQuery(query);
   const values = aliases.map(normalizeLookup).filter(Boolean);
   if (values.some((value) => value === query)) return 4;
   if (values.some((value) => value.startsWith(query) || query.startsWith(value))) return 3;
   if (values.some((value) => value.includes(query) || query.includes(value))) return 2;
   const words = query.split(' ').filter(Boolean);
-  return words.length > 1 && values.some((value) => words.every((word) => value.includes(word))) ? 1 : 0;
+  if (words.length > 1 && values.some((value) => words.every((word) => value.includes(word)))) return 1;
+  if (!partial || words.length < 2) return 0;
+  let best = 0;
+  for (const value of values) {
+    const nameWords = value.split(' ').filter(Boolean);
+    const shared = words.filter((word) => wordMatches(word, nameWords)).length / words.length;
+    best = Math.max(best, shared);
+  }
+  return best >= 0.5 ? 0.5 + best * 0.4 : 0;
 }
 
 /**
@@ -240,13 +261,14 @@ function rankedMatches<T>(
     updatedAtMs?: number;
     working?: boolean;
   }>,
+  options: { partial?: boolean } = {},
 ): Array<{ value: T; label: string; score: number; updatedAtMs: number; working: boolean }> {
   const query = normalizeDestinationQuery(queryValue);
   if (!query) return [];
   return entries
     .map((entry) => ({
       ...entry,
-      score: scoreAliases(query, entry.aliases),
+      score: scoreAliases(query, entry.aliases, options.partial),
       updatedAtMs: entry.updatedAtMs || 0,
       working: Boolean(entry.working),
     }))
@@ -308,14 +330,41 @@ export function resolveVoiceDestination(
       };
     }
     if (tabName?.trim()) {
-      if (!selectedGroup) {
-        return { match: null, candidates: groupMatches.slice(0, 5).map((entry) => entry.label) };
-      }
-      scopedGroups = [selectedGroup];
+      // Look in every sidebar session tied for the best name match: two
+      // sessions can share a name (e.g. two "M-root"s), and picking one of them
+      // hid the tab in the other. A session name that matches nothing narrows
+      // nothing; the tab is searched for everywhere.
+      const topScore = groupMatches[0]?.score || 0;
+      if (topScore > 0) scopedGroups = groupMatches.filter((entry) => entry.score === topScore).map((entry) => entry.value);
     }
   }
 
   const effectiveTabQuery = tabName?.trim() || sessionName.trim();
+  const scoped = resolveTabIn(state, scopedGroups, effectiveTabQuery, now);
+  // The tab may live under a different sidebar session than the one named.
+  if (!scoped.match && scopedGroups !== groups) {
+    const anywhere = resolveTabIn(state, groups, effectiveTabQuery, now);
+    if (anywhere.match) return anywhere;
+  }
+  if (scoped.candidates.length > 0) return scoped;
+  // Nothing resembled the request: offer the most recent tabs so the voice
+  // agent can retry with target_tab_id instead of guessing names.
+  const recent = scopedGroups
+    .flatMap((group) => group.tabs)
+    .sort((a, b) => asTime(b.updatedAt) - asTime(a.updatedAt))
+    .slice(0, 5)
+    .map((tab) => getVoiceTabLocation(tab.id, state, now))
+    .filter((location): location is VoiceTabLocation => Boolean(location))
+    .map(candidateLabel);
+  return { match: null, candidates: recent };
+}
+
+function resolveTabIn(
+  state: VoiceDirectoryState,
+  scopedGroups: VoiceSessionGroup[],
+  effectiveTabQuery: string,
+  now: number,
+): VoiceDestinationResolution {
   const tabEntries = scopedGroups.flatMap((group) => group.tabs.map((tab) => {
     const location = getVoiceTabLocation(tab.id, state, now)!;
     return {
@@ -326,7 +375,7 @@ export function resolveVoiceDestination(
       working: Boolean(state.isStreaming[tab.id]),
     };
   }));
-  const tabMatches = rankedMatches(effectiveTabQuery, tabEntries);
+  const tabMatches = rankedMatches(effectiveTabQuery, tabEntries, { partial: true });
   const structuralMatch = chooseMatch(tabMatches, effectiveTabQuery);
   if (structuralMatch) {
     return {

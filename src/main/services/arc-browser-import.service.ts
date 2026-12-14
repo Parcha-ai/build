@@ -206,6 +206,18 @@ export function cookieSetDetails(
   return details;
 }
 
+/** Chromium's host_key and Electron's cookie.domain agree: ".site" for domain cookies, "site" for host-only. */
+function cookieKey(domain: string, cookiePath: string, name: string): string {
+  return `${domain}\t${cookiePath}\t${name}`;
+}
+
+async function liveCookieKeys(target: ElectronSession, nowSeconds: number): Promise<Set<string>> {
+  const existing = await target.cookies.get({}).catch(() => []);
+  return new Set(existing
+    .filter((cookie) => !cookie.expirationDate || cookie.expirationDate > nowSeconds)
+    .map((cookie) => cookieKey(cookie.domain || '', cookie.path || '/', cookie.name)));
+}
+
 export class ArcBrowserImportService {
   private readonly userDataPath: string;
 
@@ -407,7 +419,17 @@ export class ArcBrowserImportService {
   async importCookiesInto(
     profileId: string,
     targets: ArcImportTarget[],
-    options: { sinceUpdateUtc?: string } = {},
+    options: {
+      sinceUpdateUtc?: string;
+      /**
+       * Leave cookies the jar already holds (unexpired) as they are; only add
+       * missing or expired ones. Background syncs use this: replacing a live
+       * session cookie under an open page breaks it. GitHub keeps each
+       * browser's CSRF secret in `_gh_sess`, so copying Arc's over Build's made
+       * every merge/approve button on an open PR fail until a reload.
+       */
+      keepLiveCookies?: boolean;
+    } = {},
   ): Promise<ArcMultiImportResult> {
     this.assertSupported();
     if (!profileId || profileId.includes('/') || profileId.includes('\\') || profileId.includes('\0')) {
@@ -429,6 +451,9 @@ export class ArcBrowserImportService {
 
       const results = targets.map(() => ({ imported: 0, skipped: 0, failed: 0 }));
       const nowSeconds = Date.now() / 1000;
+      const liveKeys = options.keepLiveCookies
+        ? await Promise.all(targets.map((target) => liveCookieKeys(target.session, nowSeconds)))
+        : null;
 
       // Keep the Electron cookie store responsive while importing a large Arc
       // profile rather than scheduling thousands of writes simultaneously.
@@ -460,6 +485,7 @@ export class ArcBrowserImportService {
 
           await Promise.all(targets.map(async (target, index) => {
             if (!wanted[index]) { results[index].skipped += 1; return; }
+            if (liveKeys?.[index].has(cookieKey(row.hostKey, row.path.startsWith('/') ? row.path : '/', row.name))) { results[index].skipped += 1; return; }
             try {
               await target.session.cookies.set(details);
               results[index].imported += 1;

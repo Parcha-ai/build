@@ -84,10 +84,12 @@ if (process.platform === 'darwin') {
     execFileSync('/usr/bin/sqlite3', [db], { input: sql });
 
     type Jar = { names: string[]; flushed: number; session: ElectronSession };
-    const jar = (): Jar => {
+    type Held = { domain: string; path: string; name: string; expirationDate?: number };
+    const jar = (held: Held[] = []): Jar => {
       const state: Jar = { names: [], flushed: 0, session: undefined as unknown as ElectronSession };
       state.session = {
         cookies: {
+          get: async () => held,
           set: async (details: { name: string; url: string }) => { state.names.push(`${new URL(details.url).hostname}:${details.name}`); },
           flushStore: async () => { state.flushed += 1; },
         },
@@ -123,6 +125,21 @@ if (process.platform === 'darwin') {
       same(delta.jars[2].names, [], 'nothing new for Calendar');
       ok(delta.jars[2].flushed === 0, 'an untouched jar is not flushed');
       ok(second.incremental && second.cursor === NEW, 'the background sync is marked incremental and keeps the cursor');
+
+      // A background sync keeps cookies the jar already holds live: replacing
+      // GitHub's session under an open PR broke its merge buttons. Expired
+      // copies and missing cookies are still filled in.
+      const nowS = Math.floor(Date.now() / 1000);
+      const keeper = jar([
+        { domain: '.github.com', path: '/', name: 'logged_in', expirationDate: nowS + 3600 },
+        { domain: 'auth.openai.com', path: '/', name: 'oai-auth', expirationDate: nowS - 60 },
+      ]);
+      const kept = await service.importCookiesInto('Default', [{ session: keeper.session }], { sinceUpdateUtc: OLD, keepLiveCookies: true });
+      same(keeper.names, ['auth.openai.com:oai-auth'], 'a live cookie is kept; an expired copy is refreshed');
+      ok(kept.results[0].imported === 1 && kept.results[0].skipped >= 1, 'the kept cookie counts as skipped');
+      const manualOver = jar([{ domain: '.github.com', path: '/', name: 'logged_in' }]);
+      await service.importCookiesInto('Default', [{ session: manualOver.session }], { sinceUpdateUtc: OLD });
+      ok(manualOver.names.includes('github.com:logged_in'), 'without keepLiveCookies (manual) a live cookie is replaced');
 
       // Nothing new: nothing written anywhere.
       const quiet = targets();

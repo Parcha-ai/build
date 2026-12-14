@@ -16,6 +16,7 @@ import ConnectionBanner from './ConnectionBanner';
 import SecureInput from './SecureInput';
 import CompactionSwitchNotice from './CompactionSwitchNotice';
 import { VoiceComposerControl, type VoiceComposerControlHandle, type VoiceComposerRemoteState } from './VoiceComposerControl';
+import { DictationButton } from './DictationButton';
 import { AutoRouteBadge, formatHarnessModelLabel, inferHarnessFromModel } from './AutoRouteBadge';
 import { GSTACK_MODE_META } from '../../../shared/types';
 import { PARABLE_MODE_ID } from '../../../shared/config/parable';
@@ -473,6 +474,19 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   const historyDropdownRef = useRef<HTMLDivElement>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // Dictated text goes in at the caret (or the end), spaced from what is around it.
+  const insertDictation = useCallback((text: string) => {
+    const el = textareaRef.current;
+    setMessage((current) => {
+      const at = el && document.activeElement === el ? el.selectionStart ?? current.length : current.length;
+      const before = current.slice(0, at);
+      const after = current.slice(at);
+      const lead = before && !/\s$/.test(before) ? ' ' : '';
+      const tail = after && !/^\s/.test(after) ? ' ' : '';
+      return `${before}${lead}${text}${tail}${after}`;
+    });
+    requestAnimationFrame(() => el?.focus());
+  }, [setMessage]);
   const containerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dragCounterRef = useRef(0);
@@ -2737,6 +2751,11 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
               sessionId={sessionId}
               showRemoteButton={false}
               onRemoteStateChange={setRemoteVoiceStatus}
+            />
+            <DictationButton
+              sessionId={sessionId}
+              disabled={disabled}
+              onTranscript={insertDictation}
             />
 
             {/* Send and stop share one slot; stop wins while a turn is running. */}
