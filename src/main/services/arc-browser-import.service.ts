@@ -27,7 +27,7 @@ interface ArcLocalState {
   };
 }
 
-interface ArcCookieRow {
+export interface ArcCookieRow {
   hostKey: string;
   topFrameSiteKey: string;
   name: string;
@@ -153,9 +153,19 @@ export function chromiumCookieTimeToUnixSeconds(value: string): number | undefin
   }
 }
 
-function cookieSetDetails(
+/**
+ * Arc keeps session cookies (no expiry) across restarts, but Electron never
+ * writes them to disk, so a sign-in that rests on one vanished when Build
+ * quit and Arc had to be imported again. Imported session cookies get
+ * Chromium's longest cookie lifetime instead; the Arc sync refreshes them
+ * whenever Arc changes them.
+ */
+export const IMPORTED_SESSION_COOKIE_LIFETIME_SECONDS = 400 * 24 * 60 * 60;
+
+export function cookieSetDetails(
   row: ArcCookieRow,
   value: string,
+  nowSeconds = Date.now() / 1000,
 ): CookiesSetDetails | null {
   const host = row.hostKey.replace(/^\./, '').trim();
   if (!host || /[\s/]/.test(host)) return null;
@@ -189,6 +199,8 @@ function cookieSetDetails(
   if (row.hasExpires) {
     const expirationDate = chromiumCookieTimeToUnixSeconds(row.expiresUtc);
     if (expirationDate !== undefined) details.expirationDate = expirationDate;
+  } else {
+    details.expirationDate = Math.floor(nowSeconds) + IMPORTED_SESSION_COOKIE_LIFETIME_SECONDS;
   }
 
   return details;
