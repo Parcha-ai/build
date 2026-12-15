@@ -1,4 +1,5 @@
 // Must stay the first import: copies Build's stores before any module opens one.
+import { routeWebviewPopup } from './utils/webview-popup-routing';
 import './migrate-from-build';
 import { mergeLegacyBrowserPartitions } from './services/browser-partition-merge.service';
 import { app, BrowserWindow, ipcMain, protocol, session, net, Menu, shell, systemPreferences } from 'electron';
@@ -721,9 +722,14 @@ const createWindow = (): void => {
     });
 
     // Handle popups/new windows from within the webview
-    webviewContents.setWindowOpenHandler(({ url }) => {
-      console.log('[Main] Webview popup requested:', url);
-      if (url.includes('google.com') || url.includes('accounts.google') || url.includes('auth')) {
+    webviewContents.setWindowOpenHandler(({ url, disposition }) => {
+      console.log('[Main] Webview popup requested:', url, disposition);
+      const route = routeWebviewPopup(url, disposition);
+      if (route === 'external') {
+        void shell.openExternal(url);
+        return { action: 'deny' };
+      }
+      if (route === 'popup') {
         return {
           action: 'allow',
           overrideBrowserWindowOptions: {
@@ -940,9 +946,14 @@ function createNewWindow(): void {
       console.log('[Main] Webview finished loading:', webviewContents.getURL());
     });
 
-    webviewContents.setWindowOpenHandler(({ url }) => {
-      console.log('[Main] Webview popup requested:', url);
-      if (url.includes('google.com') || url.includes('accounts.google') || url.includes('auth')) {
+    webviewContents.setWindowOpenHandler(({ url, disposition }) => {
+      console.log('[Main] Webview popup requested:', url, disposition);
+      const route = routeWebviewPopup(url, disposition);
+      if (route === 'external') {
+        void shell.openExternal(url);
+        return { action: 'deny' };
+      }
+      if (route === 'popup') {
         return {
           action: 'allow',
           overrideBrowserWindowOptions: {
