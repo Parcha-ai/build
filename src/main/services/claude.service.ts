@@ -858,7 +858,8 @@ export class ClaudeService {
       { id: 'claude-haiku-4-5-20251001', name: 'Haiku 4.5', description: 'Previous generation Haiku (200K context)' },
       { id: ZAI_GLM_CLAUDE_MODEL_PICKER_ID, name: 'GLM 5.2 [1M] (Claude Code)', description: 'Z.AI GLM-5.2 via Claude Code Anthropic-compatible endpoint' },
       // Codex catalog (codex-cli 0.171). Sol is Codex's default; Astra is the flagship.
-      { id: 'codex:gpt-6.2-astra', name: 'GPT-6.2 Astra (Codex)', description: 'OpenAI flagship — most capable for complex coding and professional work ($8/$40)' },
+      { id: 'codex:gpt-6.3-astra', name: 'GPT-6.3 Astra (Codex)', description: 'OpenAI flagship — most capable and intuitive model ($8/$40)' },
+      { id: 'codex:gpt-6.2-astra', name: 'GPT-6.2 Astra (Codex)', description: 'Previous OpenAI flagship for complex coding and professional work ($8/$40)' },
       { id: 'codex:gpt-6.2-sol', name: 'GPT-6.2 Sol (Codex)', description: 'OpenAI go-to coding model — Codex default ($2/$10)' },
       { id: 'codex:gpt-6.1-terra', name: 'GPT-6.1 Terra (Codex)', description: 'OpenAI efficient — strong visual understanding and computer use ($1/$5)' },
       { id: 'codex:gpt-6-luna', name: 'GPT-6 Luna (Codex)', description: 'OpenAI fast and affordable — easier tasks ($0.10/$0.50)' },

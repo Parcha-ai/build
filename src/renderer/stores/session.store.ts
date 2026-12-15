@@ -678,6 +678,7 @@ const PREFERRED_CLAUDE_FALLBACK_MODELS = [
 const PREFERRED_CODEX_FALLBACK_MODELS = [
   'codex:gpt-6.2-sol',
   'codex:gpt-6.1-terra',
+  'codex:gpt-6.3-astra',
   'codex:gpt-6.2-astra',
   'codex:gpt-6-luna',
   'codex:gpt-6.1-sol',

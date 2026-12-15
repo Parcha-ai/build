@@ -29,6 +29,7 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   'claude-haiku-4-5': { input: 1, output: 5, cacheRead: 0.10, cacheWrite: 1.25 },
   'claude-haiku-3-5': { input: 0.80, output: 4, cacheRead: 0.08, cacheWrite: 1 },
   // OpenAI (Codex harness) — current catalog (codex-cli 0.171 models.json).
+  'gpt-6.3-astra': { input: 8, output: 40, cacheRead: 0.40, cacheWrite: 8 },
   'gpt-6.2-astra': { input: 8, output: 40, cacheRead: 0.80, cacheWrite: 8 },
   'gpt-6.2-sol': { input: 2, output: 10, cacheRead: 0.20, cacheWrite: 2 },
   'gpt-6.1-terra': { input: 1, output: 5, cacheRead: 0.10, cacheWrite: 1 },
