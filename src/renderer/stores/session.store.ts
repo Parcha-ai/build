@@ -2930,6 +2930,14 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     const draft = drafts.drafts[sessionId];
     const session = get().sessions.find((s) => s.id === sessionId);
     if (!draft?.worktree || !session || session.isWorktree) return true;
+    // A draft can outlive the moment the chat looked fresh (e.g. seeded before
+    // its history loaded after a restart). A chat that has started keeps its
+    // folder; never let a stale "New worktree" choice block the send.
+    const started = Boolean(session.lastActivityAt) || (get().messages[sessionId]?.length ?? 0) > 0;
+    if (started) {
+      drafts.clearDraft(sessionId);
+      return true;
+    }
     drafts.setPreparing(sessionId, true);
     drafts.setError(sessionId, undefined);
     try {
@@ -2941,6 +2949,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(error);
+      if (/already started/i.test(message)) {
+        // Main knows the chat has history the renderer had not loaded yet.
+        useChatDraftStore.getState().clearDraft(sessionId);
+        return true;
+      }
       useChatDraftStore.getState().setError(sessionId, `Could not create the worktree: ${message}`);
       return false;
     } finally {

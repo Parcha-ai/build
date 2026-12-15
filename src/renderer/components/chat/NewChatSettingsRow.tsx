@@ -27,6 +27,7 @@ export default function NewChatSettingsRow({ sessionId }: { sessionId: string })
   const error = useChatDraftStore((s) => s.errors[sessionId]);
   const setDraft = useChatDraftStore((s) => s.setDraft);
   const setError = useChatDraftStore((s) => s.setError);
+  const clearDraft = useChatDraftStore((s) => s.clearDraft);
   const moreRef = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<'closed' | 'settings' | 'branches'>('closed');
   const [branches, setBranches] = useState<ChatBranchList | null>(null);
@@ -58,6 +59,12 @@ export default function NewChatSettingsRow({ sessionId }: { sessionId: string })
       setDraft(sessionId, { worktree: project.runMode === 'worktree' });
     }
   }, [fresh, project, draft, session?.isWorktree, sessionId, setDraft]);
+
+  // Once the chat is no longer fresh (history loaded, first turn sent), a
+  // leftover draft would make the next send try to create a worktree.
+  useEffect(() => {
+    if (!fresh && draft) clearDraft(sessionId);
+  }, [fresh, draft, clearDraft, sessionId]);
 
   // Branch list, loaded when the settings menu first opens.
   useEffect(() => {
