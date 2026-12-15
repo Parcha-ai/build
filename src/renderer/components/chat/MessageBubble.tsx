@@ -254,7 +254,13 @@ function getHistoricalPreview(message: ChatMessage): string {
   const maxLength = HISTORICAL_PREVIEW_HEAD_CHARS + HISTORICAL_PREVIEW_TAIL_CHARS;
   if (text.length <= maxLength) return text;
 
-  return `${text.slice(0, HISTORICAL_PREVIEW_HEAD_CHARS).trimEnd()}\n...\n${text.slice(-HISTORICAL_PREVIEW_TAIL_CHARS).trimStart()}`;
+  // Close a code fence the cut leaves open, and drop a tail that starts
+  // inside one, so the preview renders as markdown rather than one code block.
+  let head = text.slice(0, HISTORICAL_PREVIEW_HEAD_CHARS).trimEnd();
+  if ((head.match(/^```/gm) || []).length % 2 === 1) head += '\n```';
+  let tail = text.slice(-HISTORICAL_PREVIEW_TAIL_CHARS).trimStart();
+  if ((tail.match(/^```/gm) || []).length % 2 === 1) tail = tail.slice(tail.indexOf('```') + 3).replace(/^[^\n]*\n?/, '').trimStart();
+  return `${head}\n\n…\n\n${tail}`;
 }
 
 function countHistoricalToolBlocks(message: ChatMessage, visibleToolCallCount: number): number {
@@ -273,20 +279,31 @@ function HistoricalAssistantSummary({
   preview,
   toolCount,
   onExpand,
+  sessionId,
+  messageId,
+  openFile,
 }: {
   preview: string;
   toolCount: number;
   onExpand: () => void;
+  sessionId?: string;
+  messageId: string;
+  openFile: (path: string, line?: number) => void;
 }) {
   return (
     <div className="space-y-2 border-l border-white/[0.07] py-1 pl-3">
       {preview ? (
-        <p
-          className="whitespace-pre-wrap text-[13px] leading-[1.6] text-fg-4 break-words"
-          style={{ overflowWrap: 'anywhere' }}
-        >
-          {preview}
-        </p>
+        // Same markdown renderer as live messages, so reloaded history keeps
+        // its links, code and lists; dimmed to read as history.
+        <div className="opacity-75">
+          <TextContentBlock
+            sessionId={sessionId}
+            content={preview}
+            messageId={messageId}
+            showSpeaker={false}
+            openFile={openFile}
+          />
+        </div>
       ) : (
         <p className="text-[13px] text-fg-4">
           Historical assistant response collapsed.
@@ -576,6 +593,9 @@ function MessageBubble({
                 preview={historicalPreview || toolOnlySummary}
                 toolCount={historicalToolCount}
                 onExpand={() => setShowHistoricalDetail(true)}
+                sessionId={sessionId}
+                messageId={message.id}
+                openFile={openFile}
               />
             ) : message.contentBlocks && message.contentBlocks.length > 0 ? (
               (() => {
