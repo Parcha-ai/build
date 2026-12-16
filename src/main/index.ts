@@ -648,7 +648,12 @@ const createWindow = (): void => {
     // extension service-worker preloads, so isolate + sandbox guest pages.
     webPreferences.contextIsolation = true;
     webPreferences.sandbox = true;
-    webPreferences.webSecurity = false; // Allow cross-origin requests in preview
+    // Real-browser security. With it off, Chromium drops the Origin header from
+    // a page's own POSTs, and sites that check Origin for CSRF reject them:
+    // GitHub's merge/auto-merge buttons failed with "Unable to read response
+    // from the server" (a 422). Guests load plain web content (no preload of
+    // their own); the inspector and screenshots go through the debugger.
+    webPreferences.webSecurity = true;
     webPreferences.partition = params.partition || 'persist:browser';
     webPreferences.enableWebSQL = false;
     webPreferences.experimentalFeatures = true;
@@ -737,7 +742,7 @@ const createWindow = (): void => {
               // Reuse the exact guest session so OAuth cookies land in the
               // originating Build session's profile.
               session: webviewContents.session,
-              webSecurity: false,
+              webSecurity: true, // popups (OAuth) must send Origin like a real browser
             }
           }
         };
@@ -891,7 +896,7 @@ function createNewWindow(): void {
     // See the main window handler: isolated + sandboxed for extension preloads.
     webPreferences.contextIsolation = true;
     webPreferences.sandbox = true;
-    webPreferences.webSecurity = false;
+    webPreferences.webSecurity = true; // see the main window handler
     webPreferences.partition = params.partition || 'persist:browser';
     webPreferences.enableWebSQL = false;
     webPreferences.experimentalFeatures = true;
@@ -959,7 +964,7 @@ function createNewWindow(): void {
           overrideBrowserWindowOptions: {
             webPreferences: {
               session: webviewContents.session,
-              webSecurity: false,
+              webSecurity: true, // popups (OAuth) must send Origin like a real browser
             }
           }
         };
