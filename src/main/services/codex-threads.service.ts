@@ -362,6 +362,27 @@ export async function importCodexThreads(): Promise<{ created: number; updated: 
 const transcriptSyncs = new Map<string, Promise<void>>();
 
 /**
+ * A remote-discovery mirror records its Codex thread on the session itself
+ * (remoteNativeSessionId). If its ledger row is missing (the thread fell out
+ * of the recent-threads window, or the row was lost), recreate it so turns
+ * made in the Codex app keep flowing into Build instead of silently stopping.
+ */
+function adoptMirrorLedgerRow(
+  store: ReturnType<typeof sessionStore>,
+  sessionId: string,
+  threadId: string,
+): CodexThreadImport | undefined {
+  const session = store.get(`sessions.${sessionId}`) as Session | undefined;
+  if (!session || session.remoteHarness !== 'codex' || session.remoteNativeSessionId !== threadId) return undefined;
+  const machineId = workspaceRegistry.machineIdForSession(session);
+  if (!machineId) return undefined;
+  const row: CodexThreadImport = { sessionId, machineId, threadUpdatedAt: 0 };
+  store.set(`codexThreadImports.${threadId}`, row);
+  console.log(`[CodexThreads] Re-linked ${sessionId.substring(0, 8)} to Codex thread ${threadId.substring(0, 8)} on ${machineId}`);
+  return row;
+}
+
+/**
  * Keep a Codex-backed chat's history in step with its Codex thread. Covers
  * chats imported from the Codex app and remote-discovery mirrors of Codex
  * threads (both are in the import ledger). Fetches thread/read on first open,
@@ -374,7 +395,8 @@ export function ensureImportedCodexTranscript(sessionId: string, opts: { force?:
   const threadId = (store.get(`harnessState.${sessionId}.codexImportedThreadId`)
     || store.get(`harnessState.${sessionId}.codexThreadId`)) as string | undefined;
   if (!threadId) return Promise.resolve();
-  const entry = store.get(`codexThreadImports.${threadId}`) as CodexThreadImport | undefined;
+  const entry = (store.get(`codexThreadImports.${threadId}`) as CodexThreadImport | undefined)
+    ?? adoptMirrorLedgerRow(store, sessionId, threadId);
   if (!entry || entry.sessionId !== sessionId) return Promise.resolve();
   const running = transcriptSyncs.get(sessionId);
   if (running) return running;
