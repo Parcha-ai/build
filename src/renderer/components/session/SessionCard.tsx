@@ -144,11 +144,6 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
     }
   };
 
-  const handleDoubleClick = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    startRenaming();
-  };
-
   const handleEditClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     startRenaming();
@@ -451,7 +446,6 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
             className={`min-w-0 truncate text-[14px] leading-[18px] ${
               activity === 'waiting' ? 'text-amber' : isActive || isUnread ? 'text-fg' : 'text-fg-2'
             } ${isUnread && !isActive ? 'font-medium' : ''}`}
-            onDoubleClick={handleDoubleClick}
           >
             {resolvedDisplayName}
           </span>
@@ -521,8 +515,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
           ) : (
             <div className="flex items-center gap-1.5 group/name min-w-0">
               <h4
-                className={`text-[14px] leading-[18px] ${projectHeader || isActive ? 'font-medium text-fg' : 'text-fg-2'} truncate cursor-text`}
-                onDoubleClick={handleDoubleClick}
+                className={`text-[14px] leading-[18px] ${projectHeader || isActive ? 'font-medium text-fg' : 'text-fg-2'} truncate`}
               >
                 {resolvedDisplayName}
               </h4>
