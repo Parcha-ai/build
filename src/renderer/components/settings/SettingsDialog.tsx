@@ -25,6 +25,7 @@ import { PARABLE_MODE_ID } from '../../../shared/config/parable';
 import { CASCADE_MODE_ID } from '../../../shared/config/cascade';
 import { stripTerminalControlSequences } from '../../../shared/utils/remote-workdir';
 import { APP_NAME } from '../../../shared/constants/brand';
+import { ROUTING_USE_CASES } from '../../../shared/utils/agent-routing';
 
 type TabId = 'general' | 'connections' | 'remotes' | 'agentrun' | 'autoBuild' | 'parable' | 'agents' | 'releases';
 
@@ -191,27 +192,8 @@ const EFFORT_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'max', label: 'Max' },
 ];
 
-const SPEED_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: 'auto', label: 'Auto' },
-  { value: 'standard', label: 'Std' },
-  { value: 'fast', label: 'Fast' },
-];
 
-const WORKFLOW_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: 'auto', label: 'Auto' },
-  { value: 'single', label: 'Single' },
-  { value: 'lead-with-delegates', label: 'Lead+' },
-  { value: 'manager-workers', label: 'Manager + workers' },
-  { value: 'sequential', label: 'Seq' },
-  { value: 'dynamic', label: 'Dyn' },
-];
 
-const VERIFICATION_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: 'auto', label: 'Auto' },
-  { value: 'none', label: 'None' },
-  { value: 'optional', label: 'Opt' },
-  { value: 'required', label: 'Req' },
-];
 
 const AUTO_BUILD_MODEL_DEFAULTS: AutoBuildModelSettings = {
   pr: 'claude-fable-5-2',
@@ -222,14 +204,12 @@ const AUTO_BUILD_MODEL_DEFAULTS: AutoBuildModelSettings = {
   fallback: 'claude-sonnet-5-5',
 };
 
-const AUTO_BUILD_MODEL_ROWS: Array<{ id: AutoBuildModelKey; label: string; detail: string }> = [
-  { id: 'pr', label: 'Pull requests', detail: 'Native /pr publication workflow' },
-  { id: 'plan', label: 'Planning', detail: 'Architecture, reviews, tradeoffs' },
-  { id: 'build', label: 'Execution', detail: 'Code and file changes' },
-  { id: 'verify', label: 'Verification', detail: 'Tests, QA, debugging' },
-  { id: 'refine', label: 'Refinement', detail: 'Small focused edits' },
-  { id: 'fallback', label: 'Fallback', detail: 'Safe default when a harness is unavailable' },
-];
+// Rows of the agent routing table (shared with Auto routing and Captains).
+const AUTO_BUILD_MODEL_ROWS: Array<{ id: AutoBuildModelKey; label: string; detail: string }> = ROUTING_USE_CASES.map((useCase) => ({
+  id: useCase.id,
+  label: useCase.label,
+  detail: useCase.description,
+}));
 
 interface CustomCategoryState {
   id: string;
@@ -392,7 +372,7 @@ const TABS: TabConfig[] = [
   { id: 'connections', label: 'Connections', icon: <Server size={14} /> },
   { id: 'remotes', label: 'Remotes', icon: <Terminal size={14} /> },
   { id: 'agentrun', label: 'AgentRun', icon: <Cloud size={14} /> },
-  { id: 'autoBuild', label: 'Auto Build', icon: <Sparkles size={14} /> },
+  { id: 'autoBuild', label: 'Auto Routing', icon: <Sparkles size={14} /> },
   { id: 'parable', label: 'Parable', icon: <BookOpen size={14} /> },
   { id: 'agents', label: 'Agents', icon: <Bot size={14} /> },
   { id: 'releases', label: 'Releases', icon: <History size={14} /> },
@@ -1145,10 +1125,6 @@ export default function SettingsDialog() {
       return '';
     };
 
-    const supportsManagerWorkers = (model: string) =>
-      ['Claude', 'Codex', 'Cursor', 'DeepSeek'].includes(getHarnessLabel(model));
-    const managerWorkersUnavailable = (model: string) =>
-      `${getHarnessLabel(model) || 'This harness'} does not support native workers. Choose a Claude, Codex, Cursor, or OpenCode model, or another workflow.`;
 
     const allModelsById = new Map<string, { id: string; name: string; harness: string }>();
     availableModels
@@ -1263,30 +1239,6 @@ export default function SettingsDialog() {
       saveAutoBuildConfig(autoBuildModels, autoBuildCostAware, updated);
     };
 
-    const updateTierSpeed = (id: AutoBuildModelKey, speed: string) => {
-      const updated = { ...autoBuildSpeed, [id]: speed };
-      setAutoBuildSpeed(updated);
-      saveAutoBuildConfig(autoBuildModels, autoBuildCostAware, autoBuildEffort, updated);
-    };
-
-    const updateTierWorkflow = (id: AutoBuildModelKey, workflow: string) => {
-      const updated = { ...autoBuildWorkflow, [id]: workflow };
-      setAutoBuildWorkflow(updated);
-      saveAutoBuildConfig(autoBuildModels, autoBuildCostAware, autoBuildEffort, autoBuildSpeed, updated);
-    };
-
-    const updateTierBudget = (id: AutoBuildModelKey, budget: string) => {
-      const updated = { ...autoBuildBudget, [id]: budget };
-      setAutoBuildBudget(updated);
-      saveAutoBuildConfig(autoBuildModels, autoBuildCostAware, autoBuildEffort, autoBuildSpeed, autoBuildWorkflow, updated);
-    };
-
-    const updateTierVerification = (id: AutoBuildModelKey, verification: string) => {
-      const updated = { ...autoBuildVerification, [id]: verification };
-      setAutoBuildVerification(updated);
-      saveAutoBuildConfig(autoBuildModels, autoBuildCostAware, autoBuildEffort, autoBuildSpeed, autoBuildWorkflow, autoBuildBudget, updated);
-    };
-
     const addCustomCategory = () => {
       const id = `custom-${Date.now()}`;
       const updated = [...customCategories, {
@@ -1320,15 +1272,14 @@ export default function SettingsDialog() {
     return (
       <div className="space-y-4">
         <div>
-          <h3 className="text-[14px] font-semibold tracking-tight text-fg mb-1">Auto Build Routing</h3>
-          <p className="text-[12px] text-claude-text-secondary mb-4">
-            Pick the harness/model for each fixed task category. When Auto Build is selected, routing assigns the turn to one of these categories and delegates execution to the selected harness.
+          <h3 className="text-[14px] font-semibold tracking-tight text-fg mb-1">Agent routing</h3>
+          <p className="text-[12px] text-claude-text-secondary mb-3">
+            Pick the harness and model for each kind of task. One table drives both ways agents start:
           </p>
-          <div className="border border-claude-accent/25 bg-claude-accent/5 p-3 text-xs text-claude-text-secondary">
-            <span className="font-semibold text-claude-text">Manager + workers</span>
-            <p className="mt-1">Choose this workflow under a category’s Workflow and policy settings. The selected model manages the task, delegates work through its harness’s native agents, and integrates their results.</p>
-            <p className="mt-1 text-[12px]">Opt in per category. Supported by Claude Code, Codex, OpenCode, and Cursor’s local SDK. Cursor over SSH or the local CLI, Gemini, Prime, and custom harnesses are unavailable.</p>
-          </div>
+          <ul className="mb-1 space-y-1 text-[12px] text-claude-text-secondary" data-routing-uses>
+            <li><span className="font-medium text-fg-2">Auto on a single agent</span> picks a row each turn but never switches harness: after its first turn the agent stays on that harness and uses the row&apos;s model for it.</li>
+            <li><span className="font-medium text-fg-2">Captains</span> start each crew agent with the model for its task type (the id shown under each row).</li>
+          </ul>
         </div>
 
         {/* Cerebras API Key — enables intelligent routing */}
@@ -1347,7 +1298,7 @@ export default function SettingsDialog() {
             handleDebouncedChange={handleDebouncedChange}
           />
           <p className="text-[12px] text-fg-4">
-            Required for intelligent Auto Build routing. Without this key, Auto Build uses heuristic-only routing.{' '}
+            Optional. Lets Auto classify turns with a model. Without it, Auto uses keyword heuristics.{' '}
             <a
               href="#"
               onClick={(e) => {
@@ -1366,7 +1317,7 @@ export default function SettingsDialog() {
           <div className="flex items-center justify-between gap-4">
             <div>
               <label className="block text-[11px] font-medium uppercase tracking-[0.04em] text-fg-4">
-                Pre-build 80/20 gate
+                Plan first (Auto)
               </label>
               <p className="mt-1 text-[11px] text-fg-4">
                 Pause substantial work for one 80/20 scope choice, then approve a compact first-slice implementation handoff.
@@ -1404,23 +1355,22 @@ export default function SettingsDialog() {
         {/* Fixed tier -> model mapping */}
         <div className="space-y-2">
           <div className="flex items-center justify-between mb-2">
-            <label className="text-[11px] font-medium uppercase tracking-[0.04em] text-fg-4">Fixed categories</label>
-            <span className="text-[12px] text-claude-text-secondary">Model assignments for the base task tiers</span>
+            <label className="text-[11px] font-medium uppercase tracking-[0.04em] text-fg-4">Use cases</label>
+            <span className="text-[12px] text-claude-text-secondary">Harness and model per task type</span>
           </div>
 
-          <div className="grid grid-cols-[116px_minmax(220px,1fr)_88px_78px] gap-2 px-2 text-[11px] font-medium uppercase tracking-[0.04em] text-fg-4">
+          <div className="grid grid-cols-[170px_minmax(220px,1fr)_88px] gap-2 px-2 text-[11px] font-medium uppercase tracking-[0.04em] text-fg-4">
             <span />
             <span>Model</span>
             <span>Effort</span>
-            <span>Speed</span>
           </div>
 
           {AUTO_BUILD_MODEL_ROWS.map((row) => (
-            <div key={row.id} className="border border-claude-border/20 bg-ink-1 px-2 py-2">
-              <div className="grid grid-cols-[116px_minmax(220px,1fr)_88px_78px] items-center gap-2">
-                <div>
-                  <div className="text-[13px] text-fg">{row.label}</div>
-                  <div className="text-[11px] text-claude-text-secondary truncate">{row.detail}</div>
+            <div key={row.id} className="border border-claude-border/20 bg-ink-1 px-2 py-2" data-routing-row={row.id}>
+              <div className="grid grid-cols-[170px_minmax(220px,1fr)_88px] items-center gap-2">
+                <div className="min-w-0">
+                  <div className="text-[13px] text-fg">{row.label} <span className="font-mono text-[10.5px] text-fg-5">{row.id}</span></div>
+                  <div className="text-[11px] text-claude-text-secondary truncate" title={row.detail}>{row.detail}</div>
                 </div>
 
                 <select
@@ -1446,67 +1396,7 @@ export default function SettingsDialog() {
                   ))}
                 </select>
 
-                <select
-                  value={autoBuildSpeed[row.id]}
-                  onChange={(e) => updateTierSpeed(row.id, e.target.value)}
-                  className="bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] px-1.5 py-1.5 text-[12px] text-claude-text focus:outline-none focus:ring-1 focus:ring-accent/50 appearance-none cursor-pointer"
-                  title="Speed mode"
-                >
-                  {SPEED_OPTIONS.map(opt => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                  ))}
-                </select>
               </div>
-
-              <details className="ml-[124px] mt-2 text-[12px] text-claude-text-secondary">
-                <summary className="cursor-pointer select-none font-medium hover:text-fg">
-                  Workflow and policy{autoBuildWorkflow[row.id] === 'manager-workers' ? ` · Manager + workers${supportsManagerWorkers(autoBuildModels[row.id]) ? '' : ' (choose a supported model)'}` : ''}
-                </summary>
-                <div className="mt-2 grid grid-cols-[minmax(160px,1fr)_120px_96px] gap-2">
-                  <label className="space-y-1">
-                    <span className="block text-[11px] font-medium uppercase tracking-[0.04em]">Workflow</span>
-                    <select
-                      value={autoBuildWorkflow[row.id]}
-                      onChange={(e) => updateTierWorkflow(row.id, e.target.value)}
-                      className="w-full bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] px-1.5 py-1.5 text-[12px] text-claude-text focus:outline-none focus:ring-1 focus:ring-accent/50 appearance-none cursor-pointer"
-                      title="Workflow mode"
-                    >
-                      {WORKFLOW_OPTIONS.map(opt => (
-                        <option key={opt.value} value={opt.value} disabled={opt.value === 'manager-workers' && !supportsManagerWorkers(autoBuildModels[row.id])}>
-                          {opt.label}{opt.value === 'manager-workers' && !supportsManagerWorkers(autoBuildModels[row.id]) ? ' (unavailable)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                    {!supportsManagerWorkers(autoBuildModels[row.id]) && <span className="block text-[10px] leading-relaxed text-amber-300">{managerWorkersUnavailable(autoBuildModels[row.id])}</span>}
-                  </label>
-                  <label className="space-y-1">
-                    <span className="block text-[11px] font-medium uppercase tracking-[0.04em]">Verify</span>
-                    <select
-                      value={autoBuildVerification[row.id]}
-                      onChange={(e) => updateTierVerification(row.id, e.target.value)}
-                      className="w-full bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] px-1.5 py-1.5 text-[12px] text-claude-text focus:outline-none focus:ring-1 focus:ring-accent/50 appearance-none cursor-pointer"
-                      title="Verification policy"
-                    >
-                      {VERIFICATION_OPTIONS.map(opt => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="space-y-1">
-                    <span className="block text-[11px] font-medium uppercase tracking-[0.04em]">Budget</span>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={autoBuildBudget[row.id]}
-                      onChange={(e) => updateTierBudget(row.id, e.target.value)}
-                      className="w-full bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] px-1.5 py-1.5 text-[12px] font-mono text-claude-text focus:outline-none focus:ring-1 focus:ring-accent/50"
-                      placeholder="$"
-                      title="Budget cap in USD"
-                    />
-                  </label>
-                </div>
-              </details>
             </div>
           ))}
         </div>
@@ -1525,7 +1415,7 @@ export default function SettingsDialog() {
 
           {customCategories.length === 0 && (
             <p className="text-[11px] text-claude-text-secondary italic">
-              Add custom categories with keywords to route specific tasks to a preferred harness.
+              Add your own task types with keywords. Captains can pass the category name as the task type.
             </p>
           )}
 
@@ -1546,7 +1436,7 @@ export default function SettingsDialog() {
                   ×
                 </button>
               </div>
-              <div className="grid grid-cols-[minmax(220px,1fr)_88px_78px] gap-2">
+              <div className="grid grid-cols-[minmax(220px,1fr)_88px] gap-2">
                 <select
                   value={cat.model}
                   onChange={(e) => updateCustomCategory(cat.id, 'model', e.target.value)}
@@ -1568,16 +1458,6 @@ export default function SettingsDialog() {
                     <option key={opt.value} value={opt.value}>{opt.label}</option>
                   ))}
                 </select>
-                <select
-                  value={cat.speed}
-                  onChange={(e) => updateCustomCategory(cat.id, 'speed', e.target.value)}
-                  className="bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] px-1.5 py-1.5 text-[12px] text-claude-text focus:outline-none focus:ring-1 focus:ring-accent/50 appearance-none cursor-pointer"
-                  title="Speed mode"
-                >
-                  {SPEED_OPTIONS.map(opt => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                  ))}
-                </select>
               </div>
               <input
                 value={cat.description}
@@ -1591,55 +1471,6 @@ export default function SettingsDialog() {
                 className="w-full bg-transparent text-[12px] text-fg-4 focus:outline-none focus:text-claude-text border-b border-transparent focus:border-line-strong px-0 py-0.5"
                 placeholder="Keywords (comma-separated, e.g. security, auth, oauth)"
               />
-              <details className="text-[12px] text-claude-text-secondary">
-                <summary className="cursor-pointer select-none font-medium hover:text-fg">
-                  Workflow and policy{cat.workflow === 'manager-workers' ? ` · Manager + workers${supportsManagerWorkers(cat.model) ? '' : ' (choose a supported model)'}` : ''}
-                </summary>
-                <div className="mt-2 grid grid-cols-[minmax(160px,1fr)_120px_96px] gap-2">
-                  <label className="space-y-1">
-                    <span className="block text-[11px] font-medium uppercase tracking-[0.04em]">Workflow</span>
-                    <select
-                      value={cat.workflow}
-                      onChange={(e) => updateCustomCategory(cat.id, 'workflow', e.target.value)}
-                      className="w-full bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] px-1.5 py-1.5 text-[12px] text-claude-text focus:outline-none focus:ring-1 focus:ring-accent/50 appearance-none cursor-pointer"
-                      title="Workflow mode"
-                    >
-                      {WORKFLOW_OPTIONS.map(opt => (
-                        <option key={opt.value} value={opt.value} disabled={opt.value === 'manager-workers' && !supportsManagerWorkers(cat.model)}>
-                          {opt.label}{opt.value === 'manager-workers' && !supportsManagerWorkers(cat.model) ? ' (unavailable)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                    {!supportsManagerWorkers(cat.model) && <span className="block text-[10px] leading-relaxed text-amber-300">{managerWorkersUnavailable(cat.model)}</span>}
-                  </label>
-                  <label className="space-y-1">
-                    <span className="block text-[11px] font-medium uppercase tracking-[0.04em]">Verify</span>
-                    <select
-                      value={cat.verification}
-                      onChange={(e) => updateCustomCategory(cat.id, 'verification', e.target.value)}
-                      className="w-full bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] px-1.5 py-1.5 text-[12px] text-claude-text focus:outline-none focus:ring-1 focus:ring-accent/50 appearance-none cursor-pointer"
-                      title="Verification policy"
-                    >
-                      {VERIFICATION_OPTIONS.map(opt => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="space-y-1">
-                    <span className="block text-[11px] font-medium uppercase tracking-[0.04em]">Budget</span>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={cat.budgetUsd}
-                      onChange={(e) => updateCustomCategory(cat.id, 'budgetUsd', e.target.value)}
-                      className="w-full bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] px-1.5 py-1.5 text-[12px] font-mono text-claude-text focus:outline-none focus:ring-1 focus:ring-accent/50"
-                      placeholder="$"
-                      title="Budget cap in USD"
-                    />
-                  </label>
-                </div>
-              </details>
             </div>
           ))}
         </div>
@@ -1667,7 +1498,7 @@ export default function SettingsDialog() {
         {/* Info section */}
         <div className="border-t border-line pt-4">
           <p className="text-[12px] text-claude-text-secondary">
-            Select <span className="text-accent-text font-semibold">Auto Build</span> from the model picker in any session. {APP_NAME} injects transcripts, project instructions, agents, and skills into CLI harnesses where possible.
+            Select <span className="text-accent-text font-semibold">Auto</span> in the model picker to route a single agent with this table. Captains use it whenever they start a crew agent.
           </p>
         </div>
       </div>

@@ -31,7 +31,7 @@
 import * as http from 'node:http';
 import { CachedStore } from '../cached-store';
 import { getAgentBusStoreName, getSessionStoreName } from '../store-names';
-import type { BoardPullRequestResult, ChatMessage, Session } from '../../shared/types';
+import type { AutoRouterConfig, BoardPullRequestResult, ChatMessage, Session } from '../../shared/types';
 import type { CreateChatInProjectOptions, Project, StartCaptainOptions } from '../../shared/types/workspace';
 import {
   CAPTAIN_MAX_RUNNING_CHATS,
@@ -71,6 +71,22 @@ import { agentBus, localAgentBusTransport } from './agent-bus.service';
 import { randomUUID } from 'node:crypto';
 import { getAllArchiveRecords, getRecordedActivity } from './session-activity.service';
 import { rememberAutoSessionTitle } from './session-title.service';
+import Store from 'electron-store';
+import { describeRoutingTable, resolveCrewModel } from '../../shared/utils/agent-routing';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- electron-store's typings hide get() here, as in auto-router.service.
+let settingsStore: any = null;
+/** The Auto Routing table (settings.autoRouterConfig), read fresh so edits apply to the next agent. */
+function routingConfig(): Partial<AutoRouterConfig> | undefined {
+  try {
+    settingsStore ??= new Store({ name: 'claudette-settings' });
+    const settings = settingsStore.get('settings', {}) as { autoRouterConfig?: Partial<AutoRouterConfig> };
+    return settings.autoRouterConfig;
+  } catch (error) {
+    console.warn('[Captain] Could not read the Auto Routing settings:', error);
+    return undefined;
+  }
+}
 
 /** What the captain needs from ClaudeService (injected to avoid an import cycle). */
 export interface CaptainRuntimeDeps {
@@ -359,6 +375,7 @@ class CaptainService {
       scope: ctx.scope,
       label: captainLabel(session, project.name),
       ...(shellToolsUrl ? { shellToolsUrl } : {}),
+      routing: describeRoutingTable(routingConfig()),
     });
   }
 
@@ -590,7 +607,7 @@ class CaptainService {
 
   async toolStartSession(
     captainSessionId: string,
-    args: { title?: string; prompt?: string; model?: string; run_mode?: string; base_branch?: string },
+    args: { title?: string; prompt?: string; task_type?: string; model?: string; run_mode?: string; base_branch?: string },
   ): Promise<ToolResult> {
     const ctx = this.contextFor(captainSessionId);
     if (!ctx) return errorResult(NOT_LINKED);
@@ -608,7 +625,14 @@ class CaptainService {
       return errorResult(`${running.length} chats are already running ${where} (limit ${CAPTAIN_MAX_RUNNING_CHATS}). Wait for one to finish, or ask AJ to raise the limit.`);
     }
     const runMode = args.run_mode === 'local' ? 'local' : 'worktree';
-    const model = typeof args.model === 'string' && args.model.trim() ? args.model.trim() : undefined;
+    // An explicit model wins; otherwise the Auto Routing table picks the agent
+    // for the task type (Implementation when none is given), so a crew agent
+    // never falls back to the project's last-used model or to Auto.
+    const explicitModel = typeof args.model === 'string' && args.model.trim() && args.model.trim() !== 'auto'
+      ? args.model.trim()
+      : undefined;
+    const routed = explicitModel ? null : resolveCrewModel(routingConfig(), typeof args.task_type === 'string' ? args.task_type : undefined);
+    const model = explicitModel ?? routed?.model;
     // captainSessionId is the crew link: the chat nests under this Captain and reports to it.
     const base: CreateChatInProjectOptions = { projectId: project.id, name: title, model, captainSessionId: captain.id };
     let session: Session;
@@ -625,7 +649,7 @@ class CaptainService {
     // gave counts as the chat's one automatic title: later auto-titling leaves it alone.
     rememberAutoSessionTitle(session.id, title, 'captain');
     const inWorktree = !!session.isWorktree || (!!session.worktreePath && session.worktreePath !== session.repoPath) || !!session.sshConfig?.worktreeScript;
-    console.log(`[Captain] ${captainSessionId.substring(0, 8)} started chat ${session.id.substring(0, 8)} "${title}" in ${project.name} (${inWorktree ? 'worktree' : 'local'}, crew of ${ctx.scope} captain)`);
+    console.log(`[Captain] ${captainSessionId.substring(0, 8)} started chat ${session.id.substring(0, 8)} "${title}" in ${project.name} (${inWorktree ? 'worktree' : 'local'}, crew of ${ctx.scope} captain, model ${model}${routed ? ` via routing row ${routed.row}` : ''})`);
     const body = (args.prompt as string).trim();
     const from = this.signature(ctx);
     const entry = await agentBus.send(captainSessionId, session.id, formatCaptainMessage(from.label, body), {
@@ -640,6 +664,8 @@ class CaptainService {
       title,
       run_mode: inWorktree ? 'worktree' : 'local',
       ...(session.branch ? { branch: session.branch } : {}),
+      model,
+      ...(routed ? { task_type: routed.row } : {}),
       state: entry.state,
       note: `Started.${note}`,
     });
@@ -786,7 +812,7 @@ class CaptainService {
       case 'read_session': return this.toolReadSession(captainSessionId, { session_id: args.session_id as string, limit: args.limit as number });
       case 'send_to_session': return this.toolSendToSession(captainSessionId, { session_id: args.session_id as string, message: args.message as string });
       case 'get_pr_status': return this.toolGetPrStatus(captainSessionId, { session_id: args.session_id as string });
-      case 'start_session': return this.toolStartSession(captainSessionId, { title: args.title as string, prompt: args.prompt as string, model: args.model as string, run_mode: args.run_mode as string, base_branch: args.base_branch as string });
+      case 'start_session': return this.toolStartSession(captainSessionId, { title: args.title as string, prompt: args.prompt as string, task_type: args.task_type as string, model: args.model as string, run_mode: args.run_mode as string, base_branch: args.base_branch as string });
       case 'read_memory': return this.toolReadMemory(captainSessionId);
       case 'write_memory': return this.toolWriteMemory(captainSessionId, { content: args.content as string });
       default: return null;
@@ -880,7 +906,8 @@ function httpTools(scope: CaptainScope) {
         properties: {
           title: { type: 'string', description: 'Short chat title (shown in the sidebar).' },
           prompt: { type: 'string', description: 'The first message: a complete, self-contained brief.' },
-          model: { type: 'string', description: 'Optional model id (e.g. claude-opus-5-5, codex:gpt-6-sol). Default: the project\'s last-used model.' },
+          task_type: { type: 'string', description: 'The kind of task: plan, build, verify, refine, pr, fallback, or a custom category from the routing table. Picks the harness and model from AJ\'s Auto Routing settings. Default: build.' },
+          model: { type: 'string', description: 'Optional model id (e.g. claude-opus-5-5, codex:gpt-6.2-sol). Overrides task_type; use only when AJ asks for a specific model.' },
           run_mode: { type: 'string', enum: ['worktree', 'local'], description: 'worktree (default): its own branch and checkout. local: the project folder itself.' },
           base_branch: { type: 'string', description: 'worktree only: the branch the new worktree starts from (default: the project folder\'s current branch). Use it to build on another agent\'s branch.' },
         },

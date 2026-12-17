@@ -31,6 +31,7 @@ import type {
   OrchestrationPlan,
   OrchestrationStage,
   Harness,
+  AutoRouterConfig,
   TaskTier,
   TaskDomain,
   RoutingDecision,
@@ -77,7 +78,8 @@ import { analyticsService, estimateBaselineCost, estimateCost } from './analytic
 import { truncateMiddlePreservingTail } from '../../shared/utils/prompt-truncation';
 import { findUsableLocalExecutable } from '../utils/local-executable';
 import { transcriptEntriesToChatMessages, transcriptService, type TranscriptEntry } from './transcript.service';
-import { filterInternalPromptEchoes, hasRecoverableOutput, mergeRecoveredStreamMessages } from '../../shared/utils/message-recovery';
+import { filterInternalPromptEchoes, hasRecoverableOutput, mergeRecoveredStreamMessages, harnessFromModel } from '../../shared/utils/message-recovery';
+import { pinAutoRouteToHarness } from '../../shared/utils/agent-routing';
 import { translateHarnessPolicy } from './harness-policy.service';
 import {
   ZAI_ANTHROPIC_BASE_URL,
@@ -6407,14 +6409,40 @@ ${bundledPlaybook}`;
             prePlanBypassed: autoPlanningBypassed,
             prePlanForced: autoPlanningForced,
           });
+          // Autobuild's multi-harness helper stages are retired: an Auto turn runs
+          // on one agent. Captains start separate agents per task instead.
+          routingDecision.orchestration = undefined;
+          // A single agent never switches harness: Auto stays on the harness the
+          // session last ran on (a model the user picks by hand moves it), and a
+          // route to another harness uses the routing table's model for this one.
+          const lockedHarness = continuationRoute.harness
+            ?? (this.sessionStore.get(`harnessState.${sessionId}.autoLockedHarness`) as Harness | undefined);
+          const lockedModel = continuationRoute.harness
+            ? continuationRoute.model
+            : (this.sessionStore.get(`harnessState.${sessionId}.autoLockedModel`) as string | undefined);
+          const routerSettings = this.store.get('settings', {}) as Record<string, unknown>;
+          const harnessPin = pinAutoRouteToHarness({
+            routedModel: routingDecision.resolvedModel,
+            tier: routingDecision.tier,
+            lockedHarness,
+            lockedModel,
+            config: routerSettings.autoRouterConfig as Partial<AutoRouterConfig> | undefined,
+          });
+          if (harnessPin.pinned) {
+            console.log(
+              `[Claude Service] Auto kept harness ${lockedHarness}: ${routingDecision.resolvedModel} → ${harnessPin.model}`,
+            );
+            routingDecision.reason = `${routingDecision.reason}; kept session harness ${lockedHarness} (${harnessPin.model})`;
+            routingDecision.resolvedModel = harnessPin.model;
+            routingDecision.resolvedHarness = harnessFromModel(harnessPin.model);
+          }
           let routedModel = routingDecision.resolvedModel;
           selectedModel = routedModel;
           routingDecisionForAnalytics = routingDecision;
           autoOrchestrationContext = withCascadeContext([
             approvedPlanHandoffContext,
-            routingDecision.orchestration?.handoffPrompt,
           ].filter(Boolean).join('\n\n'));
-          autoOrchestrationPlan = routingDecision.orchestration;
+          autoOrchestrationPlan = undefined; // helper stages retired (see above)
           autoRoutedTier = routingDecision.tier;
           autoRoutedDomain = routingDecision.domain;
           if (routingDecision.planningGate?.action === 'start') {
@@ -6427,7 +6455,6 @@ ${bundledPlaybook}`;
             );
             autoOrchestrationContext = withCascadeContext([
               approvedPlanHandoffContext,
-              routingDecision.orchestration?.handoffPrompt,
               this.buildAutoPlanningSystemContext(autoPlanningState, firstTurn),
             ].filter(Boolean).join('\n\n'));
           }
@@ -6461,6 +6488,7 @@ ${bundledPlaybook}`;
             session.sshConfig
             && routedModel.startsWith('codex:')
             && autoBuildLeadPermissionMode !== 'bypassPermissions'
+            && lockedHarness !== 'codex'
           ) {
             const sandbox = await sshService.detectRemoteCodexSandbox(sessionId, session.sshConfig);
             if (!sandbox.supported) {
@@ -6497,6 +6525,8 @@ ${bundledPlaybook}`;
             thinkingMode = routingDecision.resolvedEffort;
           }
           console.log(`[Claude Service] Auto Build resolved: ${routingDecision.tier.toUpperCase()} → ${selectedModel}`);
+          this.sessionStore.set(`harnessState.${sessionId}.autoLockedHarness`, harnessFromModel(selectedModel));
+          this.sessionStore.set(`harnessState.${sessionId}.autoLockedModel`, selectedModel);
 
           // Emit routing decision to renderer for UI display
           for (const win of BrowserWindow.getAllWindows()) {
