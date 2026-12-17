@@ -615,7 +615,7 @@ const electronAPI = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.BROWSER_UPDATE, handler);
     },
     // Request to open browser panel (from main process for Stagehand)
-    onBrowserOpenPanel: (callback: (data: { sessionId?: string; url?: string }) => void) => {
+    onBrowserOpenPanel: (callback: (data: { sessionId?: string; url?: string; newTab?: boolean }) => void) => {
       const handler = (_: IpcRendererEvent, data: { sessionId?: string; url?: string }) => callback(data);
       ipcRenderer.on(IPC_CHANNELS.BROWSER_OPEN_PANEL, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.BROWSER_OPEN_PANEL, handler);

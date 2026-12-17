@@ -63,7 +63,18 @@ export async function openLinkInAppBrowser(
   ui.enableSessionBrowser(session.id);
   void sessionState.updateSession(session.id, { lastBrowserUrl: url });
 
-  if (!selectedTab || options.newTab) {
+  if (options.newTab) {
+    // A link the user clicked opens beside what they have open. If a tab already
+    // shows that exact page, switch to it instead of opening a duplicate.
+    const existing = ui.browserTabs.find((tab) => tab.partitionId === partitionId && tab.url === url);
+    if (existing) {
+      ui.setActiveBrowserTab(existing.id);
+      return;
+    }
+    ui.createBrowserTab(session.id, partitionId, url, options.tabName || browserTabName(url));
+    return;
+  }
+  if (!selectedTab) {
     ui.createBrowserTab(session.id, partitionId, url, options.tabName || browserTabName(url));
     return;
   }

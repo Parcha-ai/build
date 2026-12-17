@@ -309,7 +309,7 @@ function routeMainRendererLink(win: BrowserWindow, targetUrl: string): void {
   if (/^https?:\/\//i.test(targetUrl)) {
     const patterns = browserRoutingSettings.getSettings().inAppBrowserUrlPatterns;
     if (shouldOpenUrlInAppBrowser(targetUrl, patterns)) {
-      win.webContents.send(IPC_CHANNELS.BROWSER_OPEN_PANEL, { url: targetUrl });
+      win.webContents.send(IPC_CHANNELS.BROWSER_OPEN_PANEL, { url: targetUrl, newTab: true });
     } else {
       void shell.openExternal(targetUrl);
     }
@@ -318,6 +318,20 @@ function routeMainRendererLink(win: BrowserWindow, targetUrl: string): void {
   if (/^(?:mailto|tel):/i.test(targetUrl)) {
     void shell.openExternal(targetUrl);
   }
+}
+
+/**
+ * A link a page in the side-panel browser opens in a new tab (Cmd+click,
+ * target=_blank): a new side-panel tab when it matches Browser Link Routing
+ * (`*` matches everything), otherwise the system browser.
+ */
+function openWebviewNewTab(win: BrowserWindow | null | undefined, url: string): void {
+  const patterns = browserRoutingSettings.getSettings().inAppBrowserUrlPatterns;
+  if (win && !win.isDestroyed() && shouldOpenUrlInAppBrowser(url, patterns)) {
+    win.webContents.send(IPC_CHANNELS.BROWSER_OPEN_PANEL, { url, newTab: true });
+    return;
+  }
+  void shell.openExternal(url);
 }
 
 /** Never let an ordinary link replace Build's renderer. */
@@ -731,7 +745,7 @@ const createWindow = (): void => {
       console.log('[Main] Webview popup requested:', url, disposition);
       const route = routeWebviewPopup(url, disposition);
       if (route === 'external') {
-        void shell.openExternal(url);
+        openWebviewNewTab(mainWindow, url);
         return { action: 'deny' };
       }
       if (route === 'popup') {
@@ -955,7 +969,7 @@ function createNewWindow(): void {
       console.log('[Main] Webview popup requested:', url, disposition);
       const route = routeWebviewPopup(url, disposition);
       if (route === 'external') {
-        void shell.openExternal(url);
+        openWebviewNewTab(win, url);
         return { action: 'deny' };
       }
       if (route === 'popup') {
