@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Brain, Loader2, ChevronRight, ChevronDown, Zap } from 'lucide-react';
-import { advanceTicker, completeThinkingSentences, TICKER_MAX_BACKLOG, type TickerState } from '../../../shared/utils/thinking-line';
+import { advanceTicker, thinkingThoughts, TICKER_MAX_BACKLOG, type TickerState } from '../../../shared/utils/thinking-line';
 import type { CompactionStatus } from '../../../shared/types';
 
 interface ThinkingBlockProps {
@@ -84,7 +84,7 @@ export default function ThinkingBlock({ content, isStreaming, isCompacting, comp
   const label = hasGStack ? `[${gstackLabel}] ${baseLabel}` : baseLabel;
   const Icon = isCompacting ? Zap : Brain;
   // While reasoning streams (collapsed), the reasoning itself replaces the label.
-  const sentences = isStreaming && !isCompacting && !isExpanded ? completeThinkingSentences(content) : [];
+  const sentences = isStreaming && !isCompacting && !isExpanded ? thinkingThoughts(content) : [];
   const showMarquee = sentences.length > 0;
 
   return (

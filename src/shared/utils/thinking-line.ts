@@ -160,3 +160,28 @@ export function advanceTicker(state: TickerState, sentences: string[], dtMs: num
   }
   return { index: state.index, typed: state.typed, heldMs };
 }
+
+/** Sentences starting with these carry on the previous one, so they stay on screen together. */
+const CONTINUATION_START = /^(?:then|and|but|so|or|also|next|plus|after that|afterwards|finally|this|that|these|those|it|its|it's|which|because|since|however|otherwise|meanwhile|though|although|still|instead|from there|once|if so|that way|as a result|in that case|now)\b/i;
+/** A thought longer than this starts afresh, so it stays glanceable. */
+export const THOUGHT_MAX_CHARS = 260;
+
+/**
+ * Complete sentences grouped into thoughts for the ticker: a sentence that
+ * continues the previous one ("Then …", "Which means …", after a colon) is
+ * appended to it instead of replacing it. Only the newest thought ever grows,
+ * so earlier indices stay stable while reasoning streams.
+ */
+export function thinkingThoughts(content: string | undefined): string[] {
+  const thoughts: string[] = [];
+  for (const sentence of completeThinkingSentences(content)) {
+    const last = thoughts[thoughts.length - 1];
+    const continues = last !== undefined && (/:$/.test(last) || CONTINUATION_START.test(sentence));
+    if (continues && last.length + 1 + sentence.length <= THOUGHT_MAX_CHARS) {
+      thoughts[thoughts.length - 1] = `${last} ${sentence}`;
+    } else {
+      thoughts.push(sentence);
+    }
+  }
+  return thoughts;
+}

@@ -82,3 +82,22 @@ assert.deepStrictEqual(completeThinkingSentences('half a thought'), []);
   assert.strictEqual(last.index, 1);
 }
 console.log('thinking sentence ticker: ok');
+
+import { thinkingThoughts, THOUGHT_MAX_CHARS } from '../src/shared/utils/thinking-line';
+assert.deepStrictEqual(
+  thinkingThoughts('I will read lease.service.ts. Then trace the renew() callers. The bridge is separate. Which matters because it retries.'),
+  ['I will read lease.service.ts. Then trace the renew() callers.', 'The bridge is separate. Which matters because it retries.'],
+);
+assert.deepStrictEqual(thinkingThoughts('Two options:\n- patch the timer\n- drop the lease\n'), ['Two options: patch the timer', 'drop the lease']);
+{
+  const long = 'A'.repeat(200) + '.';
+  const t = thinkingThoughts(`${long} Then ${'b'.repeat(80)}.`);
+  assert.strictEqual(t.length, 2, 'too long to join');
+  assert.ok(t.every((x) => x.length <= THOUGHT_MAX_CHARS));
+}
+// The newest thought grows in place; earlier ones keep their index.
+const before = thinkingThoughts('First idea. Second idea. Then more');
+const after = thinkingThoughts('First idea. Second idea. Then more on it.');
+assert.deepStrictEqual(before, ['First idea.', 'Second idea.']);
+assert.deepStrictEqual(after, ['First idea.', 'Second idea. Then more on it.']);
+console.log('thinking thoughts grouping: ok');
