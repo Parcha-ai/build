@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Loader2 } from 'lucide-react';
 import MessageBubble from './MessageBubble';
+import { getResponseCopyTargets } from '../../utils/response-copy';
 import HtmlArtifactLink from './HtmlArtifactLink';
 import ToolCallCard from './ToolCallCard';
 import ToolRunGroup, { getHistoricalToolOnlyCount, getOrderedVisibleToolCalls, isGroupableToolOnlyMessage } from './ToolRunGroup';
@@ -134,6 +135,12 @@ export default function MessageList({
       })
       .sort(compareVisibleMessages);
   }, [messages, queuedIds]);
+
+  // Last assistant message of each agent response -> that response's full text (copy button).
+  const responseCopyTargets = React.useMemo(
+    () => getResponseCopyTargets(sortedMessages, { inProgress: isStreaming }),
+    [sortedMessages, isStreaming],
+  );
 
   // Check if we have any content to show (either messages, streaming content, or streaming tool calls)
   const hasStreamingContent = isStreaming && (streamContent || (streamingToolCalls && streamingToolCalls.length > 0));
@@ -303,6 +310,7 @@ export default function MessageList({
             isLatestUserMessage={message.role === 'user' && index === lastUserMessageIndex}
             renderHtmlResponse={renderHtmlResponse}
             onRewind={handleRewind}
+            responseCopyText={responseCopyTargets.get(message.id)}
           />
         );
       })}
