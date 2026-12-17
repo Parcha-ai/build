@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { stripHarnessPreamble } from '../../../shared/utils/harness-preamble';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { GitBranch, Image, Target, FileCode, Maximize2, Crown, Radio } from 'lucide-react';
+import { GitBranch, Image, Target, FileCode, Maximize2, Crown, Radio, Copy, Check } from 'lucide-react';
 import { isCaptainNoUpdate, parseCrewUpdate, parseRelayedMessage, type ParsedCrewUpdate } from '../../../shared/utils/captain';
 import ToolCallCard from './ToolCallCard';
 import ToolRunGroup from './ToolRunGroup';
@@ -40,6 +40,38 @@ interface MessageBubbleProps {
   isLatestUserMessage?: boolean; // True for the most recent user message (don't show rewind)
   renderHtmlResponse?: boolean; // True when this session is in HTML response mode
   onRewind?: (messageId: string) => void; // Callback when rewind button is clicked
+  responseCopyText?: string; // Set on the last message of an agent response: the whole response's text
+}
+
+/** Copy button shown at the end of each agent response. */
+function ResponseCopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (resetTimer.current) clearTimeout(resetTimer.current); }, []);
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      if (resetTimer.current) clearTimeout(resetTimer.current);
+      resetTimer.current = setTimeout(() => setCopied(false), 1500);
+    } catch (error) {
+      console.error('[MessageBubble] Failed to copy response:', error);
+    }
+  };
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      data-response-copy
+      className={`inline-flex h-6 items-center gap-1 rounded-[6px] px-1.5 font-sans text-[11.5px] transition-colors hover:bg-white/[0.06] ${copied ? 'text-fg-2' : 'text-fg-5 hover:text-fg-2'}`}
+      title={copied ? 'Copied' : 'Copy response'}
+      aria-label={copied ? 'Copied' : 'Copy response'}
+    >
+      {copied ? <Check size={13} strokeWidth={2} /> : <Copy size={13} strokeWidth={1.8} />}
+      {copied && <span>Copied</span>}
+    </button>
+  );
 }
 
 // Extracted component for rendering text content blocks with markdown
@@ -391,6 +423,7 @@ function MessageBubble({
   isLatestUserMessage = false,
   renderHtmlResponse = false,
   onRewind,
+  responseCopyText,
 }: MessageBubbleProps) {
   const isUser = message.role === 'user';
   const isSystem = message.role === 'system';
@@ -965,6 +998,13 @@ function MessageBubble({
             {/* The "Completed N tool call(s) without a final text response." note
                 (toolOnlySummary) is intentionally not rendered — it is noise. It
                 is still used as the historical-collapse preview fallback above. */}
+          </div>
+        )}
+
+        {/* End of an agent response: copy the whole response */}
+        {!isUser && !isSystem && !isStreaming && responseCopyText && (
+          <div className="mt-1 -ml-1.5 flex items-center">
+            <ResponseCopyButton text={responseCopyText} />
           </div>
         )}
 
