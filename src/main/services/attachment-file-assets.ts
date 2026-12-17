@@ -22,8 +22,32 @@ export interface PreparedFileAttachmentAssets {
 const FILE_PREVIEW_CHAR_LIMIT = 24_000;
 const FILE_PROMPT_CHAR_LIMIT = 80_000;
 
+/** A file attached by its path on this Mac (large or binary files): copied, never sent through IPC. */
+export function attachmentSourcePath(attachment: Attachment): string | undefined {
+  const value = attachment.metadata?.sourcePath;
+  return typeof value === 'string' && value ? value : undefined;
+}
+
+function isUsableFileAttachment(attachment: Attachment): boolean {
+  return attachment.type === 'file' && Boolean(attachment.content || attachmentSourcePath(attachment));
+}
+
 export function hasFileAttachments(attachments?: Attachment[]): boolean {
-  return !!attachments?.some((attachment) => attachment.type === 'file' && attachment.content);
+  return !!attachments?.some(isUsableFileAttachment);
+}
+
+const PREVIEW_SAMPLE_BYTES = 64 * 1024;
+
+/** Text, or binary (NUL bytes, or mostly control bytes, in the first 8 KB)? */
+export function looksBinary(sample: Buffer): boolean {
+  const head = sample.subarray(0, 8192);
+  if (head.length === 0) return false;
+  let control = 0;
+  for (const byte of head) {
+    if (byte === 0) return true;
+    if (byte < 9 || (byte > 13 && byte < 32)) control += 1;
+  }
+  return control / head.length > 0.1;
 }
 
 function sanitizeFileName(name: string, fallback: string): string {
@@ -44,7 +68,8 @@ function decodeAttachmentContent(attachment: Attachment): Buffer {
   return Buffer.from(content, 'utf8');
 }
 
-function contentPreview(buffer: Buffer): string {
+export function contentPreview(buffer: Buffer, totalBytes = buffer.byteLength): string {
+  if (looksBinary(buffer)) return `(binary file, ${totalBytes} bytes: no text preview. Read or unpack it from the path above.)`;
   const text = buffer.toString('utf8').split('\u0000').join('');
   return text.length > FILE_PREVIEW_CHAR_LIMIT
     ? truncateMiddlePreservingTail(text, FILE_PREVIEW_CHAR_LIMIT, {
@@ -122,7 +147,7 @@ async function prepareLocalFiles(
   attachments: Attachment[],
   workingDir: string,
 ): Promise<{ files: PreparedFileAttachment[]; localDir: string }> {
-  const fileAttachments = attachments.filter((attachment) => attachment.type === 'file' && attachment.content);
+  const fileAttachments = attachments.filter(isUsableFileAttachment);
   const baseDir = fs.existsSync(workingDir)
     ? path.join(workingDir, '.build', 'attachments', safeSessionSegment(sessionId), String(Date.now()))
     : path.join(os.tmpdir(), `build-attachments-${safeSessionSegment(sessionId)}-${Date.now()}`);
@@ -132,6 +157,23 @@ async function prepareLocalFiles(
   for (const [index, attachment] of fileAttachments.entries()) {
     const fileName = sanitizeFileName(attachment.name, `attachment-${index + 1}.txt`);
     const filePath = path.join(baseDir, fileName);
+    const sourcePath = attachmentSourcePath(attachment);
+    if (sourcePath) {
+      // Copy straight from disk (an APFS clone when it can be), and preview only its start.
+      await fs.promises.copyFile(sourcePath, filePath, fs.constants.COPYFILE_FICLONE);
+      const sizeBytes = (await fs.promises.stat(filePath)).size;
+      const handle = await fs.promises.open(filePath, 'r');
+      let sample: Buffer;
+      try {
+        const buf = Buffer.alloc(Math.min(PREVIEW_SAMPLE_BYTES, sizeBytes));
+        const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+        sample = buf.subarray(0, bytesRead);
+      } finally {
+        await handle.close();
+      }
+      files.push({ name: fileName, path: filePath, sizeBytes, preview: contentPreview(sample, sizeBytes) });
+      continue;
+    }
     const buffer = decodeAttachmentContent(attachment);
     await fs.promises.writeFile(filePath, buffer);
     files.push({
