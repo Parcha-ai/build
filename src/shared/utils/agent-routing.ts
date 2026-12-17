@@ -128,28 +128,34 @@ export function describeRoutingTable(config: RoutingConfig): string {
   return rows.join('\n');
 }
 
-export interface HarnessPinInput {
+export interface AutoRouteLockInput {
   routedModel: string;
   tier: string;
-  /** The harness this session is locked to (set by its first routed turn). */
+  /** The harness the session last ran on (undefined on its first turn). */
   lockedHarness?: Harness;
-  /** The model the session last ran on that harness. */
+  /** The model the session last ran on (undefined on its first turn). */
   lockedModel?: string;
   config: RoutingConfig;
 }
 
-export interface HarnessPinResult {
+export interface AutoRouteLockResult {
   model: string;
+  /** True when the router's pick was replaced to keep the session on its model. */
   pinned: boolean;
 }
 
 /**
- * Auto on a single agent never switches harness: once a session has run on a
- * harness, a route to another harness is replaced by a model on the locked
- * harness, preferring this use case's row, then other rows that use that
- * harness, then the model the session last used there.
+ * Auto on a single agent picks a model once, on the session's first routed
+ * turn, and then keeps it: switching model or harness mid-session loses
+ * native context and caused most of Autobuild's problems. A later route keeps
+ * the session's last model; if only its harness is known, it gets a model on
+ * that harness from the table (this row first, then other rows), never a
+ * different harness.
  */
-export function pinAutoRouteToHarness({ routedModel, tier, lockedHarness, lockedModel, config }: HarnessPinInput): HarnessPinResult {
+export function lockAutoRoute({ routedModel, tier, lockedHarness, lockedModel, config }: AutoRouteLockInput): AutoRouteLockResult {
+  if (lockedModel && lockedModel !== 'auto' && (!lockedHarness || harnessFromModel(lockedModel) === lockedHarness)) {
+    return { model: lockedModel, pinned: lockedModel !== routedModel };
+  }
   if (!lockedHarness || harnessFromModel(routedModel) === lockedHarness) {
     return { model: routedModel, pinned: false };
   }
@@ -160,9 +166,6 @@ export function pinAutoRouteToHarness({ routedModel, tier, lockedHarness, locked
   for (const useCase of order) {
     const candidate = routingModelFor(config, useCase);
     if (harnessFromModel(candidate) === lockedHarness) return { model: candidate, pinned: true };
-  }
-  if (lockedModel && lockedModel !== 'auto' && harnessFromModel(lockedModel) === lockedHarness) {
-    return { model: lockedModel, pinned: true };
   }
   return { model: routedModel, pinned: false };
 }

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_ROUTING_MODELS,
   describeRoutingTable,
-  pinAutoRouteToHarness,
+  lockAutoRoute,
   resolveCrewModel,
   routingModelFor,
 } from '../src/shared/utils/agent-routing';
@@ -53,14 +53,16 @@ const shellPrompt = buildCaptainSystemPrompt({ projectName: 'p', projectPath: '/
 check(() => assert.match(shellPrompt, /task_type: build/));
 check(() => assert.doesNotMatch(buildCaptainSystemPrompt({ projectName: 'p', projectPath: '/p', machineName: 'm', hasTools: true }), /Choosing the agent/));
 
-// Auto on a single agent: no lock (first turn) or same harness → the route stands.
-check(() => assert.deepEqual(pinAutoRouteToHarness({ routedModel: 'codex:gpt-6.3-astra', tier: 'build', config }), { model: 'codex:gpt-6.3-astra', pinned: false }));
-check(() => assert.deepEqual(pinAutoRouteToHarness({ routedModel: 'codex:gpt-6.2-sol', tier: 'verify', lockedHarness: 'codex', config }), { model: 'codex:gpt-6.2-sol', pinned: false }));
-// Locked to Claude, routed to Codex for build → Claude model from the table (fallback row).
-check(() => assert.deepEqual(pinAutoRouteToHarness({ routedModel: 'codex:gpt-6.3-astra', tier: 'build', lockedHarness: 'claude', config }), { model: 'claude-sonnet-5-5', pinned: true }));
-// Locked to Codex, routed to Claude for planning → a Codex row (build).
-check(() => assert.deepEqual(pinAutoRouteToHarness({ routedModel: 'claude-opus-5-5', tier: 'plan', lockedHarness: 'codex', config }), { model: 'codex:gpt-6.3-astra', pinned: true }));
-// Locked to a harness with no row → the model the session last used there.
-check(() => assert.deepEqual(pinAutoRouteToHarness({ routedModel: 'claude-opus-5-5', tier: 'plan', lockedHarness: 'antigravity', lockedModel: 'antigravity:gemini-3-pro', config }), { model: 'antigravity:gemini-3-pro', pinned: true }));
+// Auto on a single agent: first turn (nothing locked) → the router's pick stands.
+check(() => assert.deepEqual(lockAutoRoute({ routedModel: 'codex:gpt-6.3-astra', tier: 'build', config }), { model: 'codex:gpt-6.3-astra', pinned: false }));
+// Later turns keep the session's model, even when the router would pick another
+// model on the same harness or a different harness.
+check(() => assert.deepEqual(lockAutoRoute({ routedModel: 'codex:gpt-6.2-sol', tier: 'verify', lockedHarness: 'codex', lockedModel: 'codex:gpt-6.3-astra', config }), { model: 'codex:gpt-6.3-astra', pinned: true }));
+check(() => assert.deepEqual(lockAutoRoute({ routedModel: 'claude-opus-5-5', tier: 'plan', lockedHarness: 'codex', lockedModel: 'codex:gpt-6.3-astra', config }), { model: 'codex:gpt-6.3-astra', pinned: true }));
+check(() => assert.deepEqual(lockAutoRoute({ routedModel: 'claude-sonnet-5-5', tier: 'refine', lockedHarness: 'claude', lockedModel: 'claude-sonnet-5-5', config }), { model: 'claude-sonnet-5-5', pinned: false }));
+// Only the harness known → a model on that harness from the table, never another harness.
+check(() => assert.deepEqual(lockAutoRoute({ routedModel: 'codex:gpt-6.3-astra', tier: 'build', lockedHarness: 'claude', config }), { model: 'claude-sonnet-5-5', pinned: true }));
+// 'auto' is never a lock.
+check(() => assert.deepEqual(lockAutoRoute({ routedModel: 'claude-opus-5-5', tier: 'plan', lockedModel: 'auto', config }), { model: 'claude-opus-5-5', pinned: false }));
 
 console.log(`agent-routing: ${checks} checks passed`);

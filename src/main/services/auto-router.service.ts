@@ -19,6 +19,7 @@ import { EMBEDDED_KEYS } from '../../shared/config/embedded-keys';
 import { analyticsService } from './analytics.service';
 import { flueMetaRouterService } from './flue-meta-router.service';
 import type { FlueMetaRouteDecision, FlueMetaStageDecision } from './flue-meta-router.service';
+import { routeWithJev } from './jev-router.service';
 import Store from 'electron-store';
 import { execFileSync } from 'child_process';
 import * as os from 'os';
@@ -2121,6 +2122,12 @@ function candidateModelsByTierForMeta(
   return result;
 }
 
+/** Jev (TypeSafe) key for Auto Routing: settings, then TYPESAFE_API_KEY. */
+function getJevKey(): string {
+  const settings = getSettingsObject();
+  return (typeof settings.jevApiKey === 'string' && settings.jevApiKey.trim()) || process.env.TYPESAFE_API_KEY || '';
+}
+
 function getCerebrasKey(): string {
   const settings = getSettingsObject();
   return (settings.cerebrasApiKey as string) || EMBEDDED_KEYS.cerebras || process.env.CEREBRAS_API_KEY || '';
@@ -2763,10 +2770,26 @@ class AutoRouterService {
       && !routeOptions.prePlanActive
       && !routeOptions.prePlanForced
     ) {
+      const jevKey = getJevKey();
       const cerebrasKey = getCerebrasKey();
-      if (cerebrasKey) {
+      if (jevKey || cerebrasKey) {
         const candidateModelsByTier = candidateModelsByTierForMeta(config, signals, routeOptions);
-        const meta = await flueMetaRouterService.route({
+        // Jev (fast typed classifier) first; Cerebras when Jev has no key or no
+        // usable answer. Both feed the same checks below.
+        const jevMeta = jevKey
+          ? await routeWithJev(jevKey, {
+            message,
+            config,
+            customCategories,
+            attachmentTypes: routeOptions.attachmentTypes || [],
+            permissionMode: routeOptions.permissionMode,
+            recentContext: (routeOptions.recentMessages || [])
+              .slice(-4)
+              .map((recent) => `${recent.role}: ${(recent.content || '').slice(0, 400)}`)
+              .join('\n'),
+          })
+          : null;
+        const meta = jevMeta ?? (!cerebrasKey ? null : await flueMetaRouterService.route({
           sessionId,
           message,
           domain: signals.domain,
@@ -2787,7 +2810,7 @@ class AutoRouterService {
           goalObjective: routeOptions.goalObjective,
           goalSource: routeOptions.goalSource,
           cerebrasKey,
-        });
+        }));
 
         if (meta && meta.confidence >= META_MIN_CONFIDENCE) {
           if (

@@ -79,7 +79,7 @@ import { truncateMiddlePreservingTail } from '../../shared/utils/prompt-truncati
 import { findUsableLocalExecutable } from '../utils/local-executable';
 import { transcriptEntriesToChatMessages, transcriptService, type TranscriptEntry } from './transcript.service';
 import { filterInternalPromptEchoes, hasRecoverableOutput, mergeRecoveredStreamMessages, harnessFromModel } from '../../shared/utils/message-recovery';
-import { pinAutoRouteToHarness } from '../../shared/utils/agent-routing';
+import { lockAutoRoute } from '../../shared/utils/agent-routing';
 import { translateHarnessPolicy } from './harness-policy.service';
 import {
   ZAI_ANTHROPIC_BASE_URL,
@@ -6391,6 +6391,14 @@ ${bundledPlaybook}`;
           // resume is cheaper than rebuilding context) and switches only on
           // genuinely new intents.
           const continuationRoute = await this.resolveLastAssistantRoute(sessionId, normalizedSupplementalMessages, recentRoutingMessages);
+          // Auto picks the model once: the session's first routed turn. After that
+          // the session keeps the model it last ran on (one picked by hand counts),
+          // so it never switches model or harness mid-session.
+          const lockedHarness = continuationRoute.harness
+            ?? (this.sessionStore.get(`harnessState.${sessionId}.autoLockedHarness`) as Harness | undefined);
+          const lockedModel = continuationRoute.harness
+            ? continuationRoute.model
+            : (this.sessionStore.get(`harnessState.${sessionId}.autoLockedModel`) as string | undefined);
 
           const routingDecision = await autoRouterService.classifyAndRoute(sessionId, userMessage, {
             gstackMode: gstackMode || undefined,
@@ -6408,20 +6416,14 @@ ${bundledPlaybook}`;
             prePlanActive: Boolean(autoPlanningState),
             prePlanBypassed: autoPlanningBypassed,
             prePlanForced: autoPlanningForced,
+            // Model already chosen: skip the classifier call (Jev/Cerebras) and its latency.
+            skipMetaController: Boolean(lockedModel && lockedModel !== 'auto'),
           });
           // Autobuild's multi-harness helper stages are retired: an Auto turn runs
           // on one agent. Captains start separate agents per task instead.
           routingDecision.orchestration = undefined;
-          // A single agent never switches harness: Auto stays on the harness the
-          // session last ran on (a model the user picks by hand moves it), and a
-          // route to another harness uses the routing table's model for this one.
-          const lockedHarness = continuationRoute.harness
-            ?? (this.sessionStore.get(`harnessState.${sessionId}.autoLockedHarness`) as Harness | undefined);
-          const lockedModel = continuationRoute.harness
-            ? continuationRoute.model
-            : (this.sessionStore.get(`harnessState.${sessionId}.autoLockedModel`) as string | undefined);
           const routerSettings = this.store.get('settings', {}) as Record<string, unknown>;
-          const harnessPin = pinAutoRouteToHarness({
+          const harnessPin = lockAutoRoute({
             routedModel: routingDecision.resolvedModel,
             tier: routingDecision.tier,
             lockedHarness,
@@ -6430,9 +6432,9 @@ ${bundledPlaybook}`;
           });
           if (harnessPin.pinned) {
             console.log(
-              `[Claude Service] Auto kept harness ${lockedHarness}: ${routingDecision.resolvedModel} → ${harnessPin.model}`,
+              `[Claude Service] Auto kept the session's model: ${routingDecision.resolvedModel} → ${harnessPin.model}`,
             );
-            routingDecision.reason = `${routingDecision.reason}; kept session harness ${lockedHarness} (${harnessPin.model})`;
+            routingDecision.reason = `${routingDecision.reason}; kept the session's model ${harnessPin.model}`;
             routingDecision.resolvedModel = harnessPin.model;
             routingDecision.resolvedHarness = harnessFromModel(harnessPin.model);
           }

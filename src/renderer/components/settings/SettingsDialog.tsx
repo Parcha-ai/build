@@ -405,6 +405,8 @@ export default function SettingsDialog() {
   const [zaiApiKey, setZaiApiKey] = useState('');
   const [showZaiApiKey, setShowZaiApiKey] = useState(false);
   const [cerebrasApiKey, setCerebrasApiKey] = useState('');
+  const [jevApiKey, setJevApiKey] = useState('');
+  const [showJevApiKey, setShowJevApiKey] = useState(false);
   const [showCerebrasApiKey, setShowCerebrasApiKey] = useState(false);
   const [xaiApiKey, setXaiApiKey] = useState('');
   const [showXaiApiKey, setShowXaiApiKey] = useState(false);
@@ -490,7 +492,7 @@ export default function SettingsDialog() {
   }, []);
 
   // Auto-save app settings (toggles and time picker)
-  const autoSaveAppSettings = useCallback(async (updates: { qmdEnabled?: boolean; ultraPlanMode?: boolean; showClearContextOnPlanAccept?: boolean; inAppBrowserUrlPatterns?: string[]; foundryEnabled?: boolean; foundryBaseUrl?: string; foundryApiKey?: string; foundryDefaultSonnetModel?: string; foundryDefaultHaikuModel?: string; foundryDefaultOpusModel?: string; customModels?: typeof customModels; cursorApiKey?: string; deepseekApiKey?: string; geminiApiKey?: string; zaiApiKey?: string; xaiApiKey?: string; cerebrasApiKey?: string; autoRouterConfig?: any }) => {
+  const autoSaveAppSettings = useCallback(async (updates: { qmdEnabled?: boolean; ultraPlanMode?: boolean; showClearContextOnPlanAccept?: boolean; inAppBrowserUrlPatterns?: string[]; foundryEnabled?: boolean; foundryBaseUrl?: string; foundryApiKey?: string; foundryDefaultSonnetModel?: string; foundryDefaultHaikuModel?: string; foundryDefaultOpusModel?: string; customModels?: typeof customModels; cursorApiKey?: string; deepseekApiKey?: string; geminiApiKey?: string; zaiApiKey?: string; xaiApiKey?: string; cerebrasApiKey?: string; jevApiKey?: string; autoRouterConfig?: any }) => {
     showSaveIndicator();
     try {
       await window.electronAPI.settings.set(updates);
@@ -641,6 +643,7 @@ export default function SettingsDialog() {
           setDeepseekApiKey((appSettings as any).deepseekApiKey || '');
           setZaiApiKey((appSettings as any).zaiApiKey || '');
           setCerebrasApiKey((appSettings as any).cerebrasApiKey || '');
+          setJevApiKey((appSettings as any).jevApiKey || '');
           setXaiApiKey((appSettings as any).xaiApiKey || '');
           // Auto Build config
           const savedAutoConfig = (appSettings as any).autoRouterConfig;
@@ -1282,6 +1285,26 @@ export default function SettingsDialog() {
           </ul>
         </div>
 
+        {/* Jev (TypeSafe) — the fast classifier Auto uses to pick a row */}
+        <div className="space-y-2 border border-line p-3" data-jev-key>
+          <label className="block text-[11px] font-medium uppercase tracking-[0.04em] text-fg-4">
+            Jev API key (TypeSafe)
+          </label>
+          <ApiKeyInput
+            value={jevApiKey}
+            onChange={setJevApiKey}
+            show={showJevApiKey}
+            onToggleShow={() => setShowJevApiKey(!showJevApiKey)}
+            placeholder="TypeSafe API key"
+            onSave={(value) => autoSaveAppSettings({ jevApiKey: value })}
+            isLoading={isLoading}
+            handleDebouncedChange={handleDebouncedChange}
+          />
+          <p className="text-[12px] text-fg-4">
+            Auto asks Jev which row fits a new session&apos;s first request. It runs once per session, since the model then stays fixed. Without a key, Auto uses Cerebras below, then keyword rules.
+          </p>
+        </div>
+
         {/* Cerebras API Key — enables intelligent routing */}
         <div className="space-y-2 border border-line p-3">
           <label className="block text-[11px] font-medium uppercase tracking-[0.04em] text-fg-4">
@@ -1298,7 +1321,7 @@ export default function SettingsDialog() {
             handleDebouncedChange={handleDebouncedChange}
           />
           <p className="text-[12px] text-fg-4">
-            Optional. Lets Auto classify turns with a model. Without it, Auto uses keyword heuristics.{' '}
+            Fallback classifier when Jev has no key or no confident answer. Without either key, Auto uses keyword rules.{' '}
             <a
               href="#"
               onClick={(e) => {
