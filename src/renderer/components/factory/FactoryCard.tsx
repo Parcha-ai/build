@@ -369,10 +369,22 @@ function FactoryCardImpl({ session, column, prResult, isStreaming, needsYou, nee
           style={!needsYou && !isStreaming ? { boxShadow: 'inset 0 0 0 1.5px rgba(255,255,255,0.22)' } : undefined}
         />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium leading-[18px] text-fg" title={getSessionDisplayName(session)}>
+          {/* The name wraps: a card is only useful when you can read which agent it is. */}
+          <div className="break-words text-[13px] font-medium leading-[18px] text-fg [overflow-wrap:anywhere]" data-factory-title>
             {getSessionDisplayName(session)}
           </div>
-          <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-fg-4">
+          {tag && (
+            <div className="mt-1 flex" data-factory-runtime>
+              <span
+                className="max-w-full truncate rounded-sm px-1.5 py-[1px] font-mono text-[9.5px] text-fg-3"
+                style={{ boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.14)' }}
+                title={model}
+              >
+                {tag}
+              </span>
+            </div>
+          )}
+          <div className="mt-1 flex items-center gap-1.5 truncate text-[11px] text-fg-4">
             <span className="truncate">{projectLabel(session)}</span>
             <span className="text-fg-5">·</span>
             <Server size={10} className="flex-shrink-0 text-fg-5" />
@@ -393,15 +405,6 @@ function FactoryCardImpl({ session, column, prResult, isStreaming, needsYou, nee
         >
           {archived ? <ArchiveRestore size={12} /> : <Archive size={12} />}
         </button>
-        {tag && (
-          <span
-            className="flex-shrink-0 whitespace-nowrap rounded-sm px-1.5 py-[1px] font-mono text-[9.5px] text-fg-3"
-            style={{ boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.14)' }}
-            title={model}
-          >
-            {tag}
-          </span>
-        )}
       </div>
 
       {/* Branch + PR */}
