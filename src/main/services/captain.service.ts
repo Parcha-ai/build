@@ -76,6 +76,17 @@ import { describeRoutingTable, resolveCrewModel } from '../../shared/utils/agent
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- electron-store's typings hide get() here, as in auto-router.service.
 let settingsStore: any = null;
+/** Default Captain model from Auto Routing settings (settings.defaultCaptainModel). */
+export function defaultCaptainModel(): string | undefined {
+  try {
+    settingsStore ??= new Store({ name: 'claudette-settings' });
+    const value = (settingsStore.get('settings', {}) as { defaultCaptainModel?: unknown }).defaultCaptainModel;
+    return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The Auto Routing table (settings.autoRouterConfig), read fresh so edits apply to the next agent. */
 function routingConfig(): Partial<AutoRouterConfig> | undefined {
   try {
@@ -382,7 +393,7 @@ class CaptainService {
   /** The model a Captain runs on when its chat has none picked (undefined for non-Captains). */
   modelFor(session: Session): string | undefined {
     if (!isCaptainSession(session) || !session.projectId) return undefined;
-    const projectModel = captainModelFor(workspaceRegistry.getProject(session.projectId));
+    const projectModel = captainModelFor(workspaceRegistry.getProject(session.projectId), defaultCaptainModel());
     // A mission Captain keeps the model it was started with.
     if (isCrewCaptain(session) && session.model && session.model !== 'auto') return session.model;
     return projectModel;
@@ -404,7 +415,7 @@ class CaptainService {
     if (!this.creator) throw new Error('Captain creation is not configured');
     const creator = this.creator;
     const run = (async () => {
-      const created = await creator.createCaptainChat(project.id, captainModelFor(project));
+      const created = await creator.createCaptainChat(project.id, captainModelFor(project, defaultCaptainModel()));
       workspaceRegistry.updateProject(project.id, { captainSessionId: created.id });
       const session = this.pinCaptainName(created, project);
       console.log(`[Captain] Created captain ${session.id.substring(0, 8)} for project "${project.name}" (${project.machineId})`);
@@ -432,7 +443,7 @@ class CaptainService {
     const name = typeof opts.name === 'string' ? opts.name.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
     const picked = typeof opts.model === 'string' ? opts.model.trim() : '';
     // A Captain never goes through Auto routing: it needs one fixed, strong model.
-    const model = picked && picked !== 'auto' ? picked : captainModelFor(project);
+    const model = picked && picked !== 'auto' ? picked : captainModelFor(project, defaultCaptainModel());
     let session = await this.creator.createCaptainChat(project.id, model, { scope: 'crew', name: name || NEW_CAPTAIN_NAME });
     if (name) {
       // A name given up front is AJ's: keep it over the title made from the first message.
@@ -466,13 +477,20 @@ class CaptainService {
     return next;
   }
 
-  /** Keep the captain chat's model in step with Project.captainModel. */
+  /** After the default Captain model changes: re-sync every project Captain that has no model of its own. */
+  syncAllCaptainModels(): void {
+    for (const project of workspaceRegistry.snapshot().projects) {
+      if (!project.captainModel?.trim()) this.syncCaptainModel(project);
+    }
+  }
+
+  /** Keep the captain chat's model in step with Project.captainModel (or the default). */
   syncCaptainModel(project: Project): void {
     if (!project.captainSessionId) return;
     const key = `sessions.${project.captainSessionId}`;
     const session = sessionStore().get(key) as Session | undefined;
     if (!session || !isCaptainSession(session)) return;
-    const model = captainModelFor(project);
+    const model = captainModelFor(project, defaultCaptainModel());
     if (session.model === model) return;
     sessionStore().set(key, { ...session, model, updatedAt: session.updatedAt });
   }

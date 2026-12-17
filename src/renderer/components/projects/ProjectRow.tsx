@@ -12,6 +12,7 @@ import { useSessionStore } from '../../stores/session.store';
 import { AnchoredPopover, ConfirmDialog, ConnectionDot, MenuItem, connectionLabel } from './workspace-ui';
 import { CaptainModelMenu } from './ProjectView';
 import { captainModelFor, nestCrewUnderCaptains } from '../../../shared/utils/captain';
+import { useDefaultCaptainModel } from '../../hooks/useDefaultCaptainModel';
 import { formatModelLabel } from '../../../shared/utils/model-labels';
 import { APP_NAME } from '../../../shared/constants/brand';
 
@@ -127,6 +128,7 @@ export default function ProjectRow({
   dragProps, dropBefore, isDragging,
 }: ProjectRowProps) {
   const updateProject = useWorkspaceStore((s) => s.updateProject);
+  const defaultCaptainModel = useDefaultCaptainModel();
   const removeProject = useWorkspaceStore((s) => s.removeProject);
   const revealProject = useWorkspaceStore((s) => s.revealProject);
   const createChatInProject = useWorkspaceStore((s) => s.createChatInProject);
@@ -370,7 +372,7 @@ export default function ProjectRow({
           </MenuItem>
           <MenuItem
             icon={<Crown size={13} className="opacity-60" />}
-            hint={formatModelLabel(captainModelFor(project)) || captainModelFor(project)}
+            hint={formatModelLabel(captainModelFor(project, defaultCaptainModel)) || captainModelFor(project, defaultCaptainModel)}
             onClick={() => { const anchor = menuAnchor; closeMenu(); setCaptainModelAnchor(anchor); }}
           >
             Captain model

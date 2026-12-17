@@ -47,9 +47,14 @@ export function isCaptainSession(session: { role?: string } | null | undefined):
   return session?.role === 'captain';
 }
 
-export function captainModelFor(project: { captainModel?: string } | null | undefined): string {
+/**
+ * The model a project's Captain runs on: the project's own pick, else the
+ * default Captain model from Auto Routing settings, else DEFAULT_CAPTAIN_MODEL.
+ */
+export function captainModelFor(project: { captainModel?: string } | null | undefined, defaultModel?: string | null): string {
   const model = project?.captainModel?.trim();
-  return model || DEFAULT_CAPTAIN_MODEL;
+  const fallback = defaultModel?.trim();
+  return model || (fallback && fallback !== 'auto' ? fallback : DEFAULT_CAPTAIN_MODEL);
 }
 
 // ─── scope: the project's Captain vs a mission Captain and its crew ─────────

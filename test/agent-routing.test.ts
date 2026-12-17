@@ -12,7 +12,7 @@ import {
   resolveCrewModel,
   routingModelFor,
 } from '../src/shared/utils/agent-routing';
-import { buildCaptainSystemPrompt } from '../src/shared/utils/captain';
+import { buildCaptainSystemPrompt, captainModelFor, DEFAULT_CAPTAIN_MODEL } from '../src/shared/utils/captain';
 
 const config = {
   planModel: 'claude-opus-5-5',
@@ -64,5 +64,11 @@ check(() => assert.deepEqual(lockAutoRoute({ routedModel: 'claude-sonnet-5-5', t
 check(() => assert.deepEqual(lockAutoRoute({ routedModel: 'codex:gpt-6.3-astra', tier: 'build', lockedHarness: 'claude', config }), { model: 'claude-sonnet-5-5', pinned: true }));
 // 'auto' is never a lock.
 check(() => assert.deepEqual(lockAutoRoute({ routedModel: 'claude-opus-5-5', tier: 'plan', lockedModel: 'auto', config }), { model: 'claude-opus-5-5', pinned: false }));
+
+// Captain model: the project's own pick, else the Auto Routing default, else the built-in default.
+check(() => assert.equal(captainModelFor({ captainModel: 'codex:gpt-6.3-astra' }, 'claude-opus-5-5'), 'codex:gpt-6.3-astra'));
+check(() => assert.equal(captainModelFor({}, 'claude-opus-5-5'), 'claude-opus-5-5'));
+check(() => assert.equal(captainModelFor({}, 'auto'), DEFAULT_CAPTAIN_MODEL));
+check(() => assert.equal(captainModelFor(undefined, undefined), DEFAULT_CAPTAIN_MODEL));
 
 console.log(`agent-routing: ${checks} checks passed`);

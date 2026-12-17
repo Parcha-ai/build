@@ -26,6 +26,8 @@ import { CASCADE_MODE_ID } from '../../../shared/config/cascade';
 import { stripTerminalControlSequences } from '../../../shared/utils/remote-workdir';
 import { APP_NAME } from '../../../shared/constants/brand';
 import { ROUTING_USE_CASES } from '../../../shared/utils/agent-routing';
+import { DEFAULT_CAPTAIN_MODEL } from '../../../shared/utils/captain';
+import { DEFAULT_CAPTAIN_MODEL_EVENT } from '../../hooks/useDefaultCaptainModel';
 
 type TabId = 'general' | 'connections' | 'remotes' | 'agentrun' | 'autoBuild' | 'parable' | 'agents' | 'releases';
 
@@ -406,6 +408,7 @@ export default function SettingsDialog() {
   const [showZaiApiKey, setShowZaiApiKey] = useState(false);
   const [cerebrasApiKey, setCerebrasApiKey] = useState('');
   const [jevApiKey, setJevApiKey] = useState('');
+  const [defaultCaptainModel, setDefaultCaptainModel] = useState('');
   const [showJevApiKey, setShowJevApiKey] = useState(false);
   const [showCerebrasApiKey, setShowCerebrasApiKey] = useState(false);
   const [xaiApiKey, setXaiApiKey] = useState('');
@@ -492,7 +495,7 @@ export default function SettingsDialog() {
   }, []);
 
   // Auto-save app settings (toggles and time picker)
-  const autoSaveAppSettings = useCallback(async (updates: { qmdEnabled?: boolean; ultraPlanMode?: boolean; showClearContextOnPlanAccept?: boolean; inAppBrowserUrlPatterns?: string[]; foundryEnabled?: boolean; foundryBaseUrl?: string; foundryApiKey?: string; foundryDefaultSonnetModel?: string; foundryDefaultHaikuModel?: string; foundryDefaultOpusModel?: string; customModels?: typeof customModels; cursorApiKey?: string; deepseekApiKey?: string; geminiApiKey?: string; zaiApiKey?: string; xaiApiKey?: string; cerebrasApiKey?: string; jevApiKey?: string; autoRouterConfig?: any }) => {
+  const autoSaveAppSettings = useCallback(async (updates: { qmdEnabled?: boolean; ultraPlanMode?: boolean; showClearContextOnPlanAccept?: boolean; inAppBrowserUrlPatterns?: string[]; foundryEnabled?: boolean; foundryBaseUrl?: string; foundryApiKey?: string; foundryDefaultSonnetModel?: string; foundryDefaultHaikuModel?: string; foundryDefaultOpusModel?: string; customModels?: typeof customModels; cursorApiKey?: string; deepseekApiKey?: string; geminiApiKey?: string; zaiApiKey?: string; xaiApiKey?: string; cerebrasApiKey?: string; jevApiKey?: string; defaultCaptainModel?: string; autoRouterConfig?: any }) => {
     showSaveIndicator();
     try {
       await window.electronAPI.settings.set(updates);
@@ -644,6 +647,7 @@ export default function SettingsDialog() {
           setZaiApiKey((appSettings as any).zaiApiKey || '');
           setCerebrasApiKey((appSettings as any).cerebrasApiKey || '');
           setJevApiKey((appSettings as any).jevApiKey || '');
+          setDefaultCaptainModel((appSettings as any).defaultCaptainModel || '');
           setXaiApiKey((appSettings as any).xaiApiKey || '');
           // Auto Build config
           const savedAutoConfig = (appSettings as any).autoRouterConfig;
@@ -1280,9 +1284,35 @@ export default function SettingsDialog() {
             Pick the harness and model for each kind of task. One table drives both ways agents start:
           </p>
           <ul className="mb-1 space-y-1 text-[12px] text-claude-text-secondary" data-routing-uses>
-            <li><span className="font-medium text-fg-2">Auto on a single agent</span> picks a row each turn but never switches harness: after its first turn the agent stays on that harness and uses the row&apos;s model for it.</li>
+            <li><span className="font-medium text-fg-2">Auto on a single agent</span> picks a row on the session&apos;s first turn. The session then keeps that model: it never switches model or harness mid-session.</li>
             <li><span className="font-medium text-fg-2">Captains</span> start each crew agent with the model for its task type (the id shown under each row).</li>
           </ul>
+        </div>
+
+        {/* Captain: the model every Captain runs on unless its project picks one */}
+        <div className="border border-claude-border/20 bg-ink-1 px-2 py-2" data-routing-row="captain">
+          <div className="grid grid-cols-[170px_minmax(220px,1fr)] items-center gap-2">
+            <div className="min-w-0">
+              <div className="text-[13px] text-fg">Captain</div>
+              <div className="text-[11px] text-claude-text-secondary" title="A project's own Captain model (in its menu) overrides this.">Runs projects and missions</div>
+            </div>
+            <select
+              value={defaultCaptainModel || DEFAULT_CAPTAIN_MODEL}
+              onChange={(e) => {
+                setDefaultCaptainModel(e.target.value);
+                autoSaveAppSettings({ defaultCaptainModel: e.target.value });
+                window.dispatchEvent(new CustomEvent(DEFAULT_CAPTAIN_MODEL_EVENT, { detail: e.target.value }));
+              }}
+              className="min-w-0 bg-ink-3 border-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)] px-2 py-1.5 text-xs text-claude-text focus:outline-none focus:ring-1 focus:ring-accent/50 appearance-none cursor-pointer"
+              title="Default model for Captains; a project's own Captain model overrides it"
+            >
+              {[...allModels, ...(allModels.some((m) => m.id === (defaultCaptainModel || DEFAULT_CAPTAIN_MODEL)) ? [] : [{ id: defaultCaptainModel || DEFAULT_CAPTAIN_MODEL, name: defaultCaptainModel || DEFAULT_CAPTAIN_MODEL, harness: getHarnessLabel(defaultCaptainModel || DEFAULT_CAPTAIN_MODEL) }])].map(m => (
+                <option key={`captain-${m.id}`} value={m.id}>
+                  {m.harness ? `${m.name.replace(/ \(Codex\)| \(Cursor\)/, '')} [${m.harness}]` : m.name}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         {/* Jev (TypeSafe) — the fast classifier Auto uses to pick a row */}

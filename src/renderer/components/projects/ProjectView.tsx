@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Crown, Kanban, MessagesSquare } from 'lucide-react';
 import type { Session } from '../../../shared/types';
 import type { AgentBusLogEntry, AgentBusMessageState, Project } from '../../../shared/types/workspace';
+import { useDefaultCaptainModel } from '../../hooks/useDefaultCaptainModel';
 import { captainLabel, captainModelFor, captainStateLabel, isCrewCaptain } from '../../../shared/utils/captain';
 import { relativeTime } from '../../../shared/utils/factory-columns';
 import { useCaptainStore } from '../../stores/captain.store';
@@ -119,7 +120,8 @@ export function CaptainModelMenu({
   const loadAvailableModels = useSessionStore((s) => s.loadAvailableModels);
   const setCaptainModel = useWorkspaceStore((s) => s.setCaptainModel);
   const updateProject = useWorkspaceStore((s) => s.updateProject);
-  const current = captainModelFor(project);
+  const defaultCaptainModel = useDefaultCaptainModel();
+  const current = captainModelFor(project, defaultCaptainModel);
   const watching = project.captainWatchesCrew !== false;
   useEffect(() => {
     if (availableModels.length === 0) void loadAvailableModels();
@@ -196,6 +198,7 @@ export default function ProjectView({ session, project, sidePanelOpen = false }:
   const [split, setSplit] = useState(readSplit);
   const [resizing, setResizing] = useState(false);
   const [modelAnchor, setModelAnchor] = useState<HTMLElement | null>(null);
+  const defaultCaptainModel = useDefaultCaptainModel();
   const containerRef = useRef<HTMLDivElement>(null);
   const availableModels = useSessionStore((s) => s.availableModels);
 
@@ -228,8 +231,8 @@ export default function ProjectView({ session, project, sidePanelOpen = false }:
   }, [session.id]);
   const selectedModel = useSessionStore((s) => s.selectedModel[session.id]);
   const captainModel = mission
-    ? (selectedModel && selectedModel !== 'auto' ? selectedModel : session.model && session.model !== 'auto' ? session.model : captainModelFor(project))
-    : captainModelFor(project);
+    ? (selectedModel && selectedModel !== 'auto' ? selectedModel : session.model && session.model !== 'auto' ? session.model : captainModelFor(project, defaultCaptainModel))
+    : captainModelFor(project, defaultCaptainModel);
   const modelLabel = availableModels.find((m) => m.id === captainModel)?.name || formatModelLabel(captainModel) || captainModel;
 
   return (
