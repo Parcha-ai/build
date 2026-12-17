@@ -15,7 +15,19 @@ export function registerSettingsHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.SETTINGS_SET, async (_, settings) => {
-    return settingsService.setSettings(settings);
+    const result = settingsService.setSettings(settings);
+    // The default Captain model (Auto Routing tab) applies to project Captains
+    // that have no model of their own, including ones already running.
+    if (settings && typeof settings === 'object' && 'defaultCaptainModel' in settings) {
+      try {
+        // Lazy: captain.service pulls in most of the app.
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        require('../services/captain.service').captainService.syncAllCaptainModels();
+      } catch (error) {
+        console.warn('[Settings] Could not re-sync Captain models:', error);
+      }
+    }
+    return result;
   });
 
   ipcMain.handle(IPC_CHANNELS.SETTINGS_RESET, async () => {

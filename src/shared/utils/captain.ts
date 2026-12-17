@@ -47,9 +47,14 @@ export function isCaptainSession(session: { role?: string } | null | undefined):
   return session?.role === 'captain';
 }
 
-export function captainModelFor(project: { captainModel?: string } | null | undefined): string {
+/**
+ * The model a project's Captain runs on: the project's own pick, else the
+ * default Captain model from Auto Routing settings, else DEFAULT_CAPTAIN_MODEL.
+ */
+export function captainModelFor(project: { captainModel?: string } | null | undefined, defaultModel?: string | null): string {
   const model = project?.captainModel?.trim();
-  return model || DEFAULT_CAPTAIN_MODEL;
+  const fallback = defaultModel?.trim();
+  return model || (fallback && fallback !== 'auto' ? fallback : DEFAULT_CAPTAIN_MODEL);
 }
 
 // ─── scope: the project's Captain vs a mission Captain and its crew ─────────
@@ -626,6 +631,21 @@ export interface CaptainPromptInput {
    * hasTools false, the prompt teaches the same tools as curl calls.
    */
   shellToolsUrl?: string;
+  /**
+   * The Auto Routing table as prompt lines (describeRoutingTable): which
+   * task_type to pass to start_session for which kind of task.
+   */
+  routing?: string;
+}
+
+/** How a Captain picks the agent (harness + model) for each task: by task_type. */
+function captainRoutingSection(input: CaptainPromptInput): string {
+  if (!input.routing?.trim()) return '';
+  return `### Choosing the agent for a task
+AJ's Auto Routing settings decide which harness and model runs each kind of task. Pass the matching task_type when you start an agent and ${APP_NAME} starts it with that model; pass model only when AJ asks for a specific one.
+${input.routing.trim()}
+
+`;
 }
 
 // ─── shell tools (harnesses without MCP) ────────────────────────────────────
@@ -640,7 +660,7 @@ const CAPTAIN_SHELL_KEYS: Record<CaptainShellTool, string[]> = {
   read_session: ['session_id', 'limit'],
   send_to_session: ['session_id'],
   get_pr_status: ['session_id'],
-  start_session: ['title', 'model', 'run_mode', 'base_branch'],
+  start_session: ['title', 'task_type', 'model', 'run_mode', 'base_branch'],
   read_memory: [],
   write_memory: [],
 };
@@ -744,8 +764,8 @@ ${block(call('read_session', ['session_id: <id from list_sessions>', 'limit: 12'
 ${block(call('send_to_session', ['session_id: <id>', '', 'One short, specific instruction.']))}
 - get_pr_status: fresh GitHub PR status for one chat's branch.
 ${block(call('get_pr_status', ['session_id: <id>']))}
-- start_session: start ${mission ? 'an agent in your crew' : 'a new chat'} with a self-contained first prompt. It gets its own git worktree and branch (run_mode: local puts it in the project folder; base_branch picks the branch the worktree starts from; model is optional, e.g. claude-opus-5-5 or codex:gpt-6-sol). It ${mission ? 'shows' : 'joins your crew and shows'} nested under you in the sidebar. Use this, not your harness's own subagents: only chats started here are visible to AJ and tracked on the board.
-${block(call('start_session', ['title: Short task title', 'run_mode: worktree', '', 'The full brief: goal, where to look, how to check the work, what to hand back.']))}
+- start_session: start ${mission ? 'an agent in your crew' : 'a new chat'} with a self-contained first prompt. It gets its own git worktree and branch (run_mode: local puts it in the project folder; base_branch picks the branch the worktree starts from; task_type picks the agent from AJ's Auto Routing table, e.g. build, verify, refine; model overrides it, e.g. claude-opus-5-5). It ${mission ? 'shows' : 'joins your crew and shows'} nested under you in the sidebar. Use this, not your harness's own subagents: only chats started here are visible to AJ and tracked on the board.
+${block(call('start_session', ['title: Short task title', 'task_type: build', 'run_mode: worktree', '', 'The full brief: goal, where to look, how to check the work, what to hand back.']))}
 - read_memory / write_memory: your ${mission ? 'mission' : 'project'} memory (shown below each turn). write_memory replaces it whole.
 ${block(call('write_memory', ['', 'The full new memory, in markdown.']))}
 
@@ -823,7 +843,7 @@ Turns tagged "**Captain (${input.projectName}):**" come from the project's own C
 - Only message the agents in your crew. Other chats in the project belong to AJ or to another Captain.
 - Don't invent status: if you didn't read it, say so.
 
-${captainToolsSection(input, true)}
+${captainRoutingSection(input)}${captainToolsSection(input, true)}
 
 ${memorySection}`;
 }
@@ -866,7 +886,7 @@ Turns tagged "**Q (via Build HQ):**" come from Q, AJ's chief of staff (his ChatG
 - Never merge, close or delete anything, and never answer a permission prompt, without AJ's say-so. A green PR is a "Needs you: ready to merge" line, not an action.
 - Only message chats in this project. Don't invent status: if you didn't read it, say so.
 
-${captainToolsSection(input, false)}
+${captainRoutingSection(input)}${captainToolsSection(input, false)}
 
 ${memorySection}`;
 }
