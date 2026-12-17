@@ -111,6 +111,18 @@ code, pre, kbd, samp {
   animation: graphite-shimmer 2.4s linear infinite;
 }
 
+/* Thinking ticker: each new sentence fades in as it starts typing */
+@keyframes thinking-sentence-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.thinking-sentence-in {
+  animation: thinking-sentence-in 180ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking-sentence-in { animation: none; }
+}
+
 /* Graphite: soft pulsing status dot */
 @keyframes graphite-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
