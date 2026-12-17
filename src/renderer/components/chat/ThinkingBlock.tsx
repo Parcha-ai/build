@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Brain, Loader2, ChevronRight, ChevronDown, Zap } from 'lucide-react';
-import { flattenThinking, nextRevealCount, trimRevealStart } from '../../../shared/utils/thinking-line';
+import { advanceTicker, completeThinkingSentences, TICKER_MAX_BACKLOG, type TickerState } from '../../../shared/utils/thinking-line';
 import type { CompactionStatus } from '../../../shared/types';
 
 interface ThinkingBlockProps {
@@ -84,27 +84,27 @@ export default function ThinkingBlock({ content, isStreaming, isCompacting, comp
   const label = hasGStack ? `[${gstackLabel}] ${baseLabel}` : baseLabel;
   const Icon = isCompacting ? Zap : Brain;
   // While reasoning streams (collapsed), the reasoning itself replaces the label.
-  const marqueeText = isStreaming && !isCompacting && !isExpanded ? flattenThinking(content) : '';
-  const showMarquee = Boolean(marqueeText);
+  const sentences = isStreaming && !isCompacting && !isExpanded ? completeThinkingSentences(content) : [];
+  const showMarquee = sentences.length > 0;
 
   return (
     <div className="text-[12.5px]">
       {/* Header row - clickable */}
       <button
         onClick={() => setIsExpanded(!isExpanded)}
-        className="flex w-full max-w-full items-center gap-1.5 py-0.5 text-left text-fg-4 transition-colors hover:text-fg-3"
+        className={`flex w-full max-w-full gap-1.5 py-0.5 text-left text-fg-4 transition-colors hover:text-fg-3 ${showMarquee ? 'items-start' : 'items-center'}`}
       >
         {/* Expand/collapse chevron */}
         {isExpanded ? (
           <ChevronDown size={11} className="flex-shrink-0" />
         ) : (
-          <ChevronRight size={11} className="flex-shrink-0" />
+          <ChevronRight size={11} className={`flex-shrink-0 ${showMarquee ? 'mt-[4px]' : ''}`} />
         )}
 
         {/* Live status dot */}
         {isLive ? (
           <span
-            className="status-pulse h-[7px] w-[7px] flex-shrink-0 rounded-full bg-accent"
+            className={`status-pulse h-[7px] w-[7px] flex-shrink-0 rounded-full bg-accent ${showMarquee ? 'mt-[6px]' : ''}`}
             style={dotStyle}
           />
         ) : (
@@ -113,7 +113,7 @@ export default function ThinkingBlock({ content, isStreaming, isCompacting, comp
 
         {/* Label, or the live reasoning marquee in its place */}
         {showMarquee ? (
-          <ThinkingMarquee text={marqueeText} />
+          <ThinkingTicker sentences={sentences} />
         ) : (
           <span className={isLive ? 'text-shimmer font-medium' : ''} style={labelStyle}>{label}</span>
         )}
@@ -151,50 +151,17 @@ export default function ThinkingBlock({ content, isStreaming, isCompacting, comp
   );
 }
 
-/** On mount mid-stream, start this far back so the line begins full instead of replaying everything. */
-const MARQUEE_MOUNT_LOOKBACK = 120;
-/** Glide smoothing: the line closes ~63% of the gap to its target every this many ms. */
-const MARQUEE_GLIDE_MS = 45;
-/** The glide never trails the newest character by more than this, so it is never clipped. */
-const MARQUEE_MAX_LAG_PX = 4;
-
 /**
- * One-line "stream of consciousness" of the live reasoning. Reasoning arrives
- * in bursts; this types it out at a steady reading pace (nextRevealCount) and
- * glides the line left a little every frame, so it flows instead of jumping.
+ * The live reasoning, one sentence at a time: each complete sentence is typed
+ * out at a steady pace, held briefly, then replaced by the next (advanceTicker).
+ * Long sentences wrap. Falls behind gracefully by skipping to the newest.
  */
-function ThinkingMarquee({ text }: { text: string }) {
-  const boxRef = useRef<HTMLSpanElement>(null);
-  const lineRef = useRef<HTMLSpanElement>(null);
-  const textRef = useRef(text);
-  textRef.current = text;
-  const revealed = useRef(Math.max(0, text.length - MARQUEE_MOUNT_LOOKBACK));
-  const [win, setWin] = useState(() => {
-    const end = Math.floor(revealed.current);
-    return { start: trimRevealStart(text, 0, end), end };
-  });
-  const winRef = useRef(win);
-  winRef.current = win;
-  const shownRef = useRef(text.slice(win.start, win.end));
-  shownRef.current = text.slice(win.start, win.end);
-  const shift = useRef(0); // current translateX, px (positive = moved left)
-  const targetShift = useRef(0);
-  const lastWidth = useRef(0);
-  const lastStart = useRef(win.start);
-
-  // After each render: measure. A trim (start moved, end unchanged) removes text
-  // on the left; move the line by the same width so nothing visibly jumps.
-  useLayoutEffect(() => {
-    const box = boxRef.current;
-    const line = lineRef.current;
-    if (!box || !line) return;
-    const width = line.scrollWidth;
-    if (win.start !== lastStart.current) shift.current -= lastWidth.current - width;
-    lastStart.current = win.start;
-    lastWidth.current = width;
-    targetShift.current = Math.max(0, width - box.clientWidth);
-    line.style.transform = `translateX(${-shift.current}px)`;
-  }, [win]);
+function ThinkingTicker({ sentences }: { sentences: string[] }) {
+  const sentencesRef = useRef(sentences);
+  sentencesRef.current = sentences;
+  // Start no further back than the ticker would ever lag (so a remount mid-stream doesn't replay it all).
+  const state = useRef<TickerState>({ index: Math.max(0, sentences.length - 1 - TICKER_MAX_BACKLOG), typed: 0, heldMs: 0 });
+  const [shown, setShown] = useState({ index: state.current.index, chars: 0 });
 
   useEffect(() => {
     const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -203,70 +170,24 @@ function ThinkingMarquee({ text }: { text: string }) {
     const tick = (now: number) => {
       const dt = Math.min(100, now - last);
       last = now;
-      const full = textRef.current;
-      let current = winRef.current;
-      if (full.slice(current.start, current.end) !== shownRef.current) {
-        // The store trims very long reasoning from the front, shifting every index:
-        // find the shown text again and carry on. Otherwise it's a new block: restart from its tail.
-        const found = shownRef.current ? full.lastIndexOf(shownRef.current) : -1;
-        if (found >= 0) {
-          const delta = found - current.start;
-          revealed.current += delta;
-          current = { start: found, end: current.end + delta };
-        } else {
-          revealed.current = Math.max(0, full.length - MARQUEE_MOUNT_LOOKBACK);
-          const end = Math.floor(revealed.current);
-          current = { start: trimRevealStart(full, 0, end), end };
-          shift.current = 0;
-        }
-        winRef.current = current;
-        shownRef.current = full.slice(current.start, current.end);
-        lastStart.current = current.start;
-        setWin(current);
-      }
-      revealed.current = reduceMotion ? full.length : nextRevealCount(revealed.current, full.length, dt);
-      const end = Math.floor(revealed.current);
-      const start = Math.min(current.start, end);
-      const trimmed = trimRevealStart(full, start, current.end);
-      if (trimmed !== start) setWin({ start: trimmed, end: current.end }); // trim alone, so its width is measurable
-      else if (end !== winRef.current.end || start !== winRef.current.start) setWin({ start, end });
-      // Glide toward the target every frame.
-      const line = lineRef.current;
-      if (line) {
-        const gap = targetShift.current - shift.current;
-        shift.current = reduceMotion || Math.abs(gap) < 0.25 ? targetShift.current : shift.current + gap * (1 - Math.exp(-dt / MARQUEE_GLIDE_MS));
-        shift.current = Math.max(shift.current, targetShift.current - MARQUEE_MAX_LAG_PX);
-        line.style.transform = `translateX(${-shift.current}px)`;
-      }
+      const list = sentencesRef.current;
+      let next = advanceTicker(state.current, list, dt);
+      if (reduceMotion && list[next.index]) next = { ...next, typed: list[next.index].length };
+      state.current = next;
+      const chars = Math.floor(next.typed);
+      setShown((prev) => (prev.index === next.index && prev.chars === chars ? prev : { index: next.index, chars }));
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  // Row width changes (panel resize): re-measure the target.
-  useEffect(() => {
-    const box = boxRef.current;
-    if (!box) return;
-    const ro = new ResizeObserver(() => {
-      const line = lineRef.current;
-      if (line) targetShift.current = Math.max(0, line.scrollWidth - box.clientWidth);
-    });
-    ro.observe(box);
-    return () => ro.disconnect();
-  }, []);
-
+  const sentence = sentences[shown.index] || '';
   return (
-    <span
-      ref={boxRef}
-      data-testid="thinking-live-line"
-      className="relative min-w-0 flex-1 overflow-hidden whitespace-nowrap"
-      style={{
-        maskImage: 'linear-gradient(to right, transparent, black 18%)',
-        WebkitMaskImage: 'linear-gradient(to right, transparent, black 18%)',
-      }}
-    >
-      <span ref={lineRef} className="text-shimmer inline-block will-change-transform">{text.slice(win.start, win.end)}</span>
+    <span data-testid="thinking-live-line" className="min-w-0 flex-1 whitespace-normal break-words leading-[1.45]">
+      <span key={shown.index} className="thinking-sentence-in">
+        <span className="text-shimmer">{sentence.slice(0, shown.chars)}</span>
+      </span>
     </span>
   );
 }

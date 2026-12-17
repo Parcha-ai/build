@@ -56,3 +56,29 @@ assert.strictEqual(trimRevealStart(words, 0, 500), 0);
 const s = trimRevealStart(words, 0, 700);
 assert.ok(words[s - 1] === ' ' && 700 - s <= 400 && 700 - s > 380, `trim at word (${s})`);
 console.log('thinking typewriter pacing: ok');
+
+import { completeThinkingSentences, advanceTicker, TICKER_CPS, TICKER_HOLD_MS } from '../src/shared/utils/thinking-line';
+assert.deepStrictEqual(completeThinkingSentences('Looking at the lease. Then the watch'), ['Looking at the lease.']);
+assert.deepStrictEqual(completeThinkingSentences('**Plan**\n- read lease.ts\n- trace renew()\n'), ['Plan', 'read lease.ts', 'trace renew()']);
+assert.deepStrictEqual(completeThinkingSentences('Check v1.2 first. Is it e.g. fine? Yes!'), ['Check v1.2 first.', 'Is it e.g. fine?', 'Yes!']);
+assert.deepStrictEqual(completeThinkingSentences('half a thought'), []);
+{
+  const s = ['First sentence here.', 'Second one.'];
+  let st = { index: 0, typed: 0, heldMs: 0 };
+  st = advanceTicker(st, s, 100);
+  assert.strictEqual(st.typed, TICKER_CPS * 0.1); // steady pace, no catch-up burst
+  for (let i = 0; i < 60; i++) st = advanceTicker(st, s, 16);
+  assert.strictEqual(st.index, 0); assert.strictEqual(st.typed, s[0].length);
+  for (let t = 0; t < TICKER_HOLD_MS + 50 && st.index === 0; t += 16) st = advanceTicker(st, s, 16);
+  assert.deepStrictEqual([st.index, st.typed], [1, 0]); // replaced by the next sentence after the hold
+  // Far behind: skip to the newest sentence.
+  let behind = { index: 0, typed: 3, heldMs: TICKER_HOLD_MS };
+  const many = ['a.', 'b.', 'c.', 'd.', 'e.'];
+  behind = advanceTicker({ ...behind, typed: 2 }, many, 16);
+  assert.strictEqual(behind.index, 4);
+  // Last sentence stays once typed.
+  let last = { index: 1, typed: 11, heldMs: 5000 };
+  last = advanceTicker(last, s, 16);
+  assert.strictEqual(last.index, 1);
+}
+console.log('thinking sentence ticker: ok');
