@@ -57,3 +57,45 @@ export function thinkingMarqueeWindow(
   const start = Math.floor((flat.length - keep) / step) * step + step;
   return { text: flat.slice(start), start };
 }
+
+/** Reasoning flattened to one plain line (bullets and markdown stripped), as the marquee shows it. */
+export function flattenThinking(content: string | undefined): string {
+  if (!content) return '';
+  return content
+    .split('\n')
+    .map((line) => line.replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6}|>)\s+/, '').trim())
+    .filter((line) => line && !/^[-*_]{3,}$/.test(line))
+    .join(' · ')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Steady reading pace for the live thinking line, in characters per second. */
+export const THINKING_REVEAL_CPS = 45;
+/** The line never runs further behind the model than this: a big chunk is typed out within it. */
+export const THINKING_REVEAL_CATCHUP_MS = 1500;
+
+/**
+ * Typewriter pacing for the live thinking line. Reasoning arrives in bursts (a
+ * whole sentence at once); this reveals it at a steady pace instead, speeding
+ * up only as far as needed to clear the backlog within THINKING_REVEAL_CATCHUP_MS.
+ * `revealed` is fractional so slow frames don't lose characters.
+ */
+export function nextRevealCount(revealed: number, target: number, dtMs: number): number {
+  if (revealed >= target) return target;
+  const backlog = target - revealed;
+  const cps = Math.max(THINKING_REVEAL_CPS, (backlog * 1000) / THINKING_REVEAL_CATCHUP_MS);
+  return Math.min(target, revealed + (cps * Math.max(0, dtMs)) / 1000);
+}
+
+/**
+ * Where the shown window may start once it holds more than `keep` characters:
+ * drop to roughly `keep - step` characters, cut at a word boundary.
+ */
+export function trimRevealStart(text: string, start: number, end: number, keep = 600, step = 200): number {
+  if (end - start <= keep) return start;
+  const cut = end - (keep - step);
+  const space = text.indexOf(' ', cut);
+  return space >= 0 && space < end ? space + 1 : cut;
+}
