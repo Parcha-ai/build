@@ -38,3 +38,21 @@ assert.strictEqual(w1.start, w2.start);
 assert.ok(w2.text.startsWith(w1.text));
 assert.ok(w1.text.length >= 800 && w1.text.length <= 1200);
 console.log('thinking marquee window: ok');
+
+import { flattenThinking, nextRevealCount, trimRevealStart, THINKING_REVEAL_CPS } from '../src/shared/utils/thinking-line';
+assert.strictEqual(flattenThinking('**Plan**\n- a\n---\n1. b'), 'Plan · a · b');
+// Steady pace with a small backlog: 45 chars/s.
+assert.strictEqual(nextRevealCount(0, 20, 100), THINKING_REVEAL_CPS * 0.1);
+// A burst of 900 chars is typed out within the 1.5 s catch-up window, not dumped at once.
+assert.strictEqual(nextRevealCount(0, 900, 100), 60);
+let r = 0; for (let t = 0; t < 1500; t += 16) r = nextRevealCount(r, 900, 16);
+assert.ok(r > 550 && r < 900, `burst eases out: ~63% after 1.5s (${r})`);
+// Never overshoots; content that shrank clamps down.
+assert.strictEqual(nextRevealCount(19.9, 20, 1000), 20);
+assert.strictEqual(nextRevealCount(50, 20, 16), 20);
+// Trim drops to ~400 chars at a word boundary, only once past 600.
+const words = Array.from({ length: 200 }, (_, i) => `w${i}`).join(' ');
+assert.strictEqual(trimRevealStart(words, 0, 500), 0);
+const s = trimRevealStart(words, 0, 700);
+assert.ok(words[s - 1] === ' ' && 700 - s <= 400 && 700 - s > 380, `trim at word (${s})`);
+console.log('thinking typewriter pacing: ok');
