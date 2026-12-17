@@ -841,7 +841,7 @@ export default function SettingsDialog() {
           placeholder={'*.m.parcha.dev*\nlocalhost:*'}
         />
         <p className="text-[12px] text-fg-4">
-          Enter one wildcard pattern per line. An empty list sends every link to the system browser.
+          Enter one wildcard pattern per line. Use <code className="font-mono text-fg-3">*</code> to open every link in the app browser. An empty list sends every link to the system browser.
         </p>
       </div>
 

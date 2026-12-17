@@ -227,7 +227,7 @@ export default function ProjectView({ session, project, sidePanelOpen = false }:
   const mission = isCrewCaptain(session);
   // A PR link on a board card opens in the in-app browser, beside the Captain chat.
   const openLink = useCallback((url: string) => {
-    void openLinkInAppBrowser(url, session.id, { forceInApp: true });
+    void openLinkInAppBrowser(url, session.id, { forceInApp: true, newTab: true });
   }, [session.id]);
   const selectedModel = useSessionStore((s) => s.selectedModel[session.id]);
   const captainModel = mission

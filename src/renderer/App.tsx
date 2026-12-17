@@ -534,9 +534,9 @@ function ElectronApp() {
 
   // Open browser panel when requested by main process (for Stagehand initialization)
   useEffect(() => {
-    const unsubscribe = window.electronAPI.browser.onBrowserOpenPanel((data: { sessionId?: string; url?: string }) => {
+    const unsubscribe = window.electronAPI.browser.onBrowserOpenPanel((data: { sessionId?: string; url?: string; newTab?: boolean }) => {
       if (data.url) {
-        void openLinkInAppBrowser(data.url, data.sessionId);
+        void openLinkInAppBrowser(data.url, data.sessionId, data.newTab ? { newTab: true } : {});
         return;
       }
       if (!data.sessionId) return;

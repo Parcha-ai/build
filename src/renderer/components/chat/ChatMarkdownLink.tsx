@@ -33,7 +33,7 @@ export default function ChatMarkdownLink({ href = '', sessionId, children }: Cha
       if (!result.success) throw new Error(result.error || `Could not open ${href}`);
       return;
     }
-    await openLinkInAppBrowser(href, sessionId);
+    await openLinkInAppBrowser(href, sessionId, { newTab: true });
   };
 
   return (
