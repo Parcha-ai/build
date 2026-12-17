@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, IpcRendererEvent, webUtils } from 'electron';
 import { IPC_CHANNELS } from '../shared/constants/channels';
 import type {
   Session,
@@ -108,6 +108,16 @@ type RemoteCliSetupCommand = {
 
 // Type-safe API for renderer process
 const electronAPI = {
+  // Path on disk of a dropped or picked file ('' when it has none, e.g. dragged from a web page).
+  files: {
+    pathFor: (file: File): string => {
+      try {
+        return webUtils.getPathForFile(file) || '';
+      } catch {
+        return '';
+      }
+    },
+  },
   // App info
   devInstanceName: DEV_INSTANCE_NAME,
 

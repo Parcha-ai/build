@@ -398,6 +398,12 @@ function readFileAsBase64(file: File): Promise<string> {
 }
 
 const MAX_DROPPED_FILE_BYTES = 25 * 1024 * 1024;
+/** Files attached by path are copied to the agent, not read into the app; this only stops accidents. */
+const MAX_PATH_ATTACHMENT_BYTES = 4 * 1024 * 1024 * 1024;
+
+function formatAttachmentSize(bytes: number): string {
+  return bytes >= 1024 * 1024 * 1024 ? `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1024 / 1024))} MB`;
+}
 
 function shouldSuggestPlanModeNudge(
   text: string,
@@ -457,6 +463,13 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   const [showEscapeWarning, setShowEscapeWarning] = useState(false);
   const [showPlanModeNudge, setShowPlanModeNudge] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  // Why a file could not be attached; shown above the box for a few seconds.
+  const [attachNotice, setAttachNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!attachNotice) return;
+    const timer = setTimeout(() => setAttachNotice(null), 8000);
+    return () => clearTimeout(timer);
+  }, [attachNotice]);
 
   // GStack skill launcher
   const [showGStack, setShowGStack] = useState(false);
@@ -1698,20 +1711,37 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   const processFiles = useCallback(async (files: FileList | File[]) => {
     const fileArray = Array.from(files);
     for (const file of fileArray) {
-      if (file.size > MAX_DROPPED_FILE_BYTES) {
-        console.warn(`[InputArea] File too large to attach: ${file.name} (${(file.size / 1024 / 1024).toFixed(1)}MB)`);
+      // A file from disk that is binary or large goes by its path: main copies it
+      // to the agent, so it never passes through IPC or the message store.
+      const sourcePath = window.electronAPI.files?.pathFor(file) || '';
+      const isImage = file.type.startsWith('image/');
+      const isText = isSupportedTextFile(file);
+      const byPath = Boolean(sourcePath) && (file.size > MAX_DROPPED_FILE_BYTES || (!isImage && !isText));
+      if (!byPath && file.size > MAX_DROPPED_FILE_BYTES) {
+        setAttachNotice(`${file.name} (${formatAttachmentSize(file.size)}) is too large to attach from here. Drop it from Finder instead, so it's sent by path.`);
+        continue;
+      }
+      if (byPath && file.size > MAX_PATH_ATTACHMENT_BYTES) {
+        setAttachNotice(`${file.name} is ${formatAttachmentSize(file.size)}; the limit is ${formatAttachmentSize(MAX_PATH_ATTACHMENT_BYTES)}.`);
         continue;
       }
 
       try {
-        if (file.type.startsWith('image/')) {
+        if (byPath) {
+          setAttachments(prev => [...prev, {
+            type: 'file',
+            name: file.name,
+            content: '',
+            metadata: { mimeType: file.type || 'application/octet-stream', size: file.size, sourcePath, source: 'file-path' },
+          }]);
+        } else if (isImage) {
           const base64Data = await readFileAsBase64(file);
           setAttachments(prev => [...prev, {
             type: 'image',
             name: file.name || `image-${Date.now()}.${file.type.split('/')[1] || 'png'}`,
             content: base64Data,
           }]);
-        } else if (isSupportedTextFile(file)) {
+        } else if (isText) {
           const content = await readFileAsText(file);
           setAttachments(prev => [...prev, {
             type: 'file',
@@ -1728,9 +1758,10 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
             metadata: { mimeType: file.type || 'application/octet-stream', size: file.size, encoding: 'base64', source: 'file-drop' },
           }]);
         }
-        console.log(`[InputArea] Attached file: ${file.name} (${file.type}, ${file.size} bytes)`);
+        console.log(`[InputArea] Attached file: ${file.name} (${file.type}, ${file.size} bytes${byPath ? ', by path' : ''})`);
       } catch (err) {
         console.error(`[InputArea] Failed to read file ${file.name}:`, err);
+        setAttachNotice(`Couldn't attach ${file.name}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
   }, [setAttachments]);
@@ -1805,6 +1836,10 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
         } else if (isSupportedTextFile(file)) {
           e.preventDefault();
           await processTextFile(file);
+        } else if (window.electronAPI.files?.pathFor(file)) {
+          // A file copied in Finder (zip, PDF, …): attach it by path.
+          e.preventDefault();
+          await processFiles([file]);
         }
       }
     }
@@ -2271,6 +2306,12 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       )}
 
       {/* Attachments - brutalist badges */}
+      {attachNotice && (
+        <div role="alert" data-attach-notice className="mb-1.5 flex items-start gap-2 border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-[12px] text-red-300">
+          <span className="min-w-0 flex-1">{attachNotice}</span>
+          <button type="button" onClick={() => setAttachNotice(null)} className="text-red-300/70 hover:text-red-200" aria-label="Dismiss">×</button>
+        </div>
+      )}
       {attachments.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {(() => {
