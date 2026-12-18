@@ -29,6 +29,8 @@ interface QueuedMessage {
 interface MessageListProps {
   /** Live thinking/compaction row, shown under the last message in place of the generic indicator. */
   thinkingSlot?: React.ReactNode;
+  /** The live thinking/compaction status shows as a tab on the composer instead. */
+  hideThinkingIndicator?: boolean;
   sessionId?: string;
   messages: ChatMessage[];
   isStreaming: boolean;
@@ -85,6 +87,7 @@ export default function MessageList({
   messages,
   isStreaming,
   thinkingSlot,
+  hideThinkingIndicator,
   isLoadingMessages = false,
   streamEvents,
   streamContent,
@@ -271,7 +274,7 @@ export default function MessageList({
   }
 
   return (
-    <div className="mx-auto w-full max-w-[728px] min-w-0 space-y-5 px-6 pb-6 pt-5">
+    <div className="mx-auto w-full max-w-[728px] min-w-0 space-y-5 px-6 pb-[84px] pt-5">
       {messageRenderItems.map((item) => {
         if (item.kind === 'tools') {
           const isLatestRun = !hasStreamingContent && item.lastIndex === sortedMessages.length - 1;
@@ -504,7 +507,7 @@ export default function MessageList({
 
       {/* Loading indicator - only show when streaming but no content yet */}
       {thinkingSlot}
-      {isStreaming && !hasStreamingContent && !thinkingSlot && (() => {
+      {isStreaming && !hasStreamingContent && !thinkingSlot && !hideThinkingIndicator && (() => {
         const gstackMode = activeSessionId ? useSessionStore.getState().gstackMode[activeSessionId] : null;
         const modeMeta = gstackMode ? GSTACK_MODE_META[gstackMode] : null;
 
