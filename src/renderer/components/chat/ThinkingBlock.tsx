@@ -182,11 +182,35 @@ function ThinkingTicker({ sentences }: { sentences: string[] }) {
     return () => cancelAnimationFrame(frame);
   }, []);
 
+  // Grow-only height: once a thought has wrapped to 2–3 lines the tab keeps
+  // that height for the rest of the turn instead of bouncing back to one line.
+  const boxRef = useRef<HTMLSpanElement>(null);
+  const textRef = useRef<HTMLSpanElement>(null);
+  const tallest = useRef(0);
+  useEffect(() => {
+    const box = boxRef.current;
+    const text = textRef.current;
+    if (!box || !text) return;
+    const grow = () => {
+      const height = text.getBoundingClientRect().height;
+      if (height > tallest.current) {
+        tallest.current = height;
+        box.style.minHeight = `${height}px`;
+      }
+    };
+    grow();
+    const ro = new ResizeObserver(grow);
+    ro.observe(text);
+    return () => ro.disconnect();
+  }, []);
+
   const sentence = sentences[shown.index] || '';
   return (
-    <span data-testid="thinking-live-line" className="min-w-0 flex-1 whitespace-normal break-words leading-[1.45]">
-      <span key={shown.index} className="thinking-sentence-in">
-        <span className="text-shimmer">{sentence.slice(0, shown.chars)}</span>
+    <span ref={boxRef} data-testid="thinking-live-line" className="block min-w-0 flex-1 whitespace-normal break-words leading-[1.45]">
+      <span ref={textRef} className="block">
+        <span key={shown.index} className="thinking-sentence-in">
+          <span className="text-shimmer">{sentence.slice(0, shown.chars)}</span>
+        </span>
       </span>
     </span>
   );

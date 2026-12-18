@@ -803,7 +803,7 @@ export default function ChatContainer({ session, onClosePane, headerTabs, hoistH
           currentToolCalls={streamingToolCalls}
           queuedMessages={queuedMessages}
           onBackgroundTask={handleBackgroundTask}
-          thinkingSlot={thinkingSlot}
+          hideThinkingIndicator={showThinking}
         />
 
         <div ref={messagesEndRef} />
@@ -909,6 +909,18 @@ export default function ChatContainer({ session, onClosePane, headerTabs, hoistH
       )}
 
       {/* Input */}
+      {/* Live thinking tab: floats on top of the composer over the chat's fixed
+          bottom gap, so appearing, wrapping or closing never moves the conversation. */}
+      {thinkingSlot && (
+        <div className="relative h-0 flex-none">
+          <div className="build-thinking-tab-wrap absolute bottom-0 left-0 right-0 z-20 mx-auto">
+            <div data-thinking-tab className="build-thinking-tab">
+              {thinkingSlot}
+            </div>
+          </div>
+        </div>
+      )}
+
       <InputArea
         sessionId={session.id}
         disabled={!canSendMessageToSession(session)}
