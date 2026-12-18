@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Brain, Loader2, ChevronRight, ChevronDown, Zap } from 'lucide-react';
-import { advanceTicker, thinkingThoughts, TICKER_MAX_BACKLOG, type TickerState } from '../../../shared/utils/thinking-line';
 import type { CompactionStatus } from '../../../shared/types';
 
 interface ThinkingBlockProps {
@@ -84,39 +83,41 @@ export default function ThinkingBlock({ content, isStreaming, isCompacting, comp
   const label = hasGStack ? `[${gstackLabel}] ${baseLabel}` : baseLabel;
   const Icon = isCompacting ? Zap : Brain;
   // While reasoning streams (collapsed), the reasoning itself replaces the label.
-  const sentences = isStreaming && !isCompacting && !isExpanded ? thinkingThoughts(content) : [];
-  const showMarquee = sentences.length > 0;
+  // Live reasoning is not shown while it streams (it moved and distracted):
+  // just "Thinking · 12s". Click the row to read it.
+  const thinkingSeconds = useThinkingSeconds(Boolean(isStreaming && !isCompacting));
 
   return (
     <div className="text-[12.5px]">
       {/* Header row - clickable */}
       <button
         onClick={() => setIsExpanded(!isExpanded)}
-        className={`flex w-full max-w-full gap-1.5 py-0.5 text-left text-fg-4 transition-colors hover:text-fg-3 ${showMarquee ? 'items-start' : 'items-center'}`}
+        className="flex w-full max-w-full items-center gap-1.5 py-0.5 text-left text-fg-4 transition-colors hover:text-fg-3"
       >
         {/* Expand/collapse chevron */}
         {isExpanded ? (
           <ChevronDown size={11} className="flex-shrink-0" />
         ) : (
-          <ChevronRight size={11} className={`flex-shrink-0 ${showMarquee ? 'mt-[4px]' : ''}`} />
+          <ChevronRight size={11} className="flex-shrink-0" />
         )}
 
         {/* Live status dot */}
         {isLive ? (
           <span
-            className={`status-pulse h-[7px] w-[7px] flex-shrink-0 rounded-full bg-accent ${showMarquee ? 'mt-[6px]' : ''}`}
+            className="status-pulse h-[7px] w-[7px] flex-shrink-0 rounded-full bg-accent"
             style={dotStyle}
           />
         ) : (
           <Icon size={12} className="flex-shrink-0 text-fg-5" />
         )}
 
-        {/* Label, or the live reasoning marquee in its place */}
-        {showMarquee ? (
-          <ThinkingTicker sentences={sentences} />
-        ) : (
-          <span className={isLive ? 'text-shimmer font-medium' : ''} style={labelStyle}>{label}</span>
-        )}
+        {/* Label: "Thinking · 12s" while live */}
+        <span className={isLive ? 'text-shimmer font-medium' : ''} style={labelStyle}>
+          {label}
+          {isStreaming && !isCompacting && thinkingSeconds !== null && (
+            <span data-testid="thinking-seconds" className="tabular-nums"> · {thinkingSeconds}s</span>
+          )}
+        </span>
 
         {/* Compaction telemetry */}
         {isCompacting && isExpanded && compactionStatusLine && (
@@ -124,7 +125,7 @@ export default function ThinkingBlock({ content, isStreaming, isCompacting, comp
         )}
 
         {/* Loading spinner for active thinking/compacting */}
-        {isLive && !showMarquee && (
+        {isLive && (
           <Loader2 size={11} className="flex-shrink-0 animate-spin text-fg-5" />
         )}
 
@@ -151,43 +152,18 @@ export default function ThinkingBlock({ content, isStreaming, isCompacting, comp
   );
 }
 
-/**
- * The live reasoning, one sentence at a time: each complete sentence is typed
- * out at a steady pace, held briefly, then replaced by the next (advanceTicker).
- * Long sentences wrap. Falls behind gracefully by skipping to the newest.
- */
-function ThinkingTicker({ sentences }: { sentences: string[] }) {
-  const sentencesRef = useRef(sentences);
-  sentencesRef.current = sentences;
-  // Start no further back than the ticker would ever lag (so a remount mid-stream doesn't replay it all).
-  const state = useRef<TickerState>({ index: Math.max(0, sentences.length - 1 - TICKER_MAX_BACKLOG), typed: 0, heldMs: 0 });
-  const [shown, setShown] = useState({ index: state.current.index, chars: 0 });
-
+/** Whole seconds since `active` became true; null while inactive. */
+function useThinkingSeconds(active: boolean): number | null {
+  const [seconds, setSeconds] = useState<number | null>(active ? 0 : null);
   useEffect(() => {
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    let frame = 0;
-    let last = performance.now();
-    const tick = (now: number) => {
-      const dt = Math.min(100, now - last);
-      last = now;
-      const list = sentencesRef.current;
-      let next = advanceTicker(state.current, list, dt);
-      if (reduceMotion && list[next.index]) next = { ...next, typed: list[next.index].length };
-      state.current = next;
-      const chars = Math.floor(next.typed);
-      setShown((prev) => (prev.index === next.index && prev.chars === chars ? prev : { index: next.index, chars }));
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, []);
-
-  const sentence = sentences[shown.index] || '';
-  return (
-    <span data-testid="thinking-live-line" className="min-w-0 flex-1 whitespace-normal break-words leading-[1.45]">
-      <span key={shown.index} className="thinking-sentence-in">
-        <span className="text-shimmer">{sentence.slice(0, shown.chars)}</span>
-      </span>
-    </span>
-  );
+    if (!active) {
+      setSeconds(null);
+      return;
+    }
+    const start = Date.now();
+    setSeconds(0);
+    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return seconds;
 }
