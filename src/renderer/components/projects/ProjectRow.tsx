@@ -84,7 +84,7 @@ function CaptainNode({
       </div>
       {(shown.length > 0 || cut) && (
         <div className="ml-[38px] mt-px flex flex-col gap-px border-l border-white/[0.09]" data-captain-crew={captainId}>
-          {shown.map((s) => renderSession(s, { nested: true }))}
+          {shown.map((s) => renderSession(s, { nested: true, siblings: crew }))}
           {cut && (
             <button
               onClick={() => setShowAll((v) => !v)}
@@ -115,7 +115,7 @@ interface ProjectRowProps {
   onToggle: () => void;
   isSessionActive: (s: Session) => boolean;
   /** `captain`: a mission Captain's crown row. `nested`: a chat in a Captain's crew. */
-  renderSession: (s: Session, opts?: { nested?: boolean; captain?: boolean }) => React.ReactNode;
+  renderSession: (s: Session, opts?: { nested?: boolean; captain?: boolean; siblings?: Session[] }) => React.ReactNode;
   /** Drag-to-reorder handlers for the header (supplied by the sidebar list). */
   dragProps?: React.HTMLAttributes<HTMLDivElement>;
   /** Show the drop line above this project. */

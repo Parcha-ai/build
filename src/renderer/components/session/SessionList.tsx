@@ -20,7 +20,7 @@ import {
 } from '../../stores/workspace.store';
 import ProjectRow from '../projects/ProjectRow';
 import QPinnedRow from '../dot/QPinnedRow';
-import { isCaptainSession, isCrewCaptain } from '../../../shared/utils/captain';
+import { distinctCrewName, isCaptainSession, isCrewCaptain } from '../../../shared/utils/captain';
 import { isSessionArchived } from '../../../shared/utils/session-archive';
 import { AnchoredPopover, MenuItem } from '../projects/workspace-ui';
 
@@ -332,7 +332,7 @@ export default function SessionList() {
 
   // One sidebar row. In a project's Captain tree: `captain` = a mission Captain's crown row,
   // `nested` = a chat in a Captain's crew (indented under its Captain).
-  const renderChatRow = useCallback((session: Session, opts?: { nested?: boolean; captain?: boolean }) => {
+  const renderChatRow = useCallback((session: Session, opts?: { nested?: boolean; captain?: boolean; siblings?: Session[] }) => {
     if (isCaptainSession(session)) {
       return (
         <SessionCard
@@ -347,6 +347,11 @@ export default function SessionList() {
         />
       );
     }
+    // In a Captain's crew, drop the leading words a row shares with its siblings.
+    const fullName = getSidebarChatDisplayName(session, sessions);
+    const crewRowName = opts?.siblings && opts.siblings.length > 1
+      ? distinctCrewName(fullName, opts.siblings.map((sibling) => getSidebarChatDisplayName(sibling, sessions)))
+      : fullName;
     return (
       <SessionCard
         key={session.id}
@@ -355,7 +360,8 @@ export default function SessionList() {
         onClick={() => setActiveSidebarSession(session)}
         isFork={session.isWorktree}
         compact
-        displayName={getSidebarChatDisplayName(session, sessions)}
+        displayName={crewRowName}
+        nameTitle={crewRowName !== fullName ? fullName : undefined}
         onTeleportRequest={setTeleportSession}
         onDownload={setDownloadSession}
         rowPaddingClass={opts?.nested ? 'pl-3' : undefined}

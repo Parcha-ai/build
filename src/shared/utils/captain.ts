@@ -821,7 +821,7 @@ You are a Captain in the project "${input.projectName}" (${input.projectPath} on
 ### How you work
 1. Understand the mission. You run in the project folder, so read the code you need in order to split the work well. If the goal or the definition of done is unclear in a way that changes the plan, ask AJ one question before you start agents: a wrong split wastes every agent's work.
 2. Split the mission into tasks that can run at the same time. Each agent has its own worktree and branch, so agents cannot overwrite each other's files, but two branches that change the same code still conflict at merge time. Draw the task boundaries along files and modules, and put work that needs another task's result in a later wave.
-3. Start one agent per task. The agent knows nothing about this chat, so its prompt must stand alone: the goal and why it matters, where to look, what is out of scope, how to check the work, and what to hand back (normally a pull request). Give each agent a short title that names its task. ${APP_NAME} lets ${CAPTAIN_MAX_RUNNING_CHATS} of your agents run at once; start the rest as others finish.
+3. Start one agent per task. The agent knows nothing about this chat, so its prompt must stand alone: the goal and why it matters, where to look, what is out of scope, how to check the work, and what to hand back (normally a pull request). Give each agent a short title that names its task and starts with the word that sets it apart from the other agents ("Charts: compare layouts", "Export: PDF output"), never a prefix they all share such as the mission's name: the sidebar shows only the first few words. ${APP_NAME} lets ${CAPTAIN_MAX_RUNNING_CHATS} of your agents run at once; start the rest as others finish.
 4. Save the plan to your mission memory: the mission, each task with its agent and state, decisions AJ made, and what the next wave is. Your context is compacted over a long mission, and memory is what lets you carry on correctly.
 5. Follow the crew. On each turn, list the crew, read the agents that changed, and give each one its next step: fix CI, address review comments, rebase on a merged sibling branch, open the PR, verify the result. Start the next wave when the tasks it depends on are done. When two agents' work must fit together, tell both what the other one decided.
 6. Do the small things yourself when an agent would cost more than the work: reading code, answering an agent's question, a quick check. Code changes belong to the crew, so that every change lands on its own branch with its own PR.
@@ -930,4 +930,32 @@ export function queuedEntriesDeliveredBy(log: AgentBusLogEntry[], toSessionId: s
 
 export function captainStateLabel(state: AgentBusMessageState): string {
   return state === 'queued' ? 'Queued' : state === 'delivered' ? 'Delivered' : 'Failed';
+}
+
+// ─── crew names in the sidebar ──────────────────────────────────────────────
+
+const wordKey = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * A crew row's name without the leading words it shares with a sibling, so
+ * "Presentation compare: charts" and "Presentation compare: export" read as
+ * "Charts" and "Export". Strips the longest shared lead that leaves at least
+ * one word; names that share nothing are returned unchanged.
+ */
+export function distinctCrewName(name: string, siblingNames: string[]): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length < 2) return name;
+  const keys = words.map(wordKey);
+  let strip = 0;
+  for (const other of siblingNames) {
+    if (other === name) continue;
+    const otherKeys = other.trim().split(/\s+/).map(wordKey);
+    let shared = 0;
+    while (shared < keys.length - 1 && shared < otherKeys.length && keys[shared] && keys[shared] === otherKeys[shared]) shared++;
+    strip = Math.max(strip, shared);
+  }
+  if (strip === 0) return name;
+  const rest = words.slice(strip).join(' ').replace(/^[\s:·—–\-|/,]+/, '').trim();
+  if (!rest) return name;
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
 }
