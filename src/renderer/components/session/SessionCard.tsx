@@ -6,6 +6,7 @@ import type { Session } from '../../../shared/types';
 import { GSTACK_MODE_META } from '../../../shared/types';
 import { getSessionDisplayName } from '../../utils/session-display';
 import { harnessFromModel } from '../../../shared/utils/message-recovery';
+import HarnessIcon from '../brand/HarnessIcon';
 import PullRequestStatusIcon from '../git/PullRequestStatusIcon';
 
 // Format date as relative time (e.g., "2h ago", "3d ago", "Jan 15")
@@ -31,6 +32,8 @@ interface SessionCardProps {
   onClick: () => void;
   isFork?: boolean;
   displayName?: string;
+  /** Hover text for the name, when the row shows a shortened one. */
+  nameTitle?: string;
   /** Render as a project header row (folder/server icon, project rename + star). */
   projectHeader?: boolean;
   projectIsStarred?: boolean;
@@ -45,7 +48,7 @@ interface SessionCardProps {
   rowPaddingClass?: string;
 }
 
-export default function SessionCard({ session, isActive, onClick, isFork = false, displayName, onTeleportRequest, onDownload, compact = false, leadingIcon, rowPaddingClass, projectHeader = false, projectIsStarred, projectStarSessionId }: SessionCardProps) {
+export default function SessionCard({ session, isActive, onClick, isFork = false, displayName, nameTitle, onTeleportRequest, onDownload, compact = false, leadingIcon, rowPaddingClass, projectHeader = false, projectIsStarred, projectStarSessionId }: SessionCardProps) {
   const sessions = useSessionStore((s) => s.sessions);
   const startSession = useSessionStore((s) => s.startSession);
   const stopSession = useSessionStore((s) => s.stopSession);
@@ -442,7 +445,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
             onClick={(e) => e.stopPropagation()}
           />
         ) : (
-          <span
+          <span title={nameTitle}
             className={`min-w-0 truncate text-[14px] leading-[18px] ${
               activity === 'waiting' ? 'text-amber' : isActive || isUnread ? 'text-fg' : 'text-fg-2'
             } ${isUnread && !isActive ? 'font-medium' : ''}`}
@@ -450,11 +453,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
             {resolvedDisplayName}
           </span>
         )}
-        {harness !== 'claude' && !isRenaming && (
-          <span className="flex-shrink-0 font-mono text-[10.5px] leading-none px-[5px] py-[2px] uppercase text-fg-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)]">
-            {harness}
-          </span>
-        )}
+        {!isRenaming && <HarnessIcon harness={harness} />}
         <span className="ml-auto flex-shrink-0 flex items-center gap-1.5">
           {statusGlyph}
           <PullRequestStatusIcon sessionId={session.id} branch={session.branch} size={10} />
@@ -514,16 +513,12 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
             />
           ) : (
             <div className="flex items-center gap-1.5 group/name min-w-0">
-              <h4
+              <h4 title={nameTitle}
                 className={`text-[14px] leading-[18px] ${projectHeader || isActive ? 'font-medium text-fg' : 'text-fg-2'} truncate`}
               >
                 {resolvedDisplayName}
               </h4>
-              {!projectHeader && harness !== 'claude' && (
-                <span className="flex-shrink-0 font-mono text-[10.5px] leading-none px-[5px] py-[2px] uppercase text-fg-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)]">
-                  {harness}
-                </span>
-              )}
+              {!projectHeader && <HarnessIcon harness={harness} />}
               <button
                 onClick={handleEditClick}
                 className="opacity-0 group-hover/name:opacity-100 focus:opacity-100 p-0.5 hover:bg-[#262626] transition-opacity flex-shrink-0"
