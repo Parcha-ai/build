@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Crown, Kanban, MessagesSquare } from 'lucide-react';
+import { ChevronDown, ChevronUp, Crown, Kanban, MessagesSquare, X } from 'lucide-react';
 import type { Session } from '../../../shared/types';
 import type { AgentBusLogEntry, AgentBusMessageState, Project } from '../../../shared/types/workspace';
 import { useDefaultCaptainModel } from '../../hooks/useDefaultCaptainModel';
-import { captainLabel, captainModelFor, captainStateLabel, isCrewCaptain } from '../../../shared/utils/captain';
+import { captainLabel, captainModelFor, captainStateLabel, distinctCrewName, isCrewCaptain } from '../../../shared/utils/captain';
+import { harnessFromModel } from '../../../shared/utils/message-recovery';
+import { getSessionDisplayName } from '../../utils/session-display';
+import { FACTORY_TAB, closeCaptainTab, openCaptainTab, pruneCaptainTabs, readCaptainTabs, writeCaptainTabs, type CaptainTabs } from '../../utils/captain-tabs';
+import HarnessIcon from '../brand/HarnessIcon';
 import { relativeTime } from '../../../shared/utils/factory-columns';
 import { useCaptainStore } from '../../stores/captain.store';
 import { formatModelLabel } from '../../../shared/utils/model-labels';
@@ -174,6 +178,74 @@ export function CaptainModelMenu({
  * board is hidden (kept mounted) until the panel closes.
  */
 
+/** One agent opened from the board, shown in the right side's tab. */
+function AgentTabPane({ session }: { session: Session }) {
+  const loadMessages = useSessionStore((s) => s.loadMessages);
+  useEffect(() => {
+    void loadMessages(session.id);
+  }, [session.id, loadMessages]);
+  return <ChatContainer session={session} />;
+}
+
+/** Factory first, then one tab per agent opened from it. */
+function CaptainTabStrip({ state, sessions, onSelect, onClose }: {
+  state: CaptainTabs;
+  sessions: Session[];
+  onSelect: (id: string) => void;
+  onClose: (id: string) => void;
+}) {
+  const names = sessions.map(getSessionDisplayName);
+  const tabClass = (active: boolean) =>
+    `group flex h-[26px] min-w-0 max-w-[200px] flex-shrink items-center gap-1.5 rounded-[7px] px-2 text-[12px] transition-colors ${
+      active ? 'bg-white/[0.08] text-fg' : 'text-fg-4 hover:bg-white/[0.04] hover:text-fg-2'
+    }`;
+  return (
+    <div className="flex h-[36px] flex-shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-ink-0 px-2" role="tablist" data-captain-tabs>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={state.active === FACTORY_TAB}
+        onClick={() => onSelect(FACTORY_TAB)}
+        className={`${tabClass(state.active === FACTORY_TAB)} flex-shrink-0`}
+        data-captain-tab={FACTORY_TAB}
+      >
+        <Kanban size={12} strokeWidth={1.9} className="flex-shrink-0" />
+        Factory
+      </button>
+      {sessions.map((s, index) => {
+        const active = state.active === s.id;
+        const label = distinctCrewName(names[index], names);
+        return (
+          <div
+            key={s.id}
+            role="tab"
+            tabIndex={0}
+            aria-selected={active}
+            title={names[index]}
+            onClick={() => onSelect(s.id)}
+            onKeyDown={(e) => { if (e.key === 'Enter') onSelect(s.id); }}
+            onAuxClick={(e) => { if (e.button === 1) onClose(s.id); }}
+            className={`${tabClass(active)} cursor-pointer`}
+            data-captain-tab={s.id}
+          >
+            <HarnessIcon harness={harnessFromModel(s.model)} size={11} />
+            <span className="min-w-0 truncate">{label}</span>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onClose(s.id); }}
+              className={`-mr-1 flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-[4px] text-fg-5 hover:bg-white/[0.1] hover:text-fg ${active ? '' : 'opacity-0 group-hover:opacity-100'}`}
+              aria-label={`Close ${names[index]}`}
+              data-captain-tab-close={s.id}
+            >
+              <X size={11} strokeWidth={2.2} />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Close every side panel of the active chat, so the board shows again. */
 function closeSidePanels(): void {
   const ui = useUIStore.getState();
@@ -225,6 +297,34 @@ export default function ProjectView({ session, project, sidePanelOpen = false }:
   }, []);
 
   const mission = isCrewCaptain(session);
+
+  // Right side tabs: Factory first, then the agents opened from its cards.
+  const [tabState, setTabState] = useState<CaptainTabs>(() => readCaptainTabs(session.id));
+  const tabsFor = useRef(session.id);
+  useEffect(() => {
+    if (tabsFor.current === session.id) return;
+    tabsFor.current = session.id;
+    setTabState(readCaptainTabs(session.id));
+  }, [session.id]);
+  const updateTabs = useCallback((next: (prev: CaptainTabs) => CaptainTabs) => {
+    setTabState((prev) => {
+      const value = next(prev);
+      if (value !== prev) writeCaptainTabs(session.id, value);
+      return value;
+    });
+  }, [session.id]);
+  const allSessions = useSessionStore((s) => s.sessions);
+  const tabSessions = useMemo(
+    () => tabState.tabs.map((id) => allSessions.find((s) => s.id === id)).filter((s): s is Session => Boolean(s)),
+    [tabState.tabs, allSessions],
+  );
+  useEffect(() => {
+    if (allSessions.length === 0) return;
+    updateTabs((prev) => pruneCaptainTabs(prev, (id) => allSessions.some((s) => s.id === id)));
+  }, [allSessions, updateTabs]);
+  const openAgentTab = useCallback((id: string) => updateTabs((prev) => openCaptainTab(prev, id)), [updateTabs]);
+  const closeAgentTab = useCallback((id: string) => updateTabs((prev) => closeCaptainTab(prev, id)), [updateTabs]);
+  const activeAgent = tabState.active === FACTORY_TAB ? undefined : tabSessions.find((s) => s.id === tabState.active);
   // A PR link on a board card opens in the in-app browser, beside the Captain chat.
   const openLink = useCallback((url: string) => {
     void openLinkInAppBrowser(url, session.id, { forceInApp: true, newTab: true });
@@ -308,8 +408,17 @@ export default function ProjectView({ session, project, sidePanelOpen = false }:
         <div className={`min-w-0 flex-1 flex-col overflow-hidden ${sidePanelOpen ? 'hidden' : 'flex'}`} data-project-board>
           {project ? (
             <>
-              <div className="min-h-0 flex-1 overflow-hidden"><FactoryBoard projectId={project.id} captainId={mission ? session.id : undefined} onOpenLink={openLink} /></div>
-              <CaptainMessageLog projectId={project.id} captainId={mission ? session.id : undefined} />
+              <CaptainTabStrip state={tabState} sessions={tabSessions} onSelect={openAgentTab} onClose={closeAgentTab} />
+              {/* The board stays mounted behind an agent tab, so it keeps its scroll and filters. */}
+              <div className={`min-h-0 flex-1 flex-col overflow-hidden ${activeAgent ? 'hidden' : 'flex'}`} data-captain-factory-pane>
+                <div className="min-h-0 flex-1 overflow-hidden"><FactoryBoard projectId={project.id} captainId={mission ? session.id : undefined} onOpenLink={openLink} onOpenSession={openAgentTab} /></div>
+                <CaptainMessageLog projectId={project.id} captainId={mission ? session.id : undefined} />
+              </div>
+              {activeAgent && (
+                <div className="flex min-h-0 flex-1 overflow-hidden" data-captain-agent-pane={activeAgent.id}>
+                  <AgentTabPane key={activeAgent.id} session={activeAgent} />
+                </div>
+              )}
             </>
           ) : <div className="flex h-full items-center justify-center text-[13px] text-fg-4">Project not found.</div>}
         </div>

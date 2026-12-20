@@ -51,9 +51,11 @@ interface FactoryBoardProps {
   captainId?: string;
   /** Project view: open a card's PR link inside the app instead of the system browser. */
   onOpenLink?: (url: string) => void;
+  /** Open a card's agent here instead of switching the whole window to it (the Captain screen's tabs). */
+  onOpenSession?: (sessionId: string) => void;
 }
 
-export default function FactoryBoard({ projectId, captainId, onOpenLink }: FactoryBoardProps = {}) {
+export default function FactoryBoard({ projectId, captainId, onOpenLink, onOpenSession }: FactoryBoardProps = {}) {
   const sessions = useSessionStore((s) => s.sessions);
   const workspaceSnapshot = useWorkspaceStore((s) => s.snapshot);
   const captainLog = useCaptainStore(useCallback((s) => (projectId ? s.logs[projectId] : undefined), [projectId]));
@@ -161,9 +163,13 @@ export default function FactoryBoard({ projectId, captainId, onOpenLink }: Facto
   }, [candidates, isStreamingMap, pendingPermission, pendingQuestion, activityMap, prResults]);
 
   const openSession = useCallback((sessionId: string) => {
+    if (onOpenSession) {
+      onOpenSession(sessionId);
+      return;
+    }
     void setActiveSession(sessionId);
     if (useUIStore.getState().isFactoryActive) toggleFactory();
-  }, [setActiveSession, toggleFactory]);
+  }, [onOpenSession, setActiveSession, toggleFactory]);
 
   const total = candidates.length;
   const withPr = candidates.filter((session) => prResults[session.id]?.pr).length;
