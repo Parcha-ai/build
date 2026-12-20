@@ -19,7 +19,10 @@ import SetupProgress from '../session/SetupProgress';
 import CommandCenterGrid from '../command-center/CommandCenterGrid';
 import AgentView from '../agent-view/AgentView';
 import FactoryBoard from '../factory/FactoryBoard';
-import ProjectView from '../projects/ProjectView';
+import { CaptainSideContent, CaptainSideTabs } from '../projects/CaptainSidePanel';
+import { useCaptainTabs, useCaptainTabsStore } from '../../stores/captain-tabs.store';
+import { FACTORY_TAB, PANELS_TAB } from '../../utils/captain-tabs';
+import ProjectView, { readSplit as readCaptainSplit } from '../projects/ProjectView';
 import { isCaptainSession } from '../../../shared/utils/captain';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import TasksWorkspace from '../tasks/TasksWorkspace';
@@ -168,6 +171,11 @@ export default function MainContent() {
       : undefined),
     [isProjectViewActive, activeSession?.projectId],
   ));
+
+  // Captain screen side panel tabs (Factory, opened agents) ahead of browser tabs.
+  const captainSideId = isProjectViewActive && projectViewProject && activeSession ? activeSession.id : null;
+  const captainTabs = useCaptainTabs(captainSideId);
+  const selectCaptainTab = useCaptainTabsStore((s) => s.select);
   // The Factory board is a full-width overview: side panels (browser, git, editor…) are hidden
   // behind it. The project view (Captain mode) keeps them: with a panel open, the Captain chat
   // sits beside it like any chat and the board steps aside until the panel closes.
@@ -345,6 +353,10 @@ export default function MainContent() {
     if (panelSplitPercent !== null) {
       return { main: `${panelSplitPercent}%`, side: `${100 - panelSplitPercent}%` };
     }
+    if (captainSideId) {
+      const main = readCaptainSplit();
+      return { main: `${main}%`, side: `${100 - main}%` };
+    }
 
     switch (splitRatio) {
       case 'chat-quarter':
@@ -520,10 +532,29 @@ export default function MainContent() {
   ) : null;
 
   // In Command Center mode, browser is a floating overlay — it doesn't consume side panel space
-  const hasSidePanel = isCommandCenterActive
+  const otherPanelsOpen = isCommandCenterActive
     ? (isGitPanelOpen || isEditorOpen || isExtensionsPanelOpen || isPlanPanelOpen || isHtmlPanelOpen || isMarkdownPanelOpen || isDesignPanelOpen)
     : (isBrowserPanelOpen || isGitPanelOpen || isEditorOpen || isExtensionsPanelOpen || isPlanPanelOpen || isHtmlPanelOpen || isMarkdownPanelOpen || isDesignPanelOpen);
+  // A Captain's screen always has the side panel: Factory and its agents are its first tabs.
+  const hasSidePanel = otherPanelsOpen || Boolean(captainSideId);
 
+  // Opening a panel or switching browser tab brings it to the front of the
+  // Captain's side panel (e.g. a PR link clicked on a board card).
+  const panelSignature = [isBrowserPanelOpen, isGitPanelOpen, isEditorOpen, isExtensionsPanelOpen, isPlanPanelOpen, isHtmlPanelOpen, isMarkdownPanelOpen, isDesignPanelOpen].map(Number).join('');
+  const lastPanelState = React.useRef({ signature: panelSignature, browserTab: activeBrowserTab?.id, captain: captainSideId });
+  useEffect(() => {
+    const last = lastPanelState.current;
+    lastPanelState.current = { signature: panelSignature, browserTab: activeBrowserTab?.id, captain: captainSideId };
+    if (!captainSideId || last.captain !== captainSideId) return;
+    const opened = [...panelSignature].some((bit, i) => bit === '1' && last.signature[i] !== '1');
+    const browserSwitched = isBrowserPanelOpen && activeBrowserTab?.id !== last.browserTab && Boolean(activeBrowserTab?.id);
+    if (opened || browserSwitched) selectCaptainTab(captainSideId, PANELS_TAB);
+  }, [panelSignature, activeBrowserTab?.id, captainSideId, isBrowserPanelOpen, selectCaptainTab]);
+
+  // With nothing else open there is only the board to show; a newly opened
+  // panel or browser tab comes to the front.
+  const captainSideActive = captainTabs.active === PANELS_TAB && !otherPanelsOpen ? FACTORY_TAB : captainTabs.active;
+  const showCaptainSide = Boolean(captainSideId) && captainSideActive !== PANELS_TAB;
   return (
     <div className="flex-1 flex flex-col overflow-hidden relative">
       {designOverlay}
@@ -549,7 +580,7 @@ export default function MainContent() {
           {isFactoryActive ? (
             <FactoryBoard />
           ) : isProjectViewActive ? (
-            <ProjectView session={activeSession} project={projectViewProject} sidePanelOpen={hasSidePanel} />
+            <ProjectView session={activeSession} project={projectViewProject} />
           ) : isAgentViewActive ? (
             <AgentView />
           ) : isCommandCenterActive ? (
@@ -665,13 +696,17 @@ export default function MainContent() {
                   className="titlebar-no-drag flex min-w-0 items-center gap-0.5 overflow-x-auto px-1.5 [scrollbar-width:none]"
                   style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                 >
+                  {captainSideId && <CaptainSideTabs captainId={captainSideId} active={captainSideActive} />}
                   {isBrowserPanelOpen && browserTabsForPartition.map((tab) => (
                     <BrowserSessionTab
                       key={tab.id}
                       tab={tab}
                       ownerSession={sessions.find((session) => session.id === tab.ownerSessionId)}
-                      isActive={activeBrowserTab?.id === tab.id}
-                      onActivate={() => setActiveBrowserTab(tab.id)}
+                      isActive={!showCaptainSide && activeBrowserTab?.id === tab.id}
+                      onActivate={() => {
+                        setActiveBrowserTab(tab.id);
+                        if (captainSideId) selectCaptainTab(captainSideId, PANELS_TAB);
+                      }}
                     />
                   ))}
                   {isBrowserPanelOpen && viewportMode === 'mobile' && (
@@ -694,17 +729,26 @@ export default function MainContent() {
                   </div>
                 ) : null}
                 <div className="flex-1 self-stretch" />
-                <button
-                  onClick={() => sidePanelMenu?.closeAll()}
+                {(!captainSideId || otherPanelsOpen) && <button
+                  onClick={() => {
+                    sidePanelMenu?.closeAll();
+                    if (captainSideId) selectCaptainTab(captainSideId, FACTORY_TAB);
+                  }}
                   className="titlebar-no-drag w-7 h-7 mx-2 rounded-[8px] flex items-center justify-center hover:bg-white/[0.06] text-fg-4 hover:text-fg flex-shrink-0"
                   style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   title="Close side panel"
                   aria-label="Close side panel"
                 >
                   <X size={14} />
-                </button>
+                </button>}
               </div>
-              <div className="flex flex-1 min-h-0 overflow-hidden">
+              <div className="relative flex flex-1 min-h-0 overflow-hidden">
+              {/* Captain screen: the board / an agent covers the other panels (kept mounted beneath). */}
+              {captainSideId && activeSession && projectViewProject && (
+                <div className={`absolute inset-0 z-10 bg-ink-1 ${showCaptainSide ? 'flex' : 'hidden'}`}>
+                  <CaptainSideContent captain={activeSession} project={projectViewProject} active={captainSideActive} />
+                </div>
+              )}
               {/* Left side of side panel: Browser, Git, Editor (stacked vertically) */}
               <div className={`flex flex-col overflow-hidden ${isExtensionsPanelOpen && isBrowserPanelOpen ? 'flex-1' : 'w-full h-full'}`}>
                 {/* Browser panel — independent from chat/session tab selection. */}
