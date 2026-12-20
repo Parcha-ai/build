@@ -43,6 +43,15 @@ const modelsOutput = [
   '...',
   '',
 ].join('\n');
+// agy 1.5.32 prints one tab between the columns (real output, Dec 2026).
+const tabbed = parseAgyModelsOutput('Fetching available models...\ngemini-4-neon-high\tGemini Neon (High)\ngemini-helium-xhigh\tGemini Helium (XHigh)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n');
+assert.deepEqual(tabbed.map((m) => m.slug), ['gemini-4-neon-high', 'gemini-helium-xhigh'], 'tab-separated rows parse; Claude rows are skipped');
+assert.ok(ANTIGRAVITY_FALLBACK_MODELS.some((m) => m.slug === 'gemini-helium-high'), 'Helium is in the fallback catalogue');
+// Retired slugs keep their label but run on their replacement.
+assert.equal(antigravitySlugFromModel('antigravity:gemini-4-argon-high'), 'gemini-4-carbon-high');
+assert.equal(antigravitySlugFromModel('antigravity:gemini-3.8-flash-medium'), 'gemini-4-hydrogen-low');
+assert.equal(formatModelLabel('antigravity:gemini-4-argon-high'), 'Gemini 4 Argon (High)');
+assert.ok(!ANTIGRAVITY_FALLBACK_MODELS.some((m) => /argon|3\.8-flash|3\.1-pro/.test(m.slug)), 'retired models are not offered');
 const parsed = parseAgyModelsOutput(modelsOutput);
 assert.deepEqual(parsed.map((m) => m.slug), ['gemini-4-neon-xhigh', 'gemini-4-neon-high', 'gemini-pro-orchestrator', 'gemini-3.8-flash-medium']);
 assert.equal(parsed[1].id, 'antigravity:gemini-4-neon-high');
@@ -69,8 +78,8 @@ assert.equal(antigravitySlugFromModel('antigravity:default'), undefined);
 
 // --- legacy gemini:* migration --------------------------------------------
 assert.equal(migrateLegacyGeminiModel('gemini:gemini-4-neon'), 'antigravity:gemini-4-neon-high');
-assert.equal(migrateLegacyGeminiModel('gemini:gemini-3.5-flash'), 'antigravity:gemini-3.8-flash-high');
-assert.equal(migrateLegacyGeminiModel('gemini:gemini-3.1-pro-preview'), 'antigravity:gemini-3.1-pro-high');
+assert.equal(migrateLegacyGeminiModel('gemini:gemini-3.5-flash'), 'antigravity:gemini-4-hydrogen-medium');
+assert.equal(migrateLegacyGeminiModel('gemini:gemini-3.1-pro-preview'), 'antigravity:gemini-4-neon-high');
 assert.equal(migrateLegacyGeminiModel('gemini:something-unknown'), ANTIGRAVITY_DEFAULT_MODEL);
 assert.equal(migrateLegacyGeminiModel('cursor:gemini-3.5-flash'), 'cursor:gemini-3.5-flash', 'Gemini models on other harnesses are untouched');
 assert.equal(migrateLegacyGeminiModel('claude-sonnet-5-5'), 'claude-sonnet-5-5');

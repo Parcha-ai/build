@@ -25,29 +25,56 @@ export interface AntigravityModelEntry {
 }
 
 /**
- * Fallback catalogue, mirroring `agy models` as documented for agy 1.5.x.
+ * Fallback catalogue, mirroring `agy models` from agy 1.5.32 (Dec 2026).
  * Used until the signed-in CLI returns its live list (it refuses to list
  * models before sign-in). Slugs carry the reasoning effort, so Build never
- * passes `--effort` separately.
+ * passes `--effort` separately. Claude models that agy also offers are left
+ * out: Build runs Claude on its own harness.
  */
 const STATIC_MODEL_ROWS: Array<[slug: string, name: string, description: string]> = [
   ['gemini-4-neon-high', 'Gemini 4 Neon (High)', 'Latest Gemini flagship via Antigravity'],
   ['gemini-4-neon-xhigh', 'Gemini 4 Neon (XHigh)', 'Gemini 4 Neon, deepest reasoning'],
   ['gemini-4-neon-medium', 'Gemini 4 Neon (Medium)', 'Gemini 4 Neon, balanced reasoning'],
   ['gemini-4-neon-low', 'Gemini 4 Neon (Low)', 'Gemini 4 Neon, fastest'],
+  ['gemini-helium-high', 'Gemini Helium (High)', 'Gemini Helium via Antigravity'],
+  ['gemini-helium-xhigh', 'Gemini Helium (XHigh)', 'Gemini Helium, deepest reasoning'],
+  ['gemini-helium-medium', 'Gemini Helium (Medium)', 'Gemini Helium, balanced reasoning'],
+  ['gemini-helium-low', 'Gemini Helium (Low)', 'Gemini Helium, fastest'],
   ['gemini-4-carbon-high', 'Gemini 4 Carbon (High)', 'Strongest Gemini 4 model via Antigravity'],
   ['gemini-4-carbon-medium', 'Gemini 4 Carbon (Medium)', 'Gemini 4 Carbon, balanced reasoning'],
   ['gemini-4-carbon-low', 'Gemini 4 Carbon (Low)', 'Gemini 4 Carbon, fastest'],
-  ['gemini-4-argon-high', 'Gemini 4 Argon (High)', 'Gemini 4 Argon via Antigravity'],
-  ['gemini-4-argon-medium', 'Gemini 4 Argon (Medium)', 'Gemini 4 Argon, balanced reasoning'],
   ['gemini-4-hydrogen-high', 'Gemini 4 Hydrogen (High)', 'Gemini 4 for everyday coding'],
+  ['gemini-4-hydrogen-xhigh', 'Gemini 4 Hydrogen (XHigh)', 'Gemini 4 Hydrogen, deepest reasoning'],
   ['gemini-4-hydrogen-medium', 'Gemini 4 Hydrogen (Medium)', 'Gemini 4 Hydrogen, balanced reasoning'],
   ['gemini-4-hydrogen-low', 'Gemini 4 Hydrogen (Low)', 'Gemini 4 Hydrogen, fastest'],
-  ['gemini-pro-orchestrator', 'Orchestrator (Carbon)', 'Antigravity orchestrator agent model'],
-  ['gemini-3.8-flash-high', 'Gemini 3.8 Flash (High)', 'Fast, low-cost Gemini via Antigravity'],
-  ['gemini-3.8-flash-medium', 'Gemini 3.8 Flash (Medium)', 'Fast, low-cost Gemini via Antigravity'],
-  ['gemini-3.1-pro-high', 'Gemini 3.1 Pro (High)', 'Gemini 3.1 Pro via Antigravity'],
+  ['gemini-pro-orchestrator-neon', 'Orchestrator (Neon)', 'Antigravity orchestrator agent on Neon'],
+  ['gemini-pro-orchestrator', 'Orchestrator (Carbon)', 'Antigravity orchestrator agent on Carbon'],
 ];
+
+/**
+ * Slugs agy no longer offers (gone by 1.5.32) → their nearest current model,
+ * so chats and settings saved on them keep running instead of failing.
+ */
+const RETIRED_SLUGS: Record<string, string> = {
+  'gemini-4-argon-high': 'gemini-4-carbon-high',
+  'gemini-4-argon-medium': 'gemini-4-carbon-medium',
+  'gemini-3.8-flash-high': 'gemini-4-hydrogen-medium',
+  'gemini-3.8-flash-medium': 'gemini-4-hydrogen-low',
+  'gemini-3.1-pro-high': 'gemini-4-neon-high',
+};
+
+const RETIRED_LABELS: Record<string, string> = {
+  'gemini-4-argon-high': 'Gemini 4 Argon (High)',
+  'gemini-4-argon-medium': 'Gemini 4 Argon (Medium)',
+  'gemini-3.8-flash-high': 'Gemini 3.8 Flash (High)',
+  'gemini-3.8-flash-medium': 'Gemini 3.8 Flash (Medium)',
+  'gemini-3.1-pro-high': 'Gemini 3.1 Pro (High)',
+};
+
+/** The slug to actually run: retired slugs map to their replacement. */
+export function currentAntigravitySlug(slug: string): string {
+  return RETIRED_SLUGS[slug] || slug;
+}
 
 function toEntry(slug: string, name: string, description = 'Google model via Antigravity CLI'): AntigravityModelEntry {
   return { id: `${ANTIGRAVITY_MODEL_PREFIX}${slug}`, slug, name, description };
@@ -57,17 +84,18 @@ export const ANTIGRAVITY_FALLBACK_MODELS: AntigravityModelEntry[] = STATIC_MODEL
   ([slug, name, description]) => toEntry(slug, name, description),
 );
 
-const STATIC_LABELS = new Map(STATIC_MODEL_ROWS.map(([slug, name]) => [slug, name]));
+const STATIC_LABELS = new Map([...STATIC_MODEL_ROWS.map(([slug, name]) => [slug, name] as const), ...Object.entries(RETIRED_LABELS)]);
 
 /**
- * Parse `agy models` stdout ("<slug>   <Label>" per line). Lines that are not
+ * Parse `agy models` stdout ("<slug>   <Label>" per line; agy 1.5.30+
+ * separates the columns with a single tab). Lines that are not
  * a slug row ("Fetching available models...", errors, "...") are ignored.
  */
 export function parseAgyModelsOutput(stdout: string): AntigravityModelEntry[] {
   const seen = new Set<string>();
   const models: AntigravityModelEntry[] = [];
   for (const rawLine of stdout.split(/\r?\n/)) {
-    const match = /^\s*([a-z0-9][a-z0-9.\-_]*[a-z0-9])\s{2,}(\S.*?)\s*$/i.exec(rawLine);
+    const match = /^\s*([a-z0-9][a-z0-9.\-_]*[a-z0-9])(?:\t+|\s{2,})(\S.*?)\s*$/i.exec(rawLine);
     if (!match) continue;
     const [, slug, label] = match;
     if (!/^gemini|^[a-z]+-\d/i.test(slug) || seen.has(slug)) continue;
@@ -92,14 +120,15 @@ export function antigravitySlugFromModel(model?: string | null): string | undefi
   const slug = model.startsWith(ANTIGRAVITY_MODEL_PREFIX)
     ? model.slice(ANTIGRAVITY_MODEL_PREFIX.length)
     : model;
-  return slug && slug !== 'default' ? slug : undefined;
+  return slug && slug !== 'default' ? currentAntigravitySlug(slug) : undefined;
 }
 
 /** Human label for an antigravity slug (static table, then a generic format). */
 export function antigravityModelLabel(model: string): string | undefined {
   const slug = antigravitySlugFromModel(model);
+  const raw = model.startsWith(ANTIGRAVITY_MODEL_PREFIX) ? model.slice(ANTIGRAVITY_MODEL_PREFIX.length) : model;
   if (!slug) return 'Antigravity';
-  return STATIC_LABELS.get(slug);
+  return STATIC_LABELS.get(raw) || STATIC_LABELS.get(slug);
 }
 
 /**
@@ -111,16 +140,16 @@ export function antigravityModelLabel(model: string): string | undefined {
 const LEGACY_GEMINI_REPLACEMENTS: Record<string, string> = {
   'gemini-4-neon': 'gemini-4-neon-high',
   'gemini-4-carbon': 'gemini-4-carbon-high',
-  'gemini-4-argon': 'gemini-4-argon-high',
+  'gemini-4-argon': 'gemini-4-carbon-high',
   'gemini-4-hydrogen': 'gemini-4-hydrogen-high',
-  'gemini-3.8-flash': 'gemini-3.8-flash-high',
-  'gemini-3.5-flash': 'gemini-3.8-flash-high',
-  'gemini-3.5-flash-lite': 'gemini-3.8-flash-medium',
-  'gemini-3.1-pro-preview': 'gemini-3.1-pro-high',
-  'gemini-3.1-pro': 'gemini-3.1-pro-high',
-  'gemini-3.5-pro': 'gemini-3.1-pro-high',
+  'gemini-3.8-flash': 'gemini-4-hydrogen-medium',
+  'gemini-3.5-flash': 'gemini-4-hydrogen-medium',
+  'gemini-3.5-flash-lite': 'gemini-4-hydrogen-low',
+  'gemini-3.1-pro-preview': 'gemini-4-neon-high',
+  'gemini-3.1-pro': 'gemini-4-neon-high',
+  'gemini-3.5-pro': 'gemini-4-neon-high',
   'gemini-2.5-pro': 'gemini-4-neon-high',
-  'gemini-2.5-flash': 'gemini-3.8-flash-high',
+  'gemini-2.5-flash': 'gemini-4-hydrogen-medium',
 };
 
 export function isLegacyGeminiCliModel(model?: string | null): boolean {
