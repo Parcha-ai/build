@@ -51,11 +51,11 @@ const DEFAULT_CONFIG: AutoRouterConfig = {
   prEffort: 'max',
   prWorkflow: 'single',
   prVerification: 'none',
-  planModel: 'claude-sonnet-5-5',
+  planModel: 'claude-sonnet-5-6',
   buildModel: 'codex:gpt-6.2-sol',
   verifyModel: 'codex:gpt-6.2-sol',
   refineModel: 'cursor:composer-2.5',
-  fallbackModel: 'claude-sonnet-5-5',
+  fallbackModel: 'claude-sonnet-5-6',
   costAware: true,
   costThresholdPercent: 80,
 };
@@ -1423,7 +1423,7 @@ function applyCostAwareDowngrade(
   // unless the user has explicitly chosen Fable/Opus for this tier.
   if (tier === 'plan' && /^claude-(?:fable|opus)/i.test(configured)) {
     if (isUserConfiguredModel('plan')) return configured;
-    return 'claude-sonnet-5-5';
+    return 'claude-sonnet-5-6';
   }
   return configured;
 }
@@ -1432,7 +1432,7 @@ function firstAvailable(candidates: string[], fallbackModel: string, options?: M
   for (const candidate of candidates) {
     if (hasConfiguredCredentialForModel(candidate, options)) return candidate;
   }
-  return hasConfiguredCredentialForModel(fallbackModel, options) ? fallbackModel : 'claude-sonnet-5-5';
+  return hasConfiguredCredentialForModel(fallbackModel, options) ? fallbackModel : 'claude-sonnet-5-6';
 }
 
 const HARNESS_REQUEST_PATTERNS: Record<Harness, RegExp> = {
@@ -1589,7 +1589,7 @@ function chooseModelForExplicitHarness(
     config.fallbackModel,
     // "use antigravity" should work even when no tier is configured for it.
     ...(requestedHarness === 'antigravity' ? [ANTIGRAVITY_DEFAULT_MODEL] : []),
-    'claude-sonnet-5-5',
+    'claude-sonnet-5-6',
     'claude-sonnet-5',
   ].map((model) => migrateLegacyGeminiModel(model));
   const chosen = candidates.find((model) => (
@@ -1708,7 +1708,7 @@ function researchPriorModelCandidates(
     case 'plan':
       if (needsFrontierReasoning(tier, signals)) {
         addFrontierClaude();
-        candidates.push(config.planModel, 'claude-sonnet-5-5', 'claude-sonnet-5');
+        candidates.push(config.planModel, 'claude-sonnet-5-6', 'claude-sonnet-5');
       }
       break;
     case 'build':
@@ -1801,7 +1801,7 @@ function domainModelCandidates(
 ): string[] {
   const candidates: string[] = [];
   if (signals.domain === 'copy') {
-    candidates.push('claude-sonnet-5-5', 'claude-sonnet-5');
+    candidates.push('claude-sonnet-5-6', 'claude-sonnet-5');
     if (tier === 'build' || tier === 'refine') {
       candidates.push(config.refineModel, 'cursor:composer-2.5');
     }
@@ -1813,7 +1813,7 @@ function domainModelCandidates(
     candidates.push(config.verifyModel, config.buildModel);
   }
   if (tier === 'plan') {
-    candidates.unshift(config.planModel, 'claude-sonnet-5-5', 'claude-sonnet-5');
+    candidates.unshift(config.planModel, 'claude-sonnet-5-6', 'claude-sonnet-5');
   }
   return Array.from(new Set(candidates.filter(Boolean)));
 }

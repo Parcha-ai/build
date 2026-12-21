@@ -39,23 +39,23 @@ assert.match(
 
 assert.match(
   sessionStore,
-  /PREFERRED_CLAUDE_FALLBACK_MODELS = \[\s*'claude-sonnet-5-5',\s*'claude-sonnet-5'/,
-  'Renderer fallback model handling must prefer Sonnet 5.5, then Sonnet 5, for Claude fallback choices',
+  /PREFERRED_CLAUDE_FALLBACK_MODELS = \[\s*'claude-sonnet-5-6',\s*'claude-sonnet-5-5',\s*'claude-sonnet-5'/,
+  'Renderer fallback model handling must prefer Sonnet 5.6, then Sonnet 5, for Claude fallback choices',
 );
 assert.match(
   autoRouterService,
-  /return 'claude-sonnet-5-5';[\s\S]{0,220}function firstAvailable/,
-  'Auto Build cost-aware frontier downgrade should use Sonnet 5.5',
+  /return 'claude-sonnet-5-6';[\s\S]{0,220}function firstAvailable/,
+  'Auto Build cost-aware frontier downgrade should use Sonnet 5.6',
 );
 assert.match(
   autoRouterService,
-  /config\.fallbackModel,\s*'claude-sonnet-5-5',\s*'claude-sonnet-5'/,
-  'Auto Build continuation candidates should include Sonnet 5.5 before Sonnet 5',
+  /config\.fallbackModel,[\s\S]{0,240}'claude-sonnet-5-6',\s*'claude-sonnet-5'/,
+  'Auto Build continuation candidates should include Sonnet 5.6 before Sonnet 5',
 );
 assert.match(
   autoRouterService,
-  /candidates\.push\(config\.planModel, 'claude-sonnet-5-5', 'claude-sonnet-5'\)/,
-  'Auto Build planning candidates should include Sonnet 5.5 before Sonnet 5',
+  /candidates\.push\(config\.planModel, 'claude-sonnet-5-6', 'claude-sonnet-5'\)/,
+  'Auto Build planning candidates should include Sonnet 5.6 before Sonnet 5',
 );
 
 assert.match(
@@ -65,12 +65,12 @@ assert.match(
 );
 assert.match(
   modelPricing,
-  /if \(normalized\.includes\('sonnet'\)\) return MODEL_PRICING\['claude-sonnet-5-5'\]/,
+  /if \(normalized\.includes\('sonnet'\)\) return MODEL_PRICING\['claude-sonnet-5-6'\]/,
   'Analytics pricing fallback must prefer the current Sonnet (5.5) for Sonnet aliases',
 );
 assert.match(
   analyticsService,
-  /if \(\/\\b\(sonnet\)\\b\/\.test\(lower\)\) return 'claude-sonnet-5-5'/,
+  /if \(\/\\b\(sonnet\)\\b\/\.test\(lower\)\) return 'claude-sonnet-5-6'/,
   'Historical override inference must map Sonnet requests to the current Sonnet (5.5)',
 );
 assert.match(

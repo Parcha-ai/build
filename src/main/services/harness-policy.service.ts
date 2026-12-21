@@ -62,14 +62,14 @@ export function normalizeMetaEffort(effort?: string): string | undefined {
 }
 
 // Adaptive-thinking models must never get a budget (maxThinkingTokens → budget_tokens
-// is a 400 on all Claude 5.x models, incl. Haiku 5.5). Fable 5.x and Opus 5.5 also 400
-// on thinking: disabled, so effort is the only depth control for them.
+// is a 400 on all Claude 5.x models, incl. Haiku 5.5). Fable 5.x and Opus 5.5+ also 400
+// on thinking: disabled (Opus 5.6 assumed to match 5.5), so effort is the only depth control for them.
 function supportsClaudeAdaptiveThinking(model: string): boolean {
   return /fable-5|opus-(?:5|4-(?:6|7|8))|sonnet-(?:5|4-6)|haiku-5/i.test(model);
 }
 
 function requiresClaudeAdaptiveThinking(model: string): boolean {
-  return /(?:claude-)?(?:fable-5(?:-\d+)?|opus-5-5)(?:$|\[|:)/i.test(model);
+  return /(?:claude-)?(?:fable-5(?:-\d+)?|opus-5-[56])(?:$|\[|:)/i.test(model);
 }
 
 function claudeFallbackThinkingTokens(effort?: string, model = ''): number | undefined {

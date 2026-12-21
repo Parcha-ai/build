@@ -289,7 +289,7 @@ async function runRouterEval(options?: RouterEvalOptions) {
       ? estimateFlueControllerCost(evalCase.message, recentMessages)
       : 0;
     const caseHistoricalCost = evalCase.actualCostUsd ?? estimateCost(
-      evalCase.actualModel || 'claude-opus-5-5',
+      evalCase.actualModel || 'claude-opus-5-6',
       evalCase.inputTokens,
       evalCase.outputTokens,
       evalCase.cacheReadTokens,
@@ -387,7 +387,7 @@ async function runRouterEval(options?: RouterEvalOptions) {
   }
 
   const recommendedConfig = {
-    planModel: topModel(selectedByTier.plan, 'claude-opus-5-5'),
+    planModel: topModel(selectedByTier.plan, 'claude-opus-5-6'),
     buildModel: topModel(selectedByTier.build, 'codex:gpt-6.2-sol'),
     verifyModel: topModel(selectedByTier.verify, 'codex:gpt-6.2-sol'),
     refineModel: topModel(selectedByTier.refine, 'cursor:composer-2.5'),

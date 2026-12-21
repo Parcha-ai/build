@@ -63,18 +63,18 @@ assert.match(
 );
 assert.match(
   modelPricing,
-  /if \(normalized\.includes\('opus'\)\) return MODEL_PRICING\['claude-opus-5-5'\]/,
+  /if \(normalized\.includes\('opus'\)\) return MODEL_PRICING\['claude-opus-5-6'\]/,
   'Analytics pricing fallback must prefer the current Opus (5.5) for Opus aliases',
 );
 assert.match(
   analyticsService,
-  /if \(\/\\b\(opus\)\\b\/\.test\(lower\)\) return 'claude-opus-5-5'/,
+  /if \(\/\\b\(opus\)\\b\/\.test\(lower\)\) return 'claude-opus-5-6'/,
   'Historical override inference must map Opus requests to the current Opus (5.5)',
 );
 assert.match(
   analyticsIpc,
-  /topModel\(selectedByTier\.plan, 'claude-opus-5-5'\)/,
-  'Analytics defaults must report Opus 5.5 as the current Opus planning model',
+  /topModel\(selectedByTier\.plan, 'claude-opus-5-6'\)/,
+  'Analytics defaults must report Opus 5.6 as the current Opus planning model',
 );
 assert.match(
   tokenDashboard,
@@ -87,11 +87,12 @@ assert.match(
   'Parable must use the latest Opus identifier exposed by its subscription proxy catalog',
 );
 
-assert.equal(
-  packageJson.dependencies?.['@anthropic-ai/claude-agent-sdk'],
-  '^0.3.283',
-  'Packaged Claude Code SDK must include the Opus 5-era native CLI',
-);
+{
+  // A floor, not an exact pin: the SDK's bundled CLI must know the Opus 5.6 era models.
+  const sdkRange = String(packageJson.dependencies?.['@anthropic-ai/claude-agent-sdk'] || '');
+  const minor = Number(/^\^?0\.3\.(\d+)/.exec(sdkRange)?.[1] || 0);
+  assert.ok(minor >= 354, `Packaged Claude Code SDK must be >= 0.3.354 (Opus/Sonnet 5.6), got ${sdkRange}`);
+}
 assert.equal(
   packageJson.dependencies?.['@anthropic-ai/sdk'],
   '^0.128.0',

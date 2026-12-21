@@ -199,11 +199,11 @@ const EFFORT_OPTIONS: Array<{ value: string; label: string }> = [
 
 const AUTO_BUILD_MODEL_DEFAULTS: AutoBuildModelSettings = {
   pr: 'claude-fable-5-2',
-  plan: 'claude-sonnet-5-5',
+  plan: 'claude-sonnet-5-6',
   build: 'codex:gpt-6.2-sol',
   verify: 'codex:gpt-6.2-sol',
   refine: 'cursor:composer-2.5',
-  fallback: 'claude-sonnet-5-5',
+  fallback: 'claude-sonnet-5-6',
 };
 
 // Rows of the agent routing table (shared with Auto routing and Captains).
@@ -708,7 +708,7 @@ export default function SettingsDialog() {
                 id: c.id,
                 label: c.label || c.id,
                 description: c.description || '',
-                model: c.model || 'claude-sonnet-5-5',
+                model: c.model || 'claude-sonnet-5-6',
                 effort: c.effort || '',
                 speed: c.speed || 'auto',
                 workflow: c.workflow || 'auto',
@@ -1252,7 +1252,7 @@ export default function SettingsDialog() {
         id,
         label: 'New Category',
         description: '',
-        model: 'claude-sonnet-5-5',
+        model: 'claude-sonnet-5-6',
         effort: '',
         speed: 'auto',
         workflow: 'auto',
