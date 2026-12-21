@@ -925,7 +925,7 @@ function httpTools(scope: CaptainScope) {
           title: { type: 'string', description: 'Short chat title (shown in the sidebar). Start with the word that sets this agent apart from the others, not a prefix they all share.' },
           prompt: { type: 'string', description: 'The first message: a complete, self-contained brief.' },
           task_type: { type: 'string', description: 'The kind of task: plan, build, verify, refine, pr, fallback, or a custom category from the routing table. Picks the harness and model from AJ\'s Auto Routing settings. Default: build.' },
-          model: { type: 'string', description: 'Optional model id (e.g. claude-opus-5-5, codex:gpt-6.2-sol). Overrides task_type; use only when AJ asks for a specific model.' },
+          model: { type: 'string', description: 'Optional model id (e.g. claude-opus-5-6, codex:gpt-6.2-sol). Overrides task_type; use only when AJ asks for a specific model.' },
           run_mode: { type: 'string', enum: ['worktree', 'local'], description: 'worktree (default): its own branch and checkout. local: the project folder itself.' },
           base_branch: { type: 'string', description: 'worktree only: the branch the new worktree starts from (default: the project folder\'s current branch). Use it to build on another agent\'s branch.' },
         },

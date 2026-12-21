@@ -29,6 +29,10 @@ assert.equal(getModelPricing('haiku').input, 0.10);
 
 // --- Labels ---
 assert.equal(formatModelLabel('claude-opus-5-5'), 'Opus 5.5');
+assert.equal(formatModelLabel('claude-opus-5-6'), 'Opus 5.6');
+assert.equal(formatModelLabel('claude-sonnet-5-6'), 'Sonnet 5.6');
+assert.deepEqual(getKnownModelPricing('claude-opus-5-6'), { input: 4, output: 20, cacheRead: 0.20, cacheWrite: 5 });
+assert.deepEqual(getKnownModelPricing('claude-sonnet-5-6'), { input: 2, output: 10, cacheRead: 0.10, cacheWrite: 2.50 });
 assert.equal(formatModelLabel('claude-fable-5-2'), 'Fable 5.2');
 assert.equal(formatModelLabel('claude-fable-5'), 'Fable 5');
 assert.equal(formatModelLabel('claude-haiku-4-5-20251001'), 'Haiku 4.5');
@@ -40,7 +44,7 @@ assert.equal(formatModelLabel('gemini:gemini-3.1-pro-preview'), 'Gemini 3.1 Pro 
 assert.equal(formatModelLabel('cursor:composer-2.5'), 'Composer 2.5');
 
 // --- Effort availability (renderer picker gating) ---
-for (const model of ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'codex:gpt-6.2-sol', 'auto']) {
+for (const model of ['claude-fable-5-2', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'codex:gpt-6.2-sol', 'auto']) {
   assert.ok(supportsEffortLevel(model, 'xhigh'), `${model} should allow xhigh`);
   assert.ok(supportsEffortLevel(model, 'max'), `${model} should allow max`);
 }
@@ -51,7 +55,7 @@ assert.equal(supportsEffortLevel('gemini:gemini-4-neon', 'max'), false);
 assert.equal(supportsEffortLevel('gemini:gemini-4-neon', 'high'), true);
 
 // --- Harness policy: no thinking budget (budget_tokens) for adaptive-only Claude 5.x ---
-for (const model of ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']) {
+for (const model of ['claude-fable-5-2', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']) {
   const policy = translateHarnessPolicy({ harness: 'claude', model, policy: { effort: 'max' } });
   assert.deepEqual(policy.claude?.thinking, { type: 'adaptive', display: 'summarized' }, model);
   assert.equal(policy.claude?.maxThinkingTokens, undefined, model);

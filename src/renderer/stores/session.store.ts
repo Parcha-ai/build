@@ -660,11 +660,13 @@ export function normalizePermissionModeForModel(model?: string | null, mode?: Pe
 }
 
 const PREFERRED_CLAUDE_FALLBACK_MODELS = [
+  'claude-sonnet-5-6',
   'claude-sonnet-5-5',
   'claude-sonnet-5',
   'claude-sonnet-4-6',
   'claude-haiku-5-5',
   'claude-haiku-4-5-20251001',
+  'claude-opus-5-6',
   'claude-opus-5-5',
   'claude-fable-5-2',
   'claude-fable-5-1',
@@ -691,9 +693,9 @@ const PREFERRED_CODEX_FALLBACK_MODELS = [
 
 // Picker entries removed because the provider retired (or is about to retire) them.
 const RETIRED_MODEL_REPLACEMENTS: Record<string, string> = {
-  'claude-sonnet-4-5-20250929': 'claude-sonnet-5-5', // retires 2026-11-30
-  'claude-sonnet-4-5': 'claude-sonnet-5-5',
-  'claude-sonnet-4-20250514': 'claude-sonnet-5-5', // retired 2026-06-15
+  'claude-sonnet-4-5-20250929': 'claude-sonnet-5-6', // retires 2026-11-30
+  'claude-sonnet-4-5': 'claude-sonnet-5-6',
+  'claude-sonnet-4-20250514': 'claude-sonnet-5-6', // retired 2026-06-15
   'codex:gpt-5.5': 'codex:gpt-6.2-sol',
   'codex:gpt-5.4': 'codex:gpt-6.2-sol',
   'codex:gpt-5.4-mini': 'codex:gpt-6-luna',
@@ -5877,7 +5879,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         const currentState = get();
         const sourceModel = currentState.activeStreamModel[status.sessionId]
           || getSessionModel(currentState, status.sessionId)
-          || 'claude-opus-5-5';
+          || 'claude-opus-5-6';
         const fallbackModel = getPreferredCompactionFallbackModel(currentState.availableModels, sourceModel);
         const hasAutoModel = currentState.availableModels.some((model) => model.id === 'auto');
         const recommendedModel = hasAutoModel ? 'auto' : fallbackModel;

@@ -841,13 +841,15 @@ export class ClaudeService {
     const models: Array<{ id: string; name: string; description: string }> = [
       { id: 'auto', name: 'Auto Build', description: 'Harness orchestration — picks the lead model, helper handoffs, and shared context per task' },
       { id: PARABLE_MODE_ID, name: 'Parable', description: 'Claude Code meta-harness — plans, casts executors, verifies, and reviews' },
-      // Current Claude generation first (Nov 2026). All four: 1M context, 128K output,
+      // Current Claude generation first (Opus/Sonnet 5.6, Dec 21 2026). All four: 1M context, 128K output,
       // effort low→max, adaptive thinking (never send thinking: disabled to Fable/Opus 5.5).
       { id: 'claude-fable-5-2', name: 'Fable 5.2', description: 'Most capable Claude model - demanding reasoning and long-horizon agentic work ($8/$40)' },
-      { id: 'claude-opus-5-5', name: 'Opus 5.5', description: 'Latest Claude Opus - deep reasoning for complex coding and long-running agents ($4/$20)' },
-      { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', description: 'Latest Claude Sonnet - fast, strong everyday coding and agentic work ($2/$10)' },
+      { id: 'claude-opus-5-6', name: 'Opus 5.6', description: 'Latest Claude Opus - deep reasoning for complex coding and long-running agents ($4/$20)' },
+      { id: 'claude-sonnet-5-6', name: 'Sonnet 5.6', description: 'Latest Claude Sonnet - fast, strong everyday coding and agentic work ($2/$10)' },
       { id: 'claude-haiku-5-5', name: 'Haiku 5.5', description: 'Latest Claude Haiku - fastest and cheapest, 1M context ($0.10/$0.50)' },
       // Previous generations still served.
+      { id: 'claude-opus-5-5', name: 'Opus 5.5', description: 'Previous generation Opus' },
+      { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', description: 'Previous generation Sonnet' },
       { id: 'claude-fable-5-1', name: 'Fable 5.1', description: 'Previous generation Fable' },
       { id: 'claude-fable-5', name: 'Fable 5', description: 'Previous generation Fable' },
       { id: 'claude-opus-5', name: 'Opus 5', description: 'Previous generation Opus' },
@@ -976,8 +978,8 @@ export class ClaudeService {
    * Get Computer Use beta header for the model
    */
   private getComputerUseBetaHeader(model: string): string | undefined {
-    // Opus 5.5's native toolset needs no beta; the bundled CLI owns its tools.
-    if (model.includes('opus-5-5')) return undefined;
+    // Opus 5.5/5.6's native toolset needs no beta; the bundled CLI owns its tools.
+    if (model.includes('opus-5-5') || model.includes('opus-5-6')) return undefined;
     // Current Claude 4.5+ and Claude 5 models use the November 2025 computer-use contract.
     // NOTE: Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5 reject computer_20251124 on the
     // Claude API; they need computer_toolset_20260801 if this path is ever wired up.
@@ -6500,7 +6502,7 @@ ${bundledPlaybook}`;
               const fallbackModel = [
                 routerConfig.fallbackModel,
                 tierFallbackModel,
-                'claude-sonnet-5-5',
+                'claude-sonnet-5-6',
                 'claude-sonnet-5',
               ].find((candidate): candidate is string => (
                 typeof candidate === 'string' && candidate.startsWith('claude-')
@@ -6550,12 +6552,12 @@ ${bundledPlaybook}`;
 
         } catch (e) {
           console.warn('[Claude Service] Auto Build router failed, falling back to Sonnet:', e);
-          selectedModel = 'claude-sonnet-5-5';
+          selectedModel = 'claude-sonnet-5-6';
           selectionMode = 'default';
           selectionSource = 'default';
         }
       }
-      selectedModel = selectedModel || 'claude-sonnet-5-5';
+      selectedModel = selectedModel || 'claude-sonnet-5-6';
 
       // Captains on harnesses without Build's in-process MCP tools get their
       // role prompt plus a fresh project status snapshot on every turn.
@@ -9257,7 +9259,7 @@ Begin by creating the task structure now.
                 + (successResult.usage.cache_creation_input_tokens || 0)
                 + (successResult.usage.cache_read_input_tokens || 0);
               const outputTokens = successResult.usage.output_tokens || 0;
-              const currentModel = successResult.model || selectedModel || 'claude-opus-5-5';
+              const currentModel = successResult.model || selectedModel || 'claude-opus-5-6';
               const contextWindowSize = this.getContextWindowSize(currentModel);
 
               const attemptedResumeSessionId = effectiveForkFromSdkSessionId || effectiveSdkSessionId;
@@ -9880,7 +9882,7 @@ Begin by creating the task structure now.
         return true;
       };
 
-      let selectedModel = model || session.model || 'claude-sonnet-5-5';
+      let selectedModel = model || session.model || 'claude-sonnet-5-6';
       let fullContent = '';
       const toolCalls: ToolCall[] = [];
       const contentBlocks: ContentBlock[] = [];
@@ -10226,7 +10228,7 @@ Begin by creating the task structure now.
                 + (resultMsg.usage.cache_creation_input_tokens || 0)
                 + (resultMsg.usage.cache_read_input_tokens || 0);
               const outputTokens = resultMsg.usage.output_tokens || 0;
-              const currentModel = resultMsg.model || selectedModel || 'claude-sonnet-5-5';
+              const currentModel = resultMsg.model || selectedModel || 'claude-sonnet-5-6';
               const contextWindowSize = this.getContextWindowSize(currentModel);
               // Context occupancy from the last single API call, not the
               // cumulative turn usage (see live stream loop).

@@ -28,12 +28,12 @@ export const ROUTING_USE_CASES: readonly RoutingUseCase[] = [
 ];
 
 export const DEFAULT_ROUTING_MODELS: Readonly<Record<RoutingUseCaseId, string>> = {
-  plan: 'claude-sonnet-5-5',
+  plan: 'claude-sonnet-5-6',
   build: 'codex:gpt-6.2-sol',
   verify: 'codex:gpt-6.2-sol',
   refine: 'cursor:composer-2.5',
   pr: 'claude-fable-5-2',
-  fallback: 'claude-sonnet-5-5',
+  fallback: 'claude-sonnet-5-6',
 };
 
 type RoutingConfig = Partial<AutoRouterConfig> | undefined | null;

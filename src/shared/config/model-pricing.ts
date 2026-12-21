@@ -11,7 +11,9 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   'claude-fable-5-2': { input: 8, output: 40, cacheRead: 0.20, cacheWrite: 10 },
   'claude-fable-5-1': { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.50 },
   'claude-fable-5': { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.50 },
+  'claude-opus-5-6': { input: 4, output: 20, cacheRead: 0.20, cacheWrite: 5 },
   'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.20, cacheWrite: 5 },
+  'claude-sonnet-5-6': { input: 2, output: 10, cacheRead: 0.10, cacheWrite: 2.50 },
   'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.10, cacheWrite: 2.50 },
   // Haiku 5.5 is tiered: $0.10/$0.50 up to 100K prompt tokens, $0.50/$2.50 above.
   // A flat per-token table can only carry one tier; the <=100K rate is the common case.
@@ -91,9 +93,9 @@ export function getKnownModelPricing(modelId: string): ModelPricing | undefined 
   }
   // Bare family aliases ("opus", "sonnet", ...) resolve to the current generation.
   if (normalized.includes('fable')) return MODEL_PRICING['claude-fable-5-2'];
-  if (normalized.includes('opus')) return MODEL_PRICING['claude-opus-5-5'];
+  if (normalized.includes('opus')) return MODEL_PRICING['claude-opus-5-6'];
   if (normalized.includes('haiku')) return MODEL_PRICING['claude-haiku-5-5'];
-  if (normalized.includes('sonnet')) return MODEL_PRICING['claude-sonnet-5-5'];
+  if (normalized.includes('sonnet')) return MODEL_PRICING['claude-sonnet-5-6'];
   if (normalized.includes('composer')) return MODEL_PRICING['composer-2.5'];
   if (normalized.includes('gemini') && normalized.includes('flash-lite')) return MODEL_PRICING['gemini-3.5-flash-lite'];
   if (normalized.includes('gemini') && normalized.includes('flash')) return MODEL_PRICING['gemini-3.8-flash'];

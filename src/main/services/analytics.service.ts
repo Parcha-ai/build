@@ -335,7 +335,7 @@ function extractAssistantText(content: unknown): string {
 }
 
 function normalizeModelForAnalytics(model: string | undefined): string {
-  if (!model) return 'claude-opus-5-5';
+  if (!model) return 'claude-opus-5-6';
   if (model.startsWith('claude-') || model.includes(':')) return model;
   return model;
 }
@@ -386,8 +386,8 @@ function inferOverrideModelFromUserMessage(message: string): string | undefined 
   if (/\bfable\s*5\.1\b/.test(lower)) return 'claude-fable-5-1';
   if (/\b(fable)\b/.test(lower)) return 'claude-fable-5-2';
   if (/\b(haiku)\b/.test(lower)) return 'claude-haiku-5-5';
-  if (/\b(sonnet)\b/.test(lower)) return 'claude-sonnet-5-5';
-  if (/\b(opus)\b/.test(lower)) return 'claude-opus-5-5';
+  if (/\b(sonnet)\b/.test(lower)) return 'claude-sonnet-5-6';
+  if (/\b(opus)\b/.test(lower)) return 'claude-opus-5-6';
   return undefined;
 }
 
