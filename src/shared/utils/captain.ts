@@ -961,3 +961,28 @@ export function distinctCrewName(name: string, siblingNames: string[]): string {
   if (!rest) return name;
   return rest.charAt(0).toUpperCase() + rest.slice(1);
 }
+
+// ─── turning a chat into a Captain (and back) ───────────────────────────────
+
+export type CaptainConversion =
+  | { ok: true; patch: { role: 'captain'; captainScope: 'crew'; projectId: string; model: string; captainSessionId: undefined } }
+  | { ok: false; reason: string };
+
+/**
+ * The fields that make an existing chat a mission Captain: it keeps its
+ * history and name, gains the Captain tools on its next turn, and runs the
+ * agents it starts (nested under it). A Captain needs one fixed model, so a
+ * chat on Auto (or Parable) moves to the Captain model.
+ */
+export function captainConversion(
+  session: { role?: string; parentSessionId?: string; model?: string },
+  project: { id: string } | undefined,
+  captainModel: string,
+): CaptainConversion {
+  if (isCaptainSession(session)) return { ok: false, reason: 'This chat is already a Captain.' };
+  if (session.parentSessionId) return { ok: false, reason: 'A fork tab cannot become a Captain; use its main chat.' };
+  if (!project) return { ok: false, reason: "This chat's folder is not a project yet. Add it as a project first." };
+  const current = (session.model || '').trim();
+  const model = !current || current === 'auto' || current.startsWith('parable') ? captainModel : current;
+  return { ok: true, patch: { role: 'captain', captainScope: 'crew', projectId: project.id, model, captainSessionId: undefined } };
+}
