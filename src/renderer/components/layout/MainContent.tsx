@@ -488,6 +488,20 @@ export default function MainContent() {
     document.addEventListener('mouseup', handleMouseUp);
   }, [mobileBrowserHeight, setMobileBrowserHeight]);
 
+  // (Hooks: keep above the early returns below.)
+  // Opening a panel or switching browser tab brings it to the front of the
+  // Captain's side panel (e.g. a PR link clicked on a board card).
+  const panelSignature = [isBrowserPanelOpen, isGitPanelOpen, isEditorOpen, isExtensionsPanelOpen, isPlanPanelOpen, isHtmlPanelOpen, isMarkdownPanelOpen, isDesignPanelOpen].map(Number).join('');
+  const lastPanelState = React.useRef({ signature: panelSignature, browserTab: activeBrowserTab?.id, captain: captainSideId });
+  useEffect(() => {
+    const last = lastPanelState.current;
+    lastPanelState.current = { signature: panelSignature, browserTab: activeBrowserTab?.id, captain: captainSideId };
+    if (!captainSideId || last.captain !== captainSideId) return;
+    const opened = [...panelSignature].some((bit, i) => bit === '1' && last.signature[i] !== '1');
+    const browserSwitched = isBrowserPanelOpen && activeBrowserTab?.id !== last.browserTab && Boolean(activeBrowserTab?.id);
+    if (opened || browserSwitched) selectCaptainTab(captainSideId, PANELS_TAB);
+  }, [panelSignature, activeBrowserTab?.id, captainSideId, isBrowserPanelOpen, selectCaptainTab]);
+
   if (isTasksViewActive) {
     return <TasksWorkspace />;
   }
@@ -538,18 +552,6 @@ export default function MainContent() {
   // A Captain's screen always has the side panel: Factory and its agents are its first tabs.
   const hasSidePanel = otherPanelsOpen || Boolean(captainSideId);
 
-  // Opening a panel or switching browser tab brings it to the front of the
-  // Captain's side panel (e.g. a PR link clicked on a board card).
-  const panelSignature = [isBrowserPanelOpen, isGitPanelOpen, isEditorOpen, isExtensionsPanelOpen, isPlanPanelOpen, isHtmlPanelOpen, isMarkdownPanelOpen, isDesignPanelOpen].map(Number).join('');
-  const lastPanelState = React.useRef({ signature: panelSignature, browserTab: activeBrowserTab?.id, captain: captainSideId });
-  useEffect(() => {
-    const last = lastPanelState.current;
-    lastPanelState.current = { signature: panelSignature, browserTab: activeBrowserTab?.id, captain: captainSideId };
-    if (!captainSideId || last.captain !== captainSideId) return;
-    const opened = [...panelSignature].some((bit, i) => bit === '1' && last.signature[i] !== '1');
-    const browserSwitched = isBrowserPanelOpen && activeBrowserTab?.id !== last.browserTab && Boolean(activeBrowserTab?.id);
-    if (opened || browserSwitched) selectCaptainTab(captainSideId, PANELS_TAB);
-  }, [panelSignature, activeBrowserTab?.id, captainSideId, isBrowserPanelOpen, selectCaptainTab]);
 
   // With nothing else open there is only the board to show; a newly opened
   // panel or browser tab comes to the front.
