@@ -1514,6 +1514,11 @@ const electronAPI = {
     // A mission Captain: started by hand, runs the agents it starts (nested under it).
     startCaptain: (projectId: string, opts?: StartCaptainOptions): Promise<Session> =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.CAPTAIN_START, projectId, opts),
+    // An existing chat becomes a mission Captain (and back).
+    promoteToCaptain: (sessionId: string): Promise<Session> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.CAPTAIN_PROMOTE, sessionId),
+    demoteCaptain: (sessionId: string): Promise<Session> =>
+      ipcRenderer.invoke(WORKSPACE_CHANNELS.CAPTAIN_DEMOTE, sessionId),
     listCaptainMessages: (projectId: string): Promise<AgentBusLogEntry[]> =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.CAPTAIN_MESSAGES_LIST, projectId),
     ackCaptainDelivery: (id: string, state: 'delivered' | 'queued' | 'failed', error?: string): void =>

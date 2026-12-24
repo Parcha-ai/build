@@ -184,6 +184,8 @@ export const WORKSPACE_CHANNELS = {
   CHAT_PREPARE_WORKTREE: 'workspace:chat-prepare-worktree', // (sessionId, baseBranch?) => Session   (before the first turn only)
   // Captain (per-project coordinator chat)
   CAPTAIN_ENSURE: 'workspace:captain-ensure',         // (projectId) => Session   (creates lazily)
+  CAPTAIN_PROMOTE: 'workspace:captain-promote',       // (sessionId) => Session   (an existing chat becomes a mission Captain)
+  CAPTAIN_DEMOTE: 'workspace:captain-demote',         // (sessionId) => Session   (a Captain goes back to a regular chat)
   CAPTAIN_START: 'workspace:captain-start',           // (projectId, opts?: StartCaptainOptions) => Session   (a new mission Captain)
   CAPTAIN_DELIVER: 'workspace:captain-deliver',       // main → renderer event: AgentBusDelivery
   CAPTAIN_DELIVER_ACK: 'workspace:captain-deliver-ack', // (id, state: 'delivered' | 'queued' | 'failed', error?) => void

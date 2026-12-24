@@ -41,6 +41,7 @@ import {
   buildCaptainSystemPrompt,
   captainCrew,
   captainLabel,
+  captainConversion,
   captainModelFor,
   captainRequestRefusal,
   captainScopeOf,
@@ -436,6 +437,37 @@ class CaptainService {
    * the project's Captain there can be several, and it gets no kickoff turn:
    * its first turn is AJ's mission.
    */
+  /**
+   * Turn an existing chat into a mission Captain: same history and name, the
+   * Captain tools and prompt from its next turn, and the agents it starts are
+   * nested under it.
+   */
+  promoteToCaptain(sessionId: string): Session {
+    const session = this.getSession(sessionId);
+    if (!session) throw new Error('Unknown chat');
+    const project = (session.projectId && workspaceRegistry.getProject(session.projectId)) || this.projectOfSession(sessionId);
+    const result = captainConversion(session, project, project ? captainModelFor(project, defaultCaptainModel()) : '');
+    if (!result.ok) throw new Error(result.reason);
+    const next = { ...session, ...result.patch } as Session;
+    delete (next as Partial<Session>).captainSessionId;
+    sessionStore().set(`sessions.${session.id}`, next);
+    console.log(`[Captain] Promoted chat ${session.id.substring(0, 8)} "${session.name}" to mission captain in "${project?.name}" (${next.model})`);
+    return next;
+  }
+
+  /** A Captain goes back to being a regular chat; its crew stay as ordinary chats. */
+  demoteCaptain(sessionId: string): Session {
+    const session = this.getSession(sessionId);
+    if (!session) throw new Error('Unknown chat');
+    if (!isCaptainSession(session)) return session;
+    const next = { ...session } as Session;
+    delete (next as Partial<Session>).role;
+    delete (next as Partial<Session>).captainScope;
+    sessionStore().set(`sessions.${session.id}`, next);
+    console.log(`[Captain] Captain ${session.id.substring(0, 8)} "${session.name}" is a regular chat again`);
+    return next;
+  }
+
   async startCaptain(projectId: string, opts: StartCaptainOptions = {}): Promise<Session> {
     const project = workspaceRegistry.getProject(projectId);
     if (!project) throw new Error(`Unknown project: ${projectId}`);

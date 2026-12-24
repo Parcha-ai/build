@@ -7,6 +7,7 @@ import MessageList from './MessageList';
 import InputArea from './InputArea';
 import PermissionDialog from './PermissionDialog';
 import QuestionDialog from './QuestionDialog';
+import SessionTitleMenu from './SessionTitleMenu';
 import ThinkingBlock from './ThinkingBlock';
 import TasksBlock, { type Task } from './TasksBlock';
 import BackgroundTasksBlock from './BackgroundTasksBlock';
@@ -144,6 +145,7 @@ export default function ChatContainer({ session, onClosePane, headerTabs, hoistH
   // Primary pane owns the main column's slice of the top row (Codex-style):
   // drag region, title, tabs, and the app's panel controls on the right.
   const topBarControls = useTopBarControls();
+  const [titleMenuAnchor, setTitleMenuAnchor] = useState<HTMLElement | null>(null);
   const headerInTitlebar = Boolean(hoistHeader);
   // Per-session data selectors — only re-render when THIS session's data changes
   const sessionMessages = useSessionStore(useCallback((s) => s.messages[session.id] || EMPTY_MESSAGES, [session.id]));
@@ -668,10 +670,24 @@ export default function ChatContainer({ session, onClosePane, headerTabs, hoistH
       >
         {headerInTitlebar && <MainTopBarLeading />}
         <div className="flex min-w-[96px] max-w-[45%] flex-shrink items-center gap-2">
-          <h2 className="truncate text-[13.5px] font-semibold text-fg" style={{ letterSpacing: '-0.02em' }}>
-            {getSessionDisplayName(session)}
-          </h2>
-          <ChevronDown size={12} strokeWidth={2.2} className="flex-shrink-0 text-fg-4" />
+          <button
+            type="button"
+            onClick={(e) => setTitleMenuAnchor(titleMenuAnchor ? null : e.currentTarget)}
+            className="titlebar-no-drag -ml-1 flex min-w-0 items-center gap-2 rounded-[7px] px-1 py-0.5 hover:bg-white/[0.06]"
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            title="Chat actions"
+            aria-haspopup="menu"
+            aria-expanded={Boolean(titleMenuAnchor)}
+            data-session-title-button={session.id}
+          >
+            <h2 className="truncate text-[13.5px] font-semibold text-fg" style={{ letterSpacing: '-0.02em' }}>
+              {getSessionDisplayName(session)}
+            </h2>
+            <ChevronDown size={12} strokeWidth={2.2} className="flex-shrink-0 text-fg-4" />
+          </button>
+          {titleMenuAnchor && (
+            <SessionTitleMenu session={session} anchor={titleMenuAnchor} onClose={() => setTitleMenuAnchor(null)} />
+          )}
           {session.status === 'running' && (
             <span className="status-pulse h-[7px] w-[7px] flex-shrink-0 rounded-full bg-accent" title="Active" aria-label="Active" />
           )}

@@ -55,6 +55,13 @@ function api(): WorkspaceApi | null {
   return (window as unknown as { electronAPI?: { workspace?: WorkspaceApi } }).electronAPI?.workspace ?? null;
 }
 
+/** Swap a session record the main process changed (role, model…) into the session list. */
+function replaceSession(session: Session): void {
+  useSessionStore.setState((state) => ({
+    sessions: state.sessions.map((s) => (s.id === session.id ? { ...session } : s)),
+  }));
+}
+
 function requireApi(): WorkspaceApi {
   const a = api();
   if (!a) throw new Error('Workspace registry is not available in this build.');
@@ -126,6 +133,9 @@ interface WorkspaceState {
   setCaptainModel: (projectId: string, model: string) => Promise<void>;
   /** Start a mission Captain in a project: AJ gives it a goal, its agents nest under it. */
   startCaptain: (projectId: string, opts?: StartCaptainOptions) => Promise<Session>;
+  /** Turn an existing chat into a mission Captain (keeps its history), or back. */
+  promoteToCaptain: (sessionId: string) => Promise<Session>;
+  demoteCaptain: (sessionId: string) => Promise<Session>;
 }
 
 let subscribed = false;
@@ -297,6 +307,21 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       ui.closeNewSessionDialog();
       await useSessionStore.getState().setActiveSession(session.id);
       focusComposer(session.id);
+      void get().load();
+      return session;
+    },
+
+    promoteToCaptain: async (sessionId) => {
+      const session = await requireApi().promoteToCaptain(sessionId);
+      replaceSession(session);
+      if (session.model) useSessionStore.getState().setSelectedModel(session.id, session.model, 'api');
+      void get().load();
+      return session;
+    },
+
+    demoteCaptain: async (sessionId) => {
+      const session = await requireApi().demoteCaptain(sessionId);
+      replaceSession(session);
       void get().load();
       return session;
     },

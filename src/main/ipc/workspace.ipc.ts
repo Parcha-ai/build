@@ -726,6 +726,14 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain): void {
     if (typeof projectId !== 'string' || !projectId) throw new Error('projectId is required');
     return captainService.ensureCaptain(projectId);
   });
+  ipcMain.handle(WORKSPACE_CHANNELS.CAPTAIN_PROMOTE, (_e, sessionId: string) => {
+    if (typeof sessionId !== 'string' || !sessionId) throw new Error('sessionId is required');
+    return captainService.promoteToCaptain(sessionId);
+  });
+  ipcMain.handle(WORKSPACE_CHANNELS.CAPTAIN_DEMOTE, (_e, sessionId: string) => {
+    if (typeof sessionId !== 'string' || !sessionId) throw new Error('sessionId is required');
+    return captainService.demoteCaptain(sessionId);
+  });
   ipcMain.handle(WORKSPACE_CHANNELS.CAPTAIN_START, (_e, projectId: string, opts?: StartCaptainOptions) => {
     if (typeof projectId !== 'string' || !projectId) throw new Error('projectId is required');
     return captainService.startCaptain(projectId, {
