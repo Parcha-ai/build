@@ -22,3 +22,12 @@ assert.equal(captainConversion({ role: 'captain' }, project, 'x').ok, false);
 assert.equal(captainConversion({ parentSessionId: 'root' }, project, 'x').ok, false);
 assert.equal(captainConversion({}, undefined, 'x').ok, false);
 console.log('make-captain: 7 checks passed');
+
+// The promotion turn: renders as a system row and tells the chat to hand work to a crew.
+import { formatCaptainPromotion, parseCrewUpdate } from '../src/shared/utils/captain';
+const promo = formatCaptainPromotion('AgentRun "Console"', 0);
+assert.ok(promo.includes('kind="promotion"') && promo.includes('start_session') && promo.includes('do not write code yourself'));
+assert.ok(!promo.includes('"Console"'), 'quotes in the project name are made safe');
+assert.equal(parseCrewUpdate(promo)?.kickoff, true, 'rendered as a system row, not a You bubble');
+assert.equal(parseCrewUpdate(promo)?.promotion, true);
+console.log('make-captain promotion: 3 checks passed');
