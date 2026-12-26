@@ -49,7 +49,8 @@ export const OPENAI_LIVE_DELEGATE_MODEL = 'gpt-6-luna' as const;
 export const OPENAI_REALTIME_TRANSCRIPTION_MODEL = 'gpt-realtime-whisper' as const;
 // File transcription (dictation). gpt-4o-mini-transcribe shuts down 2027-02-26.
 export const OPENAI_TRANSCRIBE_MODEL = 'gpt-transcribe' as const;
-export const OPENAI_TTS_MODEL = 'gpt-4o-mini-tts' as const;
+// Read-aloud, over the Realtime API: gpt-4o-mini-tts and tts-1 shut down 2027-01-06.
+export const OPENAI_TTS_MODEL = 'gpt-realtime-2.1-mini' as const;
 
 export const OPENAI_VOICES = [
   'alloy',
