@@ -2,6 +2,7 @@ import Store from 'electron-store';
 import OpenAI from 'openai';
 import {
   DEFAULT_AUDIO_SETTINGS,
+  OPENAI_TRANSCRIBE_MODEL,
   OPENAI_TTS_MODEL,
   OPENAI_VOICES,
   REALTIME_VOICE_OPTIONS,
@@ -90,7 +91,7 @@ export class AudioService {
       const audioFile = new File([audioBlob], 'recording.webm', { type: 'audio/webm' });
       const response = await client.audio.transcriptions.create({
         file: audioFile,
-        model: 'gpt-4o-mini-transcribe',
+        model: OPENAI_TRANSCRIBE_MODEL,
         language: language || 'en',
         response_format: 'json',
       });

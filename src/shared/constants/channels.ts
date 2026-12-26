@@ -270,6 +270,7 @@ export const IPC_CHANNELS = {
 
   // OpenAI Realtime voice mode channels.
   VOICE_CREATE_REALTIME_SESSION: 'voice:create-realtime-session',
+  VOICE_CREATE_LIVE_SESSION: 'voice:create-live-session',
   VOICE_GET_CONFIGURATION: 'voice:get-configuration',
   VOICE_LOG_ROUTING_EVENT: 'voice:log-routing-event',
   VOICE_APPEND_MEMORY: 'voice:append-memory',

@@ -1,6 +1,7 @@
 import { IpcMain } from 'electron';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 import type {
+  LiveVoiceSessionRequest,
   RealtimeVoiceRoutingLog,
   RealtimeVoiceSessionRequest,
   VoiceMemoryAppendRequest,
@@ -15,6 +16,11 @@ export function registerVoiceHandlers(ipcMain: IpcMain): void {
   ipcMain.handle(
     IPC_CHANNELS.VOICE_CREATE_REALTIME_SESSION,
     async (_, request: RealtimeVoiceSessionRequest) => voiceService.createSession(request),
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.VOICE_CREATE_LIVE_SESSION,
+    async (_, request: LiveVoiceSessionRequest) => voiceService.createLiveSession(request),
   );
 
   ipcMain.handle(
