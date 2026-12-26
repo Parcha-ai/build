@@ -59,6 +59,18 @@ function run(scenario: string, config: Partial<AcpDriverConfig>, extraInput = ''
   assert.deepStrictEqual(buildAgyAcpArgs({ skipPermissions: true }), ['acp', '--dangerously-skip-permissions']);
 }
 
+// A system prompt goes to agy's own on new and resumed sessions; older agy gets it before the prompt.
+for (const resumeSessionId of [undefined, 'S1']) {
+  const method = resumeSessionId ? 'session/resume' : 'session/new';
+  const text = (sent: Array<{ method?: string; params: { prompt: Array<{ text: string }> } }>) => sent.find((m) => m.method === 'session/prompt')!.params.prompt[0].text;
+  const now = run('system-prompt', { resumeSessionId, systemPrompt: 'You are the Captain' }).sent;
+  assert.deepStrictEqual(now.find((m) => m.method === method).params._meta, { antigravity: { systemPrompt: { append: 'You are the Captain' } } });
+  assert.strictEqual(text(now), 'hello');
+  const old = run('ok', { resumeSessionId, systemPrompt: 'You are the Captain' }).sent;
+  assert.strictEqual(old.find((m) => m.method === method).params._meta, undefined);
+  assert.strictEqual(text(old), '<system_instructions>\nYou are the Captain\n</system_instructions>\n\nhello');
+}
+
 // Unresumable conversation → error worded so streamMessage restarts fresh.
 {
   const { res, events } = run('bad-resume', { resumeSessionId: 'gone' });

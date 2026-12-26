@@ -12,7 +12,7 @@ let promptReqId = null;
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line);
   log(m);
-  if (m.method === 'initialize') return send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } });
+  if (m.method === 'initialize') return send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} }, ...(scenario === 'system-prompt' ? { _meta: { antigravity: { systemPrompt: { append: true } } } } : {}) } } });
   if (m.method === 'session/new') {
     if (scenario === 'auth') return send({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'Authentication required' } });
     return send({ jsonrpc: '2.0', id: m.id, result: { sessionId: 'S1', models: { currentModelId: 'gemini-4-neon-high' }, modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }] } } });

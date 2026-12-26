@@ -101,6 +101,8 @@ export interface AntigravityTurnOptions {
    * restarts fresh instead of failing.
    */
   buildFreshPrompt?: () => Promise<string>;
+  /** Added to agy's system prompt (a Captain's role). */
+  systemPrompt?: string;
 }
 
 export interface AntigravityModelListing {
@@ -257,7 +259,7 @@ class AntigravityService {
     policy?: HarnessPolicyTranslation,
     options: AntigravityTurnOptions = {},
   ): AsyncGenerator<AntigravityStreamEvent> {
-    const first = this.runTurn(sessionId, message, workDir, model, sshConfig, policy, options.conversationId);
+    const first = this.runTurn(sessionId, message, workDir, model, sshConfig, policy, options.conversationId, options.systemPrompt);
     let produced = false;
     let rejectedResume: string | undefined;
     for await (const event of first) {
@@ -273,7 +275,7 @@ class AntigravityService {
     console.warn(`[Antigravity Service] Conversation ${options.conversationId} could not be resumed (${rejectedResume}); starting fresh`);
     this.clearConversationId(sessionId);
     const freshPrompt = options.buildFreshPrompt ? await options.buildFreshPrompt() : message;
-    yield* this.runTurn(sessionId, freshPrompt, workDir, model, sshConfig, policy, undefined);
+    yield* this.runTurn(sessionId, freshPrompt, workDir, model, sshConfig, policy, undefined, options.systemPrompt);
   }
 
   private async *runTurn(
@@ -284,6 +286,7 @@ class AntigravityService {
     sshConfig: SSHConfig | undefined,
     policy: HarnessPolicyTranslation | undefined,
     conversationId: string | undefined,
+    systemPrompt?: string,
   ): AsyncGenerator<AntigravityStreamEvent> {
     const modelSlug = antigravitySlugFromModel(model);
     const effectiveMessage = prependPolicyPreamble(message, policy?.promptPreamble);
@@ -343,6 +346,7 @@ class AntigravityService {
           resumeSessionId: conversationId,
           modelSlug,
           permissions,
+          systemPrompt,
         }));
         lines = child.stdout;
       } else {
@@ -361,7 +365,7 @@ class AntigravityService {
         let ended = false;
         const endOut = () => { if (!ended) { ended = true; out.end(); } };
         const driver = createLocalAcpDriver({
-          config: { prompt: effectiveMessage, cwd: workDir, resumeSessionId: conversationId, modelSlug, permissions },
+          config: { prompt: effectiveMessage, cwd: workDir, resumeSessionId: conversationId, modelSlug, permissions, systemPrompt },
           writeToAgy: (line) => { try { agy.stdin?.write(line); } catch { /* agy gone */ } },
           emit: (obj) => { if (!ended) out.write(`${JSON.stringify(obj)}\n`); },
           log: (text) => console.log(`[Antigravity Service] ${String(text).trim()}`),

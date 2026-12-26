@@ -6563,6 +6563,7 @@ ${bundledPlaybook}`;
       // role prompt plus a fresh project status snapshot on every turn.
       // `custom:` models run on the Claude SDK path below and get the MCP tools there.
       const captainHarness = this.getHarnessFromModel(selectedModel);
+      let captainSystemPrompt: string | undefined;
       if (captainDefaultModel && captainHarness !== 'claude' && captainHarness !== 'custom') {
         try {
           // These harnesses cannot be handed an MCP server per chat, so the Captain gets the
@@ -6572,7 +6573,10 @@ ${bundledPlaybook}`;
           const captainPrompt = captainService.systemPromptFor(session, false, shellToolsUrl);
           const snapshot = await captainService.snapshotFor(sessionId);
           if (captainPrompt || snapshot) {
-            userMessage = [captainPrompt && `<captain_role>\n${captainPrompt}\n</captain_role>`, snapshot, userMessage, captainTurnReminder({ scope: session.captainScope, shellToolsUrl })]
+            // Antigravity takes the role as system prompt; the rest get it in the message.
+            if (captainHarness === 'antigravity') captainSystemPrompt = captainPrompt || undefined;
+            const roleBlock = captainPrompt && !captainSystemPrompt && `<captain_role>\n${captainPrompt}\n</captain_role>`;
+            userMessage = [roleBlock, snapshot, userMessage, captainTurnReminder({ scope: session.captainScope, shellToolsUrl })]
               .filter(Boolean)
               .join('\n\n');
             console.log(`[Captain] Injected status snapshot into ${this.getHarnessFromModel(selectedModel)} captain turn for ${sessionId.substring(0, 8)}`);
@@ -7030,6 +7034,7 @@ ${bundledPlaybook}`;
             leadHarnessPolicy,
             {
               conversationId,
+              systemPrompt: captainSystemPrompt,
               buildFreshPrompt: async () => {
                 const prepared = await this.prepareCliAttachments(sessionId, await buildFreshPrompt(), workDir, attachments, session.sshConfig);
                 freshRetryCleanup = prepared.cleanup;

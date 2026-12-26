@@ -33,6 +33,8 @@ export interface AcpDriverConfig {
   resumeSessionId?: string;
   modelSlug?: string;
   permissions: AgyPermissionFlags;
+  /** Added to agy's system prompt for this session (older agy: put before the prompt). */
+  systemPrompt?: string;
 }
 
 /** argv for `agy acp` (the driver adds nothing else). */
@@ -92,6 +94,7 @@ export const ACP_DRIVER_SOURCE = String.raw`(function () {
     var finished = false;
     var cancelled = false;
     var pendingSteers = [];
+    var canAppendSystemPrompt = false;
 
     function request(method, params, onResult) {
       var id = nextId++;
@@ -135,7 +138,9 @@ export const ACP_DRIVER_SOURCE = String.raw`(function () {
 
     function sendPrompt() {
       io.emit({ _driver: { event: 'session', sessionId: sessionId } });
-      prompt(config.prompt);
+      prompt(config.systemPrompt && !canAppendSystemPrompt
+        ? '<system_instructions>\n' + config.systemPrompt + '\n</system_instructions>\n\n' + config.prompt
+        : config.prompt);
       while (pendingSteers.length) steerNow(pendingSteers.shift());
     }
 
@@ -179,8 +184,17 @@ export const ACP_DRIVER_SOURCE = String.raw`(function () {
       })();
     }
 
+    // agy does not keep an appended system prompt with the conversation, so it
+    // goes with every new, resume and load.
+    function withSystemPrompt(params) {
+      if (config.systemPrompt && canAppendSystemPrompt) {
+        params._meta = { antigravity: { systemPrompt: { append: config.systemPrompt } } };
+      }
+      return params;
+    }
+
     function newSession() {
-      request('session/new', { cwd: config.cwd, mcpServers: [] }, function (err, result) {
+      request('session/new', withSystemPrompt({ cwd: config.cwd, mcpServers: [] }), function (err, result) {
         if (err) return fail('new', errorText(err));
         sessionId = result && result.sessionId;
         if (!sessionId) return fail('new', 'agy returned no session id');
@@ -191,7 +205,7 @@ export const ACP_DRIVER_SOURCE = String.raw`(function () {
     function resumeSession(capabilities) {
       var id = config.resumeSessionId;
       var caps = (capabilities && (capabilities.sessionCapabilities || capabilities.session_capabilities)) || {};
-      var params = { sessionId: id, cwd: config.cwd, mcpServers: [] };
+      var params = withSystemPrompt({ sessionId: id, cwd: config.cwd, mcpServers: [] });
       function viaLoad() {
         request('session/load', params, function (err, result) {
           if (err) return fail('load', 'Antigravity conversation ' + id + ' failed to load: ' + errorText(err));
@@ -229,6 +243,9 @@ export const ACP_DRIVER_SOURCE = String.raw`(function () {
           clientInfo: { name: 'build', version: '1' },
         }, function (err, result) {
           if (err) return fail('initialize', errorText(err));
+          var meta = result && result.agentCapabilities && result.agentCapabilities._meta;
+          var features = (meta && meta.antigravity && meta.antigravity.systemPrompt) || {};
+          canAppendSystemPrompt = features.append === true;
           if (config.resumeSessionId) resumeSession(result && result.agentCapabilities);
           else newSession();
         });
