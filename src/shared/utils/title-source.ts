@@ -1,4 +1,4 @@
-import { parseCaptainMessage } from './captain';
+import { parseCaptainMessage, parseCrewUpdate } from './captain';
 import { stripHarnessPreamble } from './harness-preamble';
 
 /**
@@ -8,6 +8,8 @@ import { stripHarnessPreamble } from './harness-preamble';
  */
 export function titleSourceText(message: string): string {
   let text = stripHarnessPreamble(message || '');
+  // A crew update, kickoff or promotion is written by Build: nothing in it is the chat's task.
+  if (parseCrewUpdate(text)) return '';
   const captain = parseCaptainMessage(text.trimStart());
   if (captain) text = captain.body;
   return text

@@ -586,11 +586,27 @@ export function formatCaptainKickoff(projectName: string, now = Date.now()): str
   ].join('\n');
 }
 
+/**
+ * The first turn of a chat just turned into a Captain (Make Captain). Without
+ * it a long-running chat carries on coding the way its history shows it did;
+ * this turn marks the change of job and gets the crew started.
+ */
+export function formatCaptainPromotion(projectName: string, now = Date.now()): string {
+  const name = (projectName || 'project').replace(/"/g, "'");
+  return [
+    `<${CREW_UPDATE_TAG} project="${name}" at="${new Date(now).toISOString()}" chats="0" kind="promotion">`,
+    `</${CREW_UPDATE_TAG}>`,
+    `AJ just made this chat the Captain of "${name}". You keep everything above, but your job has changed: from now on you run the work through agents and do not write code yourself. Finish or park the step you are on (don't start new edits). Then split what is left of this chat's work, including anything you were waiting on, into independent, self-contained tasks, and start one agent per task with start_session so they run in parallel. Give each a full brief: the goal, what you already know and tried, where to look, how to check the work. Then tell AJ in a few lines who got what.`,
+  ].join('\n');
+}
+
 export interface ParsedCrewUpdate {
   chats: number;
   items: Array<{ title: string; what: string }>;
   /** The Captain's first turn (formatCaptainKickoff), not a state change. */
   kickoff?: boolean;
+  /** That first turn came from Make Captain (formatCaptainPromotion). */
+  promotion?: boolean;
 }
 
 /** Recognise a crew-update turn (for rendering it as a system row, not a "You" bubble). */
@@ -602,8 +618,9 @@ export function parseCrewUpdate(content: string | undefined | null): ParsedCrewU
   for (const match of text.matchAll(/^- "([^"]*)" \([^)]*\) (.+?) · /gm)) {
     items.push({ title: match[1], what: match[2] });
   }
-  const kickoff = /^<crew_update\b[^>]*\bkind="kickoff"/.test(text);
-  return { chats: chats || items.length, items, ...(kickoff ? { kickoff } : {}) };
+  const kickoff = /^<crew_update\b[^>]*\bkind="(?:kickoff|promotion)"/.test(text);
+  const promotion = /^<crew_update\b[^>]*\bkind="promotion"/.test(text);
+  return { chats: chats || items.length, items, ...(kickoff ? { kickoff } : {}), ...(promotion ? { promotion } : {}) };
 }
 
 /** The Captain's "nothing to report" answer to a crew update. */

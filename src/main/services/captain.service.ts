@@ -42,6 +42,7 @@ import {
   captainCrew,
   captainLabel,
   captainConversion,
+  formatCaptainPromotion,
   captainModelFor,
   captainRequestRefusal,
   captainScopeOf,
@@ -71,7 +72,7 @@ import { workspaceRegistry } from './workspace-registry.service';
 import { agentBus, localAgentBusTransport } from './agent-bus.service';
 import { randomUUID } from 'node:crypto';
 import { getAllArchiveRecords, getRecordedActivity } from './session-activity.service';
-import { rememberAutoSessionTitle } from './session-title.service';
+import { rememberAutoSessionTitle, sanitizeSessionTitle } from './session-title.service';
 import Store from 'electron-store';
 import { describeRoutingTable, resolveCrewModel } from '../../shared/utils/agent-routing';
 
@@ -450,7 +451,12 @@ class CaptainService {
     if (!result.ok) throw new Error(result.reason);
     const next = { ...session, ...result.patch } as Session;
     delete (next as Partial<Session>).captainSessionId;
+    // The chat keeps the name it has: its first Captain turn must not retitle it.
+    const name = session.name === 'New chat' ? null : sanitizeSessionTitle(session.name);
+    if (name && !next.aiGeneratedName) next.aiGeneratedName = name;
     sessionStore().set(`sessions.${session.id}`, next);
+    // Its first turn as Captain: hand the remaining work to a crew.
+    this.kickoff(session.id, project?.name || 'project', formatCaptainPromotion(project?.name || 'project'));
     console.log(`[Captain] Promoted chat ${session.id.substring(0, 8)} "${session.name}" to mission captain in "${project?.name}" (${next.model})`);
     return next;
   }
@@ -487,10 +493,10 @@ class CaptainService {
   }
 
   /** A new Captain's first turn, so it starts working instead of waiting to be asked. */
-  private kickoff(captainId: string, projectName: string): void {
+  private kickoff(captainId: string, projectName: string, text = formatCaptainKickoff(projectName)): void {
     setTimeout(() => {
       localAgentBusTransport
-        .deliver({ id: `kickoff-${randomUUID()}`, fromSessionId: captainId, toSessionId: captainId, text: formatCaptainKickoff(projectName) })
+        .deliver({ id: `kickoff-${randomUUID()}`, fromSessionId: captainId, toSessionId: captainId, text })
         .then((handoff) => console.log(`[Captain] Kickoff for ${captainId.substring(0, 8)} via ${handoff.route}`))
         .catch((error) => console.warn('[Captain] Kickoff failed:', error));
     }, 2000);
