@@ -6,7 +6,7 @@ import type { SDKMessage, SDKUserMessage, Query, SpawnedProcess, TerminalReason 
 import type { ImageBlockParam, TextBlockParam } from '@anthropic-ai/sdk/resources';
 import { z } from 'zod';
 import { captainService } from './captain.service';
-import { CAPTAIN_MCP_SERVER_NAME, isCaptainSession, isCrewCaptain } from '../../shared/utils/captain';
+import { CAPTAIN_MCP_SERVER_NAME, captainTurnReminder, isCaptainSession, isCrewCaptain } from '../../shared/utils/captain';
 import Store from 'electron-store';
 import { CachedStore } from '../cached-store';
 import { SessionMessageCacheStore } from '../session-message-cache-store';
@@ -6567,19 +6567,12 @@ ${bundledPlaybook}`;
         try {
           // These harnesses cannot be handed an MCP server per chat, so the Captain gets the
           // same tools as curl calls to its own endpoint (reverse-tunnelled when it runs over SSH).
-          let shellToolsUrl: string | undefined;
-          try {
-            const shell = await captainService.ensureShellTools(sessionId);
-            if (session.sshConfig) await sshService.setupReverseTunnel(sessionId, session.sshConfig, shell.port);
-            shellToolsUrl = shell.baseUrl;
-            console.log(`[Captain] Shell tools enabled for ${captainHarness} captain ${sessionId.substring(0, 8)} (${session.sshConfig ? 'SSH bridge' : 'local'})`);
-          } catch (error) {
-            console.warn('[Captain] Shell tools unavailable; this turn only gets the status snapshot:', error);
-          }
+          await this.moveCaptainOffMissingFolder(session);
+          const shellToolsUrl = await this.captainShellToolsUrl(session, captainHarness);
           const captainPrompt = captainService.systemPromptFor(session, false, shellToolsUrl);
           const snapshot = await captainService.snapshotFor(sessionId);
           if (captainPrompt || snapshot) {
-            userMessage = [captainPrompt && `<captain_role>\n${captainPrompt}\n</captain_role>`, snapshot, userMessage]
+            userMessage = [captainPrompt && `<captain_role>\n${captainPrompt}\n</captain_role>`, snapshot, userMessage, captainTurnReminder({ scope: session.captainScope, shellToolsUrl })]
               .filter(Boolean)
               .join('\n\n');
             console.log(`[Captain] Injected status snapshot into ${this.getHarnessFromModel(selectedModel)} captain turn for ${sessionId.substring(0, 8)}`);
@@ -10791,12 +10784,58 @@ Begin by creating the task structure now.
     }
   }
 
+  /** The Captain's tools as an address its harness can curl, reverse-tunnelled over SSH. */
+  private async captainShellToolsUrl(session: Session, harness: string): Promise<string | undefined> {
+    try {
+      const shell = await captainService.ensureShellTools(session.id);
+      if (session.sshConfig) await sshService.setupReverseTunnel(session.id, session.sshConfig, shell.port);
+      console.log(`[Captain] Shell tools enabled for ${harness} captain ${session.id.substring(0, 8)} (${session.sshConfig ? 'SSH bridge' : 'local'})`);
+      return shell.baseUrl;
+    } catch (error) {
+      console.warn('[Captain] Shell tools unavailable; the Captain only gets the status snapshot:', error);
+      return undefined;
+    }
+  }
+
+  /**
+   * A chat turned into a Captain can point at a worktree that has since been
+   * deleted. A Captain only reads and delegates, so it runs in the project folder.
+   */
+  private async moveCaptainOffMissingFolder(session: Session): Promise<void> {
+    const projectPath = captainService.projectPathFor(session);
+    const current = session.worktreePath || session.sshConfig?.remoteWorkdir;
+    if (!session.sshConfig || !projectPath || !current || current === projectPath) return;
+    try {
+      if (await sshService.remoteWorkdirExists(session.id, session.sshConfig, current)) return;
+    } catch (error) {
+      console.warn('[Captain] Could not check the Captain\'s folder:', error);
+      return;
+    }
+    console.warn(`[Captain] Folder of ${session.id.substring(0, 8)} is gone (${current}); running in ${projectPath}`);
+    session.worktreePath = projectPath;
+    session.sshConfig = { ...session.sshConfig, remoteWorkdir: projectPath };
+    this.sessionStore.set(`sessions.${session.id}.worktreePath`, projectPath);
+    this.sessionStore.set(`sessions.${session.id}.sshConfig`, session.sshConfig);
+  }
+
+  /** Messages sent into a running turn skip the role prompt, so a Captain's carry a reminder. */
+  private async withCaptainReminder(sessionId: string, message: string): Promise<string> {
+    const session = this.sessionStore.get(`sessions.${sessionId}`) as Session | undefined;
+    if (!session || !captainService.modelFor(session) || message.trimStart().startsWith('/')) return message;
+    // The endpoint gets a new address when the app restarts, and the turn can outlive that.
+    const shellToolsUrl = await this.captainShellToolsUrl(session, 'running');
+    return [message, captainTurnReminder({ scope: session.captainScope, shellToolsUrl })].filter(Boolean).join('\n\n');
+  }
+
   /**
    * Inject a message into the active harness turn. Claude enqueues on the
    * original persistent SDK input (or recovered SSH stdin); persistent Codex
    * chat turns use app-server turn/steer.
    */
   async injectMessage(sessionId: string, message: string, attachments?: Attachment[]): Promise<boolean> {
+    if (codexService.canSteer(sessionId) || getAntigravityService().canSteer(sessionId)) {
+      message = await this.withCaptainReminder(sessionId, message);
+    }
     if (codexService.canSteer(sessionId)) {
       return codexService.steer(sessionId, message, attachments);
     }

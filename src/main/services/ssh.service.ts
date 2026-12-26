@@ -543,6 +543,15 @@ export class SSHService {
     }
   }
 
+  /** False only when the host answered and the folder is gone; connection trouble throws. */
+  async remoteWorkdirExists(sessionId: string, config: SSHConfig, remoteWorkdir: string): Promise<boolean> {
+    const dir = normalizeRemoteWorkdir(remoteWorkdir);
+    if (!dir || dir === '.') return true;
+    const client = await this.getConnection(sessionId, config);
+    const out = await this.execCommand(client, `(${this.getRemoteWorkdirCdCommand(dir)}) >/dev/null 2>&1 && printf yes || printf no`);
+    return out.trim() !== 'no';
+  }
+
   private clearActiveTunnels(sessionId: string): void {
     const prefix = `${sessionId}:`;
     for (const key of [...this.activeTunnels]) {

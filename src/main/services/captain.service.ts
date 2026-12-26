@@ -392,6 +392,12 @@ class CaptainService {
     });
   }
 
+  /** Folder of the Captain's project, where it can run when its own folder is gone. */
+  projectPathFor(session: Session): string | undefined {
+    if (!isCaptainSession(session) || !session.projectId) return undefined;
+    return workspaceRegistry.getProject(session.projectId)?.path;
+  }
+
   /** The model a Captain runs on when its chat has none picked (undefined for non-Captains). */
   modelFor(session: Session): string | undefined {
     if (!isCaptainSession(session) || !session.projectId) return undefined;
