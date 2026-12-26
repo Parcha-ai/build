@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { OPENAI_TTS_MODEL } from '../../shared/types/audio';
 import type { AudioSettings, TranscriptionStatus } from '../../shared/types';
 
 // Check if running in Electron environment
@@ -327,7 +328,7 @@ export const useAudioStore = create<AudioState>((set, get) => ({
         text,
         messageId,
         voiceId: settings.voiceSettings.voiceId,
-        modelId: 'gpt-4o-mini-tts',
+        modelId: OPENAI_TTS_MODEL,
       });
 
       console.log('[TTS] streamTTS response:', response);

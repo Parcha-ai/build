@@ -43,7 +43,7 @@ export function registerAudioHandlers(ipcMain: IpcMain): void {
       for await (const chunk of stream) {
         mainWindow.webContents.send(IPC_CHANNELS.AUDIO_TTS_CHUNK, {
           messageId: request.messageId,
-          chunk: chunk.toJSON().data, // Convert Buffer to array for IPC
+          chunk: new Uint8Array(chunk), // a copy: WAV is large, so no number[]
         });
       }
 

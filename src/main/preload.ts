@@ -920,8 +920,8 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.AUDIO_SETTINGS_GET),
     setSettings: (settings: Partial<AudioSettings>): Promise<{ success: boolean }> =>
       ipcRenderer.invoke(IPC_CHANNELS.AUDIO_SETTINGS_SET, settings),
-    onTTSChunk: (callback: (data: { messageId: string; chunk: number[] }) => void) => {
-      const handler = (_: IpcRendererEvent, data: { messageId: string; chunk: number[] }) => callback(data);
+    onTTSChunk: (callback: (data: { messageId: string; chunk: Uint8Array }) => void) => {
+      const handler = (_: IpcRendererEvent, data: { messageId: string; chunk: Uint8Array }) => callback(data);
       ipcRenderer.on(IPC_CHANNELS.AUDIO_TTS_CHUNK, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.AUDIO_TTS_CHUNK, handler);
     },

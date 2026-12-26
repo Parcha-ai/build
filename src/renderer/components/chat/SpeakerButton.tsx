@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useCallback } from 'react';
+import { OPENAI_TTS_MODEL } from '../../../shared/types/audio';
 import { Volume2, VolumeX, Loader2, Radio } from 'lucide-react';
 import { useAudioStore } from '../../stores/audio.store';
 import { AudioWaveform } from './AudioWaveform';
@@ -136,7 +137,7 @@ export const SpeakerButton: React.FC<SpeakerButtonProps> = ({
         text,
         messageId,
         voiceId: settings.voiceSettings.voiceId,
-        modelId: 'gpt-4o-mini-tts',
+        modelId: OPENAI_TTS_MODEL,
       });
 
       if (!response.success) {

@@ -3,7 +3,6 @@ import OpenAI from 'openai';
 import {
   DEFAULT_AUDIO_SETTINGS,
   OPENAI_TRANSCRIBE_MODEL,
-  OPENAI_TTS_MODEL,
   OPENAI_VOICES,
   REALTIME_VOICE_OPTIONS,
   type AudioSettings,
@@ -11,14 +10,11 @@ import {
   type TranscriptionResult,
   type TTSRequest,
 } from '../../shared/types/audio';
+import { synthesizeSpeech } from './realtime-tts';
 import { EMBEDDED_KEYS } from '../../shared/config/embedded-keys';
 
-const OPENAI_TTS_VOICES = [
-  ...OPENAI_VOICES,
-  'fable',
-  'nova',
-  'onyx',
-] as const;
+// The Realtime API has no fable, nova or onyx; a saved one falls back to the voice agent's voice.
+const OPENAI_TTS_VOICES = OPENAI_VOICES;
 
 export class AudioService {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -113,38 +109,9 @@ export class AudioService {
       : 'marin';
 
     try {
-      const response = await fetch('https://api.openai.com/v1/audio/speech', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: OPENAI_TTS_MODEL,
-          voice,
-          input: request.text,
-          instructions: 'Speak clearly and naturally in a concise, helpful tone.',
-          response_format: 'mp3',
-        }),
-        signal: controller.signal,
-      });
-      if (!response.ok || !response.body) {
-        let detail = '';
-        try {
-          const payload = await response.json() as { error?: { message?: string } };
-          detail = payload.error?.message || '';
-        } catch {
-          detail = '';
-        }
-        throw new Error(detail || `OpenAI speech request failed (${response.status}).`);
-      }
-
-      const reader = response.body.getReader();
-      while (!controller.signal.aborted) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value?.byteLength) yield Buffer.from(value);
-      }
+      const wav = await synthesizeSpeech({ apiKey, text: request.text, voice, signal: controller.signal });
+      const CHUNK = 256 * 1024;
+      for (let at = 0; at < wav.length && !controller.signal.aborted; at += CHUNK) yield wav.subarray(at, at + CHUNK);
     } catch (error) {
       if (controller.signal.aborted) return;
       throw new Error(`TTS generation failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
