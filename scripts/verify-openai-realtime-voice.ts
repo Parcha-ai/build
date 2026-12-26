@@ -2,9 +2,11 @@ import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
 import {
+  buildLiveSessionRequest,
   buildRealtimeClientSecretRequest,
   REALTIME_VOICE_TOOLS,
 } from '../src/main/services/openai-realtime-voice.service';
+import { APP_NAME, APP_SHORT_NAME } from '../src/shared/constants/brand';
 import type { QuestionRequest, Session } from '../src/shared/types';
 import {
   APP_VOICE_SESSION_ID,
@@ -35,14 +37,37 @@ assert.strictEqual(request.session.model, 'gpt-realtime-2.1');
 assert.deepStrictEqual(request.session.output_modalities, ['audio']);
 assert.strictEqual(request.session.reasoning.effort, 'medium');
 assert.strictEqual(request.session.audio.output.voice, 'cedar');
-assert.strictEqual(request.session.audio.input.transcription.model, 'gpt-4o-mini-transcribe');
+assert.strictEqual(request.session.audio.input.transcription.model, 'gpt-realtime-whisper');
+
+// GPT-Live (primary transport): full duplex, Build's tools run by the delegated Responses model.
+const live = buildLiveSessionRequest({
+  sessionId: 'verify-session',
+  instructions: 'Project: verification fixture',
+  voice: 'cedar',
+  reasoningEffort: 'medium',
+}, 'v=0\r\nfixture');
+assert.strictEqual(live.session.model, 'gpt-live-1.2');
+assert.strictEqual(live.session.audio.output.voice, 'cedar');
+assert.strictEqual(live.session.delegation.type, 'responses');
+assert.strictEqual(live.session.delegation.responses.model, 'gpt-6-luna');
+assert.strictEqual(live.session.delegation.responses.tools, REALTIME_VOICE_TOOLS);
+assert.strictEqual(live.session.delegation.responses.parallel_tool_calls, false);
+assert.strictEqual(live.session.delegation.responses.reasoning.effort, 'medium');
+assert.ok(live.session.instructions.includes('Project: verification fixture'));
+assert.strictEqual(live.session.delegation.responses.instructions, live.session.instructions);
+assert.deepStrictEqual(live.transport, { type: 'webrtc', sdp: 'v=0\r\nfixture' });
+assert.ok(!('transcription' in live.session), 'Live has no transcription config');
+const liveHookSource = read('src/renderer/hooks/useVoiceConversationSDK.ts');
+for (const needle of ["'session.input_transcript.delta'", "'session.output_transcript.delta'", "'response.event'", "type: 'response.item.create'", "type: 'session.thinking.append'", "type: 'session.close'", "'live.fallback'"]) {
+  assert.ok(liveHookSource.includes(needle), `voice hook handles ${needle}`);
+}
 assert.deepStrictEqual(request.session.audio.input.turn_detection, {
   type: 'semantic_vad',
   eagerness: 'auto',
   create_response: true,
   interrupt_response: true,
 });
-assert.ok(request.session.instructions.includes('You are the same Build agent the user sees in the active chat.'));
+assert.ok(request.session.instructions.includes(`You are the same ${APP_SHORT_NAME} agent the user sees in the active chat.`));
 assert.ok(request.session.instructions.includes('Speak in the first person about your work'));
 assert.ok(request.session.instructions.includes('do not describe it as delegation or a handoff'));
 assert.ok(request.session.instructions.includes('retained browser inspector DOM context'));

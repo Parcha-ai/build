@@ -44,6 +44,8 @@ import type {
   OnePasswordStatus,
   RealtimeVoiceSessionRequest,
   RealtimeVoiceSessionResult,
+  LiveVoiceSessionRequest,
+  LiveVoiceSessionResult,
   RealtimeVoiceConfiguration,
   RealtimeVoiceRoutingLog,
   RemoteVoiceDeploymentStatus,
@@ -1014,6 +1016,8 @@ const electronAPI = {
   voice: {
     createRealtimeSession: (request: RealtimeVoiceSessionRequest): Promise<RealtimeVoiceSessionResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.VOICE_CREATE_REALTIME_SESSION, request),
+    createLiveSession: (request: LiveVoiceSessionRequest): Promise<LiveVoiceSessionResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.VOICE_CREATE_LIVE_SESSION, request),
     getConfiguration: (): Promise<RealtimeVoiceConfiguration> =>
       ipcRenderer.invoke(IPC_CHANNELS.VOICE_GET_CONFIGURATION),
     logRoutingEvent: (event: RealtimeVoiceRoutingLog): void =>

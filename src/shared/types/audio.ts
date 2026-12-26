@@ -39,9 +39,16 @@ export interface VoiceSettings {
 // gpt-realtime-2.1 (Jul 2026) is still OpenAI's newest Realtime speech-to-speech model.
 // GPT-Live (gpt-live-1.1) is a separate API without client function tools.
 export const OPENAI_REALTIME_MODEL = 'gpt-realtime-2.1' as const;
+// GPT-Live-1.2 (Dec 2026): full-duplex voice. It talks and listens at once and
+// hands tool work to a delegated Responses model, which runs Build's tools.
+// The voice agent uses it first and falls back to OPENAI_REALTIME_MODEL.
+export const OPENAI_LIVE_MODEL = 'gpt-live-1.2' as const;
+export const OPENAI_LIVE_DELEGATE_MODEL = 'gpt-6-luna' as const;
 // gpt-4o-mini-transcribe shuts down on 2027-02-26. gpt-realtime-whisper is the
 // transcription model OpenAI documents for GA Realtime speech-to-speech sessions.
 export const OPENAI_REALTIME_TRANSCRIPTION_MODEL = 'gpt-realtime-whisper' as const;
+// File transcription (dictation). gpt-4o-mini-transcribe shuts down 2027-02-26.
+export const OPENAI_TRANSCRIBE_MODEL = 'gpt-transcribe' as const;
 export const OPENAI_TTS_MODEL = 'gpt-4o-mini-tts' as const;
 
 export const OPENAI_VOICES = [

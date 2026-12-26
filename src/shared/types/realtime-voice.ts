@@ -17,6 +17,22 @@ export interface RealtimeVoiceSessionResult {
   error?: string;
 }
 
+/** A GPT-Live session: main sends the browser's WebRTC offer and gets the answer back. */
+export interface LiveVoiceSessionRequest extends RealtimeVoiceSessionRequest {
+  sdp: string;
+}
+
+export interface LiveVoiceSessionResult {
+  success: boolean;
+  /** SDP answer for the renderer's RTCPeerConnection. */
+  sdp?: string;
+  liveSessionId?: string;
+  model?: string;
+  /** HTTP status when OpenAI refused the session (lets the renderer fall back to Realtime). */
+  status?: number;
+  error?: string;
+}
+
 export interface RealtimeVoiceConfiguration {
   configured: boolean;
   model: string;

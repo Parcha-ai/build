@@ -2,6 +2,8 @@ import { createHash } from 'crypto';
 import Store from 'electron-store';
 import { EMBEDDED_KEYS } from '../../shared/config/embedded-keys';
 import {
+  OPENAI_LIVE_DELEGATE_MODEL,
+  OPENAI_LIVE_MODEL,
   OPENAI_REALTIME_MODEL,
   OPENAI_REALTIME_TRANSCRIPTION_MODEL,
   OPENAI_VOICES,
@@ -10,6 +12,8 @@ import {
   type RealtimeVoiceOption,
 } from '../../shared/types/audio';
 import type {
+  LiveVoiceSessionRequest,
+  LiveVoiceSessionResult,
   RealtimeVoiceConfiguration,
   RealtimeVoiceSessionRequest,
   RealtimeVoiceSessionResult,
@@ -18,6 +22,7 @@ import { getVoiceMemoryService } from './voice-memory.service';
 import { APP_NAME, APP_SHORT_NAME } from '../../shared/constants/brand';
 
 const CLIENT_SECRETS_URL = 'https://api.openai.com/v1/realtime/client_secrets';
+const LIVE_SESSIONS_URL = 'https://api.openai.com/v1/live/sessions';
 // Keep the complete request (control contract + session snapshot) comfortably
 // below the Realtime instructions ceiling even as the control surface grows.
 const MAX_INSTRUCTIONS_LENGTH = 15_000;
@@ -460,6 +465,40 @@ export function buildRealtimeClientSecretRequest(
   };
 }
 
+/**
+ * GPT-Live session body. GPT-Live does the talking and listening; tool work is
+ * delegated to a Responses model that calls Build's voice tools. Both layers
+ * get the same Build instructions: the voice layer to talk about the work,
+ * the delegate to pick and call the tools.
+ */
+export function buildLiveSessionRequest(
+  request: RealtimeVoiceSessionRequest,
+  sdp: string,
+  durableMemory = '',
+) {
+  const instructions = normalizeInstructions(request.instructions, request.voice, durableMemory);
+  return {
+    session: {
+      model: OPENAI_LIVE_MODEL,
+      instructions,
+      audio: { output: { voice: normalizeVoice(request.voice) } },
+      speech_eagerness: 'medium' as const,
+      delegation: {
+        type: 'responses' as const,
+        responses: {
+          model: OPENAI_LIVE_DELEGATE_MODEL,
+          instructions,
+          tools: REALTIME_VOICE_TOOLS,
+          tool_choice: 'auto' as const,
+          parallel_tool_calls: false,
+          reasoning: { effort: normalizeReasoningEffort(request.reasoningEffort) },
+        },
+      },
+    },
+    transport: { type: 'webrtc' as const, sdp },
+  };
+}
+
 export class OpenAIRealtimeVoiceService {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private readonly store: any;
@@ -476,8 +515,50 @@ export class OpenAIRealtimeVoiceService {
   getConfiguration(): RealtimeVoiceConfiguration {
     return {
       configured: Boolean(this.getApiKey()),
-      model: OPENAI_REALTIME_MODEL,
+      model: OPENAI_LIVE_MODEL,
     };
+  }
+
+  /** Start a GPT-Live session for the renderer's WebRTC offer (no ephemeral key: main holds the API key). */
+  async createLiveSession(request: LiveVoiceSessionRequest): Promise<LiveVoiceSessionResult> {
+    const apiKey = this.getApiKey();
+    if (!apiKey) {
+      return { success: false, model: OPENAI_LIVE_MODEL, error: 'OpenAI API key not configured. Add it in Settings > API Keys.' };
+    }
+    if (typeof request?.sdp !== 'string' || !request.sdp.startsWith('v=')) {
+      return { success: false, model: OPENAI_LIVE_MODEL, error: 'Missing WebRTC offer.' };
+    }
+    const safetyIdentifier = createHash('sha256').update(`build-voice:${request.sessionId || 'unknown'}`).digest('hex');
+    try {
+      const response = await fetch(LIVE_SESSIONS_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'OpenAI-Safety-Identifier': safetyIdentifier,
+        },
+        body: JSON.stringify(buildLiveSessionRequest(
+          request,
+          request.sdp,
+          getVoiceMemoryService().formatForPrompt(request.memorySessionId),
+        )),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const payload = await response.json().catch(() => ({})) as {
+        session?: { id?: string };
+        transport?: { sdp?: string };
+        error?: { message?: string; code?: string };
+      };
+      if (!response.ok || !payload.transport?.sdp) {
+        const message = payload.error?.message || `GPT-Live session creation failed (${response.status}).`;
+        console.warn(`[Voice] GPT-Live session refused (${response.status} ${payload.error?.code || ''}): ${message}`);
+        return { success: false, model: OPENAI_LIVE_MODEL, status: response.status, error: message };
+      }
+      console.log(`[Voice] GPT-Live session ${String(payload.session?.id || '').slice(0, 16)} started (${OPENAI_LIVE_MODEL} → ${OPENAI_LIVE_DELEGATE_MODEL})`);
+      return { success: true, sdp: payload.transport.sdp, liveSessionId: payload.session?.id, model: OPENAI_LIVE_MODEL };
+    } catch (error) {
+      return { success: false, model: OPENAI_LIVE_MODEL, error: error instanceof Error ? error.message : 'Failed to create GPT-Live session.' };
+    }
   }
 
   async createSession(request: RealtimeVoiceSessionRequest): Promise<RealtimeVoiceSessionResult> {

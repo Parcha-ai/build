@@ -13,6 +13,7 @@ import RemoteSettings from './RemoteSettings';
 import AgentRunSettings from './AgentRunSettings';
 import {
   getRealtimeVoiceLabel,
+  OPENAI_LIVE_MODEL,
   OPENAI_REALTIME_MODEL,
   REALTIME_VOICE_OPTIONS,
   type ParableSubscriptionStatus,
@@ -1112,7 +1113,7 @@ export default function SettingsDialog() {
         </div>
 
         <p className="text-[12px] text-fg-4">
-          Model: {OPENAI_REALTIME_MODEL}. Uses WebRTC with semantic turn detection and interruption support.
+          Model: {OPENAI_LIVE_MODEL} (full duplex: it can listen while it talks). Falls back to {OPENAI_REALTIME_MODEL} if unavailable.
         </p>
       </div>
     </div>
