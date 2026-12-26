@@ -15,3 +15,12 @@ export function decideCaptainLease(input: { packaged: boolean; holder: CaptainLe
   if (packaged && !holder.packaged) return true;
   return false;
 }
+
+/**
+ * True when the lease's pid now belongs to another program. A real holder
+ * started before it wrote the lease; after a reboot macOS can hand the same
+ * pid to anything, and that process started later. `startedAt` has whole seconds.
+ */
+export function leasePidWasReused(lease: CaptainLeaseRecord, startedAt: number | null): boolean {
+  return startedAt !== null && Number.isFinite(startedAt) && startedAt > lease.at + 1000;
+}

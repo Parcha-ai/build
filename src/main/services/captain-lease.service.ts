@@ -17,7 +17,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { decideCaptainLease, type CaptainLeaseRecord } from '../../shared/utils/captain-lease';
+import { decideCaptainLease, leasePidWasReused, type CaptainLeaseRecord } from '../../shared/utils/captain-lease';
 
 const LEASE_FILE = path.join(os.homedir(), '.build', 'captain-lease.json');
 
@@ -26,6 +26,13 @@ function isAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
+}
+
+function processStartedAt(pid: number): number | null {
+  try {
+    const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 3000, env: { ...process.env, LC_ALL: 'C' } });
+    return Date.parse(out.trim()) || null;
+  } catch { return null; }
 }
 
 function readLease(): CaptainLeaseRecord | null {
@@ -54,7 +61,8 @@ let lastLogged: boolean | null = null;
 export function holdsCaptainLease(): boolean {
   const packaged = app.isPackaged;
   const current = readLease();
-  let holder = current && current.pid !== process.pid && isAlive(current.pid) ? current : null;
+  let holder = current && current.pid !== process.pid && isAlive(current.pid)
+    && !leasePidWasReused(current, processStartedAt(current.pid)) ? current : null;
   if (!packaged && !holder) {
     const pid = runningInstalledAppPid();
     if (pid) holder = { pid, packaged: true, at: Date.now() };
