@@ -15,6 +15,7 @@ import {
   MCP_REMOTE_PACKAGE,
   ensurePinnedMcpRemoteAuthDirectory,
   hasCompletedMcpRemoteAuth,
+  watchMcpRemoteAuth,
 } from '../utils/mcp-remote-auth';
 import type {
   MCPServerInfo,
@@ -691,6 +692,24 @@ class MCPService {
     const readiness = Object.fromEntries(results.filter((result): result is readonly [string, boolean] => result !== null));
     console.log('[MCP Service] Prepared remote MCP auth from cache without browser OAuth:', readiness);
     return readiness;
+  }
+
+  /**
+   * Keep the other harnesses' configs in step with saved sign-ins. A server
+   * whose sign-in dies while Build is open would otherwise stay in Codex's
+   * config, and every new Codex thread would open its login page again.
+   */
+  async watchRemoteAuth(): Promise<void> {
+    const { authDir } = await ensurePinnedMcpRemoteAuthDirectory();
+    watchMcpRemoteAuth(authDir, () => {
+      void (async () => {
+        await this.prepareConfiguredRemoteAuth();
+        const wanted = this.getHarnessMcpSyncData().serverIds.slice().sort().join();
+        if (wanted === this.getHarnessManagedServerIds().slice().sort().join()) return;
+        console.log('[MCP Service] Saved MCP sign-ins changed; updating harness configs');
+        await this.syncLocalHarnessConfigs();
+      })().catch((error) => console.warn('[MCP Service] Could not update harness configs after a sign-in change:', error));
+    });
   }
 
   getUnavailableRemoteAuthServerIds(): Set<string> {

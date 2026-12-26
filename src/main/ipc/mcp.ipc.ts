@@ -98,6 +98,7 @@ export function registerMcpHandlers(ipcMain: IpcMain): void {
   void mcpService.removeLegacyOpenDesignMcpServer()
     .then(() => mcpService.prepareConfiguredRemoteAuth())
     .then(() => syncHarnessesAndSshSessions())
+    .then(() => mcpService.watchRemoteAuth())
     .catch((error) => {
       console.warn('[MCP IPC] Initial MCP cleanup/auth cache preparation failed:', error);
     });

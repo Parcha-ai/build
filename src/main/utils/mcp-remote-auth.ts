@@ -1,4 +1,5 @@
 import * as fs from 'fs/promises';
+import { watch } from 'fs';
 import { createHash } from 'crypto';
 import * as os from 'os';
 import * as path from 'path';
@@ -103,4 +104,23 @@ export async function ensurePinnedMcpRemoteAuthDirectory(
   await fs.writeFile(migrationMarker, 'completed\n', { mode: 0o600 });
 
   return { authDir, migratedFiles };
+}
+
+/**
+ * Calls back shortly after a saved sign-in appears, changes or is deleted.
+ * mcp-remote deletes the token file when a server rejects its refresh.
+ */
+export function watchMcpRemoteAuth(
+  authDir: string,
+  onChange: () => void,
+  delayMs = 2000,
+): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const watcher = watch(authDir, { persistent: false }, (_event, file) => {
+    if (file && !String(file).endsWith('_tokens.json')) return;
+    clearTimeout(timer);
+    timer = setTimeout(onChange, delayMs);
+  });
+  watcher.on('error', (error) => console.warn('[MCP Service] Stopped watching saved MCP sign-ins:', error));
+  return () => { clearTimeout(timer); watcher.close(); };
 }
