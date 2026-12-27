@@ -619,15 +619,14 @@ function ElectronApp() {
   }
 
   // Same rule MainContent uses to show the right-hand side panel.
-  const isSidePanelOpen = isCommandCenterActive
+  const isSidePanelOpen = isTerminalPanelOpen || (isCommandCenterActive
     ? (isGitPanelOpen || isEditorOpen || isExtensionsPanelOpen || isPlanPanelOpen || isHtmlPanelOpen || isMarkdownPanelOpen || isDesignPanelOpen)
-    : (isBrowserPanelOpen || isGitPanelOpen || isEditorOpen || isExtensionsPanelOpen || isPlanPanelOpen || isHtmlPanelOpen || isMarkdownPanelOpen || isDesignPanelOpen);
+    : (isBrowserPanelOpen || isGitPanelOpen || isEditorOpen || isExtensionsPanelOpen || isPlanPanelOpen || isHtmlPanelOpen || isMarkdownPanelOpen || isDesignPanelOpen));
 
   // While the side panel is open its "+" menu carries these, so the chat
   // header doesn't have to.
   const sidePanelMenu: SidePanelMenu = {
     items: [
-      { key: 'terminal', label: 'Terminal', icon: <Terminal size={13} />, active: isTerminalPanelOpen, onClick: toggleTerminalPanel },
       { key: 'browser', label: 'Browser', icon: <Globe size={13} />, active: isBrowserPanelOpen, onClick: toggleBrowserPanel },
       { key: 'git', label: 'Git', icon: <GitBranch size={13} />, active: isGitPanelOpen, onClick: toggleGitPanel },
       { key: 'editor', label: 'Editor (Files)', icon: <Code2 size={13} />, active: isEditorOpen, onClick: toggleEditorPanel },
@@ -641,6 +640,7 @@ function ElectronApp() {
     ],
     closeAll: () => {
       const ui = useUIStore.getState();
+      if (ui.isTerminalPanelOpen) ui.toggleTerminalPanel();
       if (ui.isBrowserPanelOpen) ui.toggleBrowserPanel();
       if (ui.isGitPanelOpen) ui.toggleGitPanel();
       if (ui.isExtensionsPanelOpen) ui.toggleExtensionsPanel();

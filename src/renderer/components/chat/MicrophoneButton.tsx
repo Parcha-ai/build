@@ -716,15 +716,13 @@ export const MicrophoneButton = forwardRef<VoiceModeHandle, MicrophoneButtonProp
           : '';
         if (!purpose) throw new Error('inspect_build_screen requires a visual inspection purpose.');
         const sidePanel = document.querySelector<HTMLElement>('[data-voice-capture-region="side-panel"]');
-        const terminalPanel = document.querySelector<HTMLElement>('[data-voice-capture-region="terminal-panel"]');
-        const focusedRegion = sidePanel || terminalPanel;
-        const bounds = focusedRegion?.getBoundingClientRect();
+        const bounds = sidePanel?.getBoundingClientRect();
         const capture = await window.electronAPI.app.captureScreen(bounds ? {
           x: bounds.x,
           y: bounds.y,
           width: bounds.width,
           height: bounds.height,
-          target: sidePanel ? 'open right-side panel' : 'open terminal panel',
+          target: 'open right-side panel',
         } : undefined);
         if (!capture.dataUrl.startsWith('data:image/')) {
           throw new Error(`${APP_NAME} captured an invalid screen image.`);

@@ -4,7 +4,8 @@ import { useUIStore } from '../../stores/ui.store';
 import { useEditorStore } from '../../stores/editor.store';
 import ChatContainer from '../chat/ChatContainer';
 import ForkTabs, { SESSION_TAB_DRAG_TYPE } from '../chat/ForkTabs';
-import TerminalContainer from '../terminal/TerminalContainer';
+import TerminalContainer, { TerminalTabs } from '../terminal/TerminalContainer';
+import { useTerminalStore } from '../../stores/terminal.store';
 import BrowserPreview from '../preview/BrowserPreview';
 import BrowserSessionTab from '../preview/BrowserSessionTab';
 import BrowserPreviewBoundary from '../preview/BrowserPreviewBoundary';
@@ -71,11 +72,13 @@ export default function MainContent() {
   const sessionDesignTakeover = useUIStore((s) => s.sessionDesignTakeover);
   const sessionDesignPanels = useUIStore((s) => s.sessionDesignPanels);
   const setDesignTakeover = useUIStore((s) => s.setDesignTakeover);
-  const terminalHeight = useUIStore((s) => s.terminalHeight);
   const toggleBrowserPanel = useUIStore((s) => s.toggleBrowserPanel);
+  const toggleTerminalPanel = useUIStore((s) => s.toggleTerminalPanel);
+  const openTerminal = useTerminalStore((s) => s.open);
+  const setTerminalFront = useTerminalStore((s) => s.setFront);
+  const terminalFront = useTerminalStore((s) => (activeSessionId ? s.bySession[activeSessionId]?.front ?? true : true));
   const toggleGitPanel = useUIStore((s) => s.toggleGitPanel);
   const toggleExtensionsPanel = useUIStore((s) => s.toggleExtensionsPanel);
-  const setTerminalHeight = useUIStore((s) => s.setTerminalHeight);
   const splitRatio = useUIStore((s) => s.splitRatio);
   const panelSplitPercent = useUIStore((s) => s.panelSplitPercent);
   const setPanelSplitPercent = useUIStore((s) => s.setPanelSplitPercent);
@@ -99,20 +102,12 @@ export default function MainContent() {
   const agentViewSelectedSessionId = useUIStore((s) => s.agentViewSelectedSessionId);
   const isEditorOpen = useEditorStore((s) => s.isEditorOpen);
   const closeEditor = useEditorStore((s) => s.closeEditor);
-  const [isTerminalResizing, setIsTerminalResizing] = useState(false);
   const [isPanelResizing, setIsPanelResizing] = useState(false);
   const [isMobileBrowserResizing, setIsMobileBrowserResizing] = useState(false);
   const [isSessionSplitDropActive, setIsSessionSplitDropActive] = useState(false);
   const chatSplitAreaRef = React.useRef<HTMLDivElement>(null);
   const panelRowRef = React.useRef<HTMLDivElement>(null);
   const previousPrimarySessionIdRef = React.useRef<string | null>(null);
-
-  // Set default terminal height when panel opens
-  useEffect(() => {
-    if (isTerminalPanelOpen && terminalHeight === 0) {
-      setTerminalHeight(250);
-    }
-  }, [isTerminalPanelOpen, terminalHeight, setTerminalHeight]);
 
   // Intercept Cmd+R to ALWAYS prevent app reload, and refresh browser if panel is open
   useEffect(() => {
@@ -425,30 +420,6 @@ export default function MainContent() {
     document.addEventListener('mouseup', handleMouseUp);
   }, [setPanelSplitPercent]);
 
-  // Handle terminal vertical resize
-  const handleTerminalResizeMouseDown = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    setIsTerminalResizing(true);
-
-    const startY = e.clientY;
-    const startHeight = terminalHeight;
-
-    const handleMouseMove = (e: MouseEvent) => {
-      const delta = startY - e.clientY; // Inverted delta for vertical movement (up = increase height)
-      const newHeight = Math.max(150, Math.min(600, startHeight + delta));
-      setTerminalHeight(newHeight);
-    };
-
-    const handleMouseUp = () => {
-      setIsTerminalResizing(false);
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleMouseUp);
-    };
-
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleMouseUp);
-  }, [terminalHeight, setTerminalHeight]);
-
   // Handle mobile browser vertical resize
   const handleMobileBrowserResizeMouseDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -491,16 +462,20 @@ export default function MainContent() {
   // (Hooks: keep above the early returns below.)
   // Opening a panel or switching browser tab brings it to the front of the
   // Captain's side panel (e.g. a PR link clicked on a board card).
-  const panelSignature = [isBrowserPanelOpen, isGitPanelOpen, isEditorOpen, isExtensionsPanelOpen, isPlanPanelOpen, isHtmlPanelOpen, isMarkdownPanelOpen, isDesignPanelOpen].map(Number).join('');
-  const lastPanelState = React.useRef({ signature: panelSignature, browserTab: activeBrowserTab?.id, captain: captainSideId });
+  const panelSignature = [isBrowserPanelOpen, isGitPanelOpen, isEditorOpen, isExtensionsPanelOpen, isPlanPanelOpen, isHtmlPanelOpen, isMarkdownPanelOpen, isDesignPanelOpen, isTerminalPanelOpen].map(Number).join('');
+  const lastPanelState = React.useRef({ signature: panelSignature, browserTab: activeBrowserTab?.id, captain: captainSideId, session: activeSession?.id });
   useEffect(() => {
     const last = lastPanelState.current;
-    lastPanelState.current = { signature: panelSignature, browserTab: activeBrowserTab?.id, captain: captainSideId };
-    if (!captainSideId || last.captain !== captainSideId) return;
+    lastPanelState.current = { signature: panelSignature, browserTab: activeBrowserTab?.id, captain: captainSideId, session: activeSession?.id };
+    // Another chat restores its own panels; nothing was opened.
+    if (!activeSession || last.session !== activeSession.id) return;
     const opened = [...panelSignature].some((bit, i) => bit === '1' && last.signature[i] !== '1');
     const browserSwitched = isBrowserPanelOpen && activeBrowserTab?.id !== last.browserTab && Boolean(activeBrowserTab?.id);
-    if (opened || browserSwitched) selectCaptainTab(captainSideId, PANELS_TAB);
-  }, [panelSignature, activeBrowserTab?.id, captainSideId, isBrowserPanelOpen, selectCaptainTab]);
+    if (!opened && !browserSwitched) return;
+    const terminalOpened = isTerminalPanelOpen && last.signature[panelSignature.length - 1] !== '1';
+    setTerminalFront(activeSession.id, terminalOpened);
+    if (captainSideId && last.captain === captainSideId) selectCaptainTab(captainSideId, PANELS_TAB);
+  }, [panelSignature, activeBrowserTab?.id, captainSideId, isBrowserPanelOpen, isTerminalPanelOpen, activeSession, selectCaptainTab, setTerminalFront]);
 
   if (isTasksViewActive) {
     return <TasksWorkspace />;
@@ -546,9 +521,10 @@ export default function MainContent() {
   ) : null;
 
   // In Command Center mode, browser is a floating overlay — it doesn't consume side panel space
-  const otherPanelsOpen = isCommandCenterActive
+  const contentPanelsOpen = isCommandCenterActive
     ? (isGitPanelOpen || isEditorOpen || isExtensionsPanelOpen || isPlanPanelOpen || isHtmlPanelOpen || isMarkdownPanelOpen || isDesignPanelOpen)
     : (isBrowserPanelOpen || isGitPanelOpen || isEditorOpen || isExtensionsPanelOpen || isPlanPanelOpen || isHtmlPanelOpen || isMarkdownPanelOpen || isDesignPanelOpen);
+  const otherPanelsOpen = contentPanelsOpen || isTerminalPanelOpen;
   // A Captain's screen always has the side panel: Factory and its agents are its first tabs.
   const hasSidePanel = otherPanelsOpen || Boolean(captainSideId);
 
@@ -557,6 +533,17 @@ export default function MainContent() {
   // panel or browser tab comes to the front.
   const captainSideActive = captainTabs.active === PANELS_TAB && !otherPanelsOpen ? FACTORY_TAB : captainTabs.active;
   const showCaptainSide = Boolean(captainSideId) && captainSideActive !== PANELS_TAB;
+  // A terminal covers the other panels while its tab is selected.
+  const showTerminal = isTerminalPanelOpen && !showCaptainSide && (terminalFront || !contentPanelsOpen);
+  // Browser tabs lead back from a terminal; the other panels have no tab of their own, so they get one.
+  const coveredPanels = isTerminalPanelOpen && !isBrowserPanelOpen ? [
+    isGitPanelOpen && 'Git', isEditorOpen && 'Files', isExtensionsPanelOpen && 'Extensions', isPlanPanelOpen && 'Plan',
+    isHtmlPanelOpen && 'Preview', isMarkdownPanelOpen && 'Document', isDesignPanelOpen && 'Design',
+  ].filter(Boolean).join(', ') : '';
+  const showPanels = () => {
+    setTerminalFront(activeSession.id, false);
+    if (captainSideId) selectCaptainTab(captainSideId, PANELS_TAB);
+  };
   return (
     <div className="flex-1 flex flex-col overflow-hidden relative">
       {designOverlay}
@@ -679,7 +666,7 @@ export default function MainContent() {
               data-voice-capture-region="side-panel"
               className={`flex flex-col overflow-hidden bg-ink-1 ${isPanelResizing ? '' : 'transition-all duration-200'}`}
               style={{
-                flexBasis: (viewportMode === 'mobile' && isBrowserPanelOpen && !isGitPanelOpen && !isEditorOpen && !isExtensionsPanelOpen && !isPlanPanelOpen && !isHtmlPanelOpen && !isMarkdownPanelOpen)
+                flexBasis: (viewportMode === 'mobile' && isBrowserPanelOpen && !showTerminal && !isGitPanelOpen && !isEditorOpen && !isExtensionsPanelOpen && !isPlanPanelOpen && !isHtmlPanelOpen && !isMarkdownPanelOpen)
                   ? '420px'  // 375px device + padding + border
                   : flexBasis.side,
                 flexShrink: viewportMode === 'mobile' ? 0 : 1,
@@ -704,14 +691,32 @@ export default function MainContent() {
                       key={tab.id}
                       tab={tab}
                       ownerSession={sessions.find((session) => session.id === tab.ownerSessionId)}
-                      isActive={!showCaptainSide && activeBrowserTab?.id === tab.id}
+                      isActive={!showCaptainSide && !showTerminal && activeBrowserTab?.id === tab.id}
                       onActivate={() => {
                         setActiveBrowserTab(tab.id);
-                        if (captainSideId) selectCaptainTab(captainSideId, PANELS_TAB);
+                        showPanels();
                       }}
                     />
                   ))}
-                  {isBrowserPanelOpen && viewportMode === 'mobile' && (
+                  {coveredPanels && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={!showCaptainSide && !showTerminal}
+                      onClick={showPanels}
+                      className={`h-7 flex-shrink-0 whitespace-nowrap rounded-[8px] px-2.5 text-[12.5px] transition-colors ${!showCaptainSide && !showTerminal ? 'bg-white/[0.08] text-fg' : 'text-fg-4 hover:bg-white/[0.04] hover:text-fg-2'}`}
+                    >
+                      {coveredPanels}
+                    </button>
+                  )}
+                  {isTerminalPanelOpen && (
+                    <TerminalTabs
+                      sessionId={activeSession.id}
+                      isFront={showTerminal}
+                      onActivate={() => { if (captainSideId) selectCaptainTab(captainSideId, PANELS_TAB); }}
+                    />
+                  )}
+                  {isBrowserPanelOpen && !showTerminal && viewportMode === 'mobile' && (
                     <span className="ml-2 font-mono text-[11px] text-fg-4 whitespace-nowrap">
                       375 × {mobileBrowserHeight}
                     </span>
@@ -726,6 +731,13 @@ export default function MainContent() {
                       onNewBrowserTab={() => {
                         if (!isBrowserPanelOpen) toggleBrowserPanel();
                         createTabForSession();
+                      }}
+                      onNewTerminal={() => {
+                        // Showing the panel starts the first terminal; otherwise add one.
+                        const hasTerminals = Boolean(useTerminalStore.getState().bySession[activeSession.id]?.tabs.length);
+                        if (!isTerminalPanelOpen) toggleTerminalPanel();
+                        if (hasTerminals || isTerminalPanelOpen) void openTerminal(activeSession.id);
+                        if (captainSideId) selectCaptainTab(captainSideId, PANELS_TAB);
                       }}
                     />
                   </div>
@@ -749,6 +761,11 @@ export default function MainContent() {
               {captainSideId && activeSession && projectViewProject && (
                 <div className={`absolute inset-0 z-10 bg-ink-1 ${showCaptainSide ? 'flex' : 'hidden'}`}>
                   <CaptainSideContent captain={activeSession} project={projectViewProject} active={captainSideActive} />
+                </div>
+              )}
+              {showTerminal && (
+                <div className="absolute inset-0 z-10 bg-ink-term" data-terminal-pane>
+                  <TerminalContainer key={activeSession.id} session={activeSession} />
                 </div>
               )}
               {/* Left side of side panel: Browser, Git, Editor (stacked vertically) */}
@@ -941,30 +958,6 @@ export default function MainContent() {
       </div>
 
       {/* In Command Center mode, browser opens as a separate window — no inline overlay */}
-
-      {/* Terminal panel (visible at bottom when toggled on) */}
-      {isTerminalPanelOpen && (
-        <>
-          {/* Terminal resize handle */}
-          <div
-            className={`h-px hover:h-1 bg-line hover:bg-accent cursor-row-resize flex items-center justify-center transition-all ${
-              isTerminalResizing ? 'h-1 bg-accent' : ''
-            }`}
-            onMouseDown={handleTerminalResizeMouseDown}
-          >
-            <GripVertical size={12} className="text-fg-4 opacity-0 hover:opacity-100 rotate-90" />
-          </div>
-
-          {/* Terminal container with dynamic height */}
-          <div
-            data-voice-capture-region="terminal-panel"
-            className="border-t border-line bg-ink-term"
-            style={{ height: terminalHeight || 250 }}
-          >
-            <TerminalContainer session={activeSession} compact />
-          </div>
-        </>
-      )}
     </div>
   );
 }

@@ -153,7 +153,6 @@ const getPersistedMobileBrowserHeight = (): number => {
 
 export interface SessionPanelState {
   isTerminalPanelOpen: boolean;
-  terminalHeight: number;
   isBrowserPanelOpen: boolean;
   isGitPanelOpen: boolean;
   isExtensionsPanelOpen: boolean;
@@ -174,7 +173,6 @@ const SESSION_PANEL_STATES_KEY = 'grep-session-panel-states-v1';
 function defaultSessionPanelState(): SessionPanelState {
   return {
     isTerminalPanelOpen: false,
-    terminalHeight: 0,
     isBrowserPanelOpen: false,
     isGitPanelOpen: false,
     isExtensionsPanelOpen: false,
@@ -206,9 +204,6 @@ function normalizeSessionPanelState(value: unknown): SessionPanelState {
   const mobileBrowserHeight = typeof candidate.mobileBrowserHeight === 'number' && Number.isFinite(candidate.mobileBrowserHeight)
     ? Math.max(400, Math.min(900, candidate.mobileBrowserHeight))
     : defaults.mobileBrowserHeight;
-  const terminalHeight = typeof candidate.terminalHeight === 'number' && Number.isFinite(candidate.terminalHeight)
-    ? Math.max(0, Math.min(600, candidate.terminalHeight))
-    : defaults.terminalHeight;
   return {
     ...defaults,
     ...Object.fromEntries(
@@ -220,7 +215,6 @@ function normalizeSessionPanelState(value: unknown): SessionPanelState {
     panelSplitPercent,
     viewportMode,
     mobileBrowserHeight,
-    terminalHeight,
   };
 }
 
@@ -251,7 +245,6 @@ function persistSessionPanelStates(states: Record<string, SessionPanelState>): v
 function selectSessionPanelState(state: UIState): SessionPanelState {
   return {
     isTerminalPanelOpen: state.isTerminalPanelOpen,
-    terminalHeight: state.terminalHeight,
     isBrowserPanelOpen: state.isBrowserPanelOpen,
     isGitPanelOpen: state.isGitPanelOpen,
     isExtensionsPanelOpen: state.isExtensionsPanelOpen,
@@ -291,7 +284,6 @@ function patchSessionPanelState(
 interface UIState {
   isSidebarOpen: boolean;
   sidebarWidth: number;
-  terminalHeight: number;
   isTerminalPanelOpen: boolean;
   isBrowserPanelOpen: boolean;
   isGitPanelOpen: boolean;
@@ -376,7 +368,6 @@ interface UIState {
 
   toggleSidebar: () => void;
   setSidebarWidth: (width: number) => void;
-  setTerminalHeight: (height: number) => void;
   toggleTerminalPanel: () => void;
   toggleBrowserPanel: () => void;
   toggleGitPanel: () => void;
@@ -439,7 +430,6 @@ interface UIState {
 export const useUIStore = create<UIState>((set, get) => ({
   isSidebarOpen: true,
   sidebarWidth: 280,
-  terminalHeight: 0,
   isTerminalPanelOpen: false,
   isBrowserPanelOpen: false,
   isGitPanelOpen: false,
@@ -549,7 +539,6 @@ export const useUIStore = create<UIState>((set, get) => ({
 
   toggleSidebar: () => set((state) => ({ isSidebarOpen: !state.isSidebarOpen })),
   setSidebarWidth: (width) => set({ sidebarWidth: width }),
-  setTerminalHeight: (height) => set({ terminalHeight: height }),
   toggleTerminalPanel: () => set((state) => ({ isTerminalPanelOpen: !state.isTerminalPanelOpen })),
   // Browser, Extensions, Plan, and Editor panels are mutually exclusive
   // When opening one, close the others. Git can coexist with any panel.

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Globe, Plus } from 'lucide-react';
+import { Check, Globe, Plus, SquareTerminal } from 'lucide-react';
 import type { SidePanelMenuItem } from './topbar';
 
 /**
@@ -9,10 +9,12 @@ import type { SidePanelMenuItem } from './topbar';
 export default function SidePanelAddMenu({
   items,
   onNewBrowserTab,
+  onNewTerminal,
   canOpenBrowserTab,
 }: {
   items: SidePanelMenuItem[];
   onNewBrowserTab: () => void;
+  onNewTerminal: () => void;
   canOpenBrowserTab: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -61,6 +63,10 @@ export default function SidePanelAddMenu({
           >
             <span className="text-fg-4"><Globe size={13} /></span>
             <span className="flex-1">New browser tab</span>
+          </button>
+          <button type="button" onClick={() => { onNewTerminal(); setOpen(false); }} className={row}>
+            <span className="text-fg-4"><SquareTerminal size={13} /></span>
+            <span className="flex-1">New terminal</span>
           </button>
           <div className="my-1 h-px bg-white/[0.06]" />
           {panels.map((item) => (

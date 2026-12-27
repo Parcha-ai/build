@@ -1,219 +1,96 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Terminal } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
-import { WebLinksAddon } from '@xterm/addon-web-links';
-import { SearchAddon } from '@xterm/addon-search';
-import '@xterm/xterm/css/xterm.css';
-import { Plus, X, Search } from 'lucide-react';
+import React, { useEffect, useRef } from 'react';
+import { Plus, SquareTerminal, X } from 'lucide-react';
 import type { Session } from '../../../shared/types';
+import { useTerminalStore } from '../../stores/terminal.store';
+import { EMPTY_TERMINALS } from '../../utils/terminal-tabs';
+import { attachTerminal } from './terminal-instances';
 
-interface TerminalContainerProps {
-  session: Session;
-  compact?: boolean;
-}
-
-interface TerminalTab {
-  id: string;
-  name: string;
-}
-
-export default function TerminalContainer({ session, compact }: TerminalContainerProps) {
-  const [tabs, setTabs] = useState<TerminalTab[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string | null>(null);
-  const terminalRefs = useRef<Map<string, { terminal: Terminal; fitAddon: FitAddon }>>(new Map());
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  const createTerminal = async () => {
-    const terminalId = await window.electronAPI.terminal.create(session.id);
-    const newTab: TerminalTab = {
-      id: terminalId,
-      name: `Terminal ${tabs.length + 1}`,
-    };
-
-    setTabs((prev) => [...prev, newTab]);
-    setActiveTabId(terminalId);
-
-    // Initialize xterm for this tab after state update
-    setTimeout(() => initializeXterm(terminalId), 0);
-  };
-
-  const initializeXterm = (terminalId: string) => {
-    const container = document.getElementById(`terminal-${terminalId}`);
-    if (!container) return;
-
-    const terminal = new Terminal({
-      theme: {
-        background: '#0A0A0A',
-        foreground: '#EDEDED',
-        cursor: '#EDEDED',
-        cursorAccent: '#0A0A0A',
-        selectionBackground: 'rgba(76,154,255,0.32)',
-        black: '#0A0A0A',
-        brightBlack: '#666666',
-        red: '#F85149',
-        brightRed: '#FFA198',
-        green: '#3FB950',
-        brightGreen: '#7EE2A0',
-        yellow: '#F0B429',
-        brightYellow: '#F5C95C',
-        blue: '#4C9AFF',
-        brightBlue: '#8DBBFF',
-        magenta: '#a855f7',
-        brightMagenta: '#c084fc',
-        cyan: '#06b6d4',
-        brightCyan: '#22d3ee',
-        white: '#CFCFCF',
-        brightWhite: '#FFFFFF',
-      },
-      fontFamily: '"Geist Mono", Menlo, Monaco, monospace',
-      fontSize: 13,
-      cursorBlink: true,
-      cursorStyle: 'block',
-      allowTransparency: true,
-    });
-
-    const fitAddon = new FitAddon();
-    const webLinksAddon = new WebLinksAddon();
-    const searchAddon = new SearchAddon();
-
-    terminal.loadAddon(fitAddon);
-    terminal.loadAddon(webLinksAddon);
-    terminal.loadAddon(searchAddon);
-
-    terminal.open(container);
-    fitAddon.fit();
-
-    // Subscribe to terminal output
-    const unsubscribe = window.electronAPI.terminal.onOutput(terminalId, (data) => {
-      terminal.write(data);
-    });
-
-    // Send input to terminal
-    terminal.onData((data) => {
-      window.electronAPI.terminal.sendInput(terminalId, data);
-    });
-
-    // Handle resize
-    const resizeObserver = new ResizeObserver(() => {
-      fitAddon.fit();
-      window.electronAPI.terminal.resize(terminalId, terminal.cols, terminal.rows);
-    });
-    resizeObserver.observe(container);
-
-    terminalRefs.current.set(terminalId, { terminal, fitAddon });
-
-    return () => {
-      unsubscribe();
-      resizeObserver.disconnect();
-      terminal.dispose();
-      terminalRefs.current.delete(terminalId);
-    };
-  };
-
-  const closeTab = (tabId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-
-    // Clean up terminal
-    const terminalRef = terminalRefs.current.get(tabId);
-    if (terminalRef) {
-      terminalRef.terminal.dispose();
-      terminalRefs.current.delete(tabId);
-    }
-
-    window.electronAPI.terminal.close(tabId);
-
-    setTabs((prev) => prev.filter((t) => t.id !== tabId));
-
-    // Switch to another tab if this was active
-    if (activeTabId === tabId) {
-      const remaining = tabs.filter((t) => t.id !== tabId);
-      setActiveTabId(remaining.length > 0 ? remaining[remaining.length - 1].id : null);
-    }
-  };
-
-  // Create first terminal on mount
-  useEffect(() => {
-    if (session.status === 'running' && tabs.length === 0) {
-      createTerminal();
-    }
-  }, [session.status]);
-
-  // Fit active terminal on resize
-  useEffect(() => {
-    if (activeTabId) {
-      const terminalRef = terminalRefs.current.get(activeTabId);
-      if (terminalRef) {
-        setTimeout(() => terminalRef.fitAddon.fit(), 0);
-      }
-    }
-  }, [activeTabId]);
-
-  if (session.status !== 'running') {
-    return (
-      <div className="h-full flex items-center justify-center bg-ink-term text-fg-4 text-[13px]">
-        <p>Start the session to use the terminal</p>
-      </div>
-    );
-  }
-
+/** One closeable tab per terminal, for the side panel's tab strip. */
+export function TerminalTabs({ sessionId, isFront, onActivate }: {
+  sessionId: string;
+  isFront: boolean;
+  onActivate: () => void;
+}) {
+  const { tabs, activeId } = useTerminalStore((s) => s.bySession[sessionId]) || EMPTY_TERMINALS;
+  const select = useTerminalStore((s) => s.select);
+  const close = useTerminalStore((s) => s.close);
   return (
-    <div className="h-full flex flex-col bg-ink-term shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]">
-      {/* Tab bar */}
-      <div className="h-8 flex items-center gap-1 px-1.5 border-b border-white/5 flex-shrink-0">
-        <div className="flex-1 flex items-center gap-0.5 overflow-x-auto">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTabId(tab.id)}
-              className={`h-6 px-2 flex items-center gap-1.5 text-[11.5px] transition-colors ${
-                activeTabId === tab.id
-                  ? 'bg-[#262626] text-fg'
-                  : 'text-fg-4 hover:text-fg-2'
-              }`}
-            >
-              <span>{tab.name}</span>
-              <button
-                onClick={(e) => closeTab(tab.id, e)}
-                className="p-0.5 text-fg-5 hover:text-fg hover:bg-white/10"
-              >
-                <X size={12} />
-              </button>
-            </button>
-          ))}
-        </div>
-        <button
-          onClick={createTerminal}
-          className="w-6 h-6 flex items-center justify-center text-fg-4 hover:text-fg hover:bg-white/5 transition-colors"
-          title="New terminal"
-        >
-          <Plus size={14} />
-        </button>
-      </div>
-
-      {/* Terminal content */}
-      <div ref={containerRef} className="flex-1 relative">
-        {tabs.map((tab) => (
+    <>
+      {tabs.map((tab) => {
+        const isActive = isFront && tab.id === activeId;
+        const activate = () => { select(sessionId, tab.id); onActivate(); };
+        return (
           <div
             key={tab.id}
-            id={`terminal-${tab.id}`}
-            className={`absolute inset-0 p-2 ${
-              activeTabId === tab.id ? 'visible' : 'invisible'
+            role="tab"
+            tabIndex={0}
+            aria-selected={isActive}
+            onClick={activate}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') activate(); }}
+            onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); close(sessionId, tab.id); } }}
+            className={`group flex h-7 flex-shrink-0 items-center gap-2 whitespace-nowrap rounded-[8px] pl-2.5 pr-1 text-[12.5px] transition-colors cursor-pointer ${
+              isActive ? 'bg-white/[0.08] text-fg' : 'text-fg-4 hover:bg-white/[0.04] hover:text-fg-2'
             }`}
-          />
-        ))}
-
-        {tabs.length === 0 && (
-          <div className="h-full flex items-center justify-center text-fg-3">
+            data-terminal-tab={tab.id}
+          >
+            <SquareTerminal size={13} strokeWidth={1.8} className="flex-shrink-0" />
+            {tab.name}
             <button
-              onClick={createTerminal}
-              className="flex items-center gap-2 h-8 px-3 text-[13px] text-fg-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] hover:bg-white/5 transition-colors"
+              type="button"
+              onClick={(e) => { e.stopPropagation(); close(sessionId, tab.id); }}
+              onKeyDown={(e) => e.stopPropagation()}
+              className={`ml-0.5 rounded-[5px] p-0.5 text-fg-5 hover:bg-white/10 hover:text-fg ${isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+              title="Close terminal"
+              aria-label={`Close ${tab.name}`}
             >
-              <Plus size={16} />
-              <span>New Terminal</span>
+              <X size={11} />
             </button>
           </div>
-        )}
-      </div>
+        );
+      })}
+    </>
+  );
+}
+
+/** The selected terminal. Starts the chat's first one when there is none. */
+export default function TerminalContainer({ session }: { session: Session }) {
+  const { tabs, activeId } = useTerminalStore((s) => s.bySession[session.id]) || EMPTY_TERMINALS;
+  const starting = useTerminalStore((s) => Boolean(s.starting[session.id]));
+  const error = useTerminalStore((s) => s.errors[session.id]);
+  const open = useTerminalStore((s) => s.open);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const isEmpty = tabs.length === 0;
+  // The worktree doesn't exist yet while the chat is being set up.
+  const isSettingUp = session.status === 'creating' || session.status === 'starting' || session.status === 'setup';
+
+  useEffect(() => {
+    if (isEmpty && !isSettingUp) void open(session.id);
+  }, [session.id, isEmpty, isSettingUp, open]);
+
+  useEffect(() => {
+    if (!activeId || !containerRef.current) return undefined;
+    return attachTerminal(activeId, containerRef.current);
+  }, [activeId]);
+
+  return (
+    <div className="relative h-full w-full bg-ink-term">
+      <div ref={containerRef} className="absolute inset-0 p-2" />
+      {(isEmpty || error) && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-ink-term px-6 text-center text-[13px] text-fg-4">
+          {isSettingUp ? 'The terminal opens once this chat is set up.' : starting || !error ? 'Starting terminal…' : (
+            <>
+              <span className="break-words max-w-full">Could not start a terminal: {error}</span>
+              <button
+                type="button"
+                onClick={() => void open(session.id)}
+                className="flex h-8 items-center gap-2 rounded-[8px] px-3 text-fg-2 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] transition-colors hover:bg-white/5"
+              >
+                <Plus size={14} /> Try again
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
