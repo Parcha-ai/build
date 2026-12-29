@@ -37,6 +37,12 @@ export interface AgentRunBoxInfo {
 /** What `GET /v2/capabilities` says, trimmed to what Build shows. */
 export interface AgentRunCapabilitiesSummary {
   contract: string;
+  timelineSse?: boolean;
+  /** Follow-up uploads available to a console key or owner session. */
+  messageFiles?: boolean;
+  operatorSystem?: boolean;
+  /** Replay window for POST /runs/{id}/messages. */
+  idempotencyTtlSeconds?: number;
   backend: 'local' | 'hosted' | string;
   serverName?: string;
   serverVersion?: string;
@@ -80,7 +86,8 @@ export interface AgentRunSessionConfig {
   model?: string;
   /** The run that holds this chat's conversation; set by the first turn. */
   runId?: string;
-  /** Timeline change cursor already shown in Build. */
+  effort?: string;
+  /** Legacy cursor. A RunSession only trusts a cursor stored with its rows. */
   cursor?: number;
   repo?: string;
 }
@@ -96,4 +103,18 @@ export interface AgentRunCreateSessionInput {
   repo?: string;
   /** Box id to run in (sandbox place), `runner` for no box; required on new chats. */
   box?: string;
+}
+
+export interface AgentRunSnapshot {
+  sessionId: string;
+  messages: import('./index').ChatMessage[];
+  running: boolean;
+  canSteer?: boolean;
+  messageFiles?: boolean;
+  runId?: string;
+  effort?: string;
+  notice?: string;
+  error?: string;
+  failedText?: string;
+  permission?: import('./index').PermissionRequest;
 }

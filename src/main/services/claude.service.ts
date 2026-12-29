@@ -1,3 +1,4 @@
+import { agentRunService } from './agentrun/agentrun.service';
 import { claudeManagerAgents, nativeManagerInstructions } from './native-manager-workers';
 import { preservedProjectName } from './session-project-name';
 import { parseRemoteCodexHistory } from './remote-codex-history';
@@ -58,7 +59,6 @@ import { codexService } from './codex.service';
 import { designService } from './design.service';
 import { designMcpHttpService } from './design-mcp-http.service';
 import { openclawService } from './openclaw.service';
-import { agentRunService } from './agentrun/agentrun.service';
 import { jobRoomService } from './job-room.service';
 import { getCursorCliService } from './cursor-cli.service';
 import { getCursorService } from './cursor.service';
@@ -4796,7 +4796,6 @@ ${leadContent.slice(0, leadContextLimit)}
   // Handle permission responses from the renderer
   handlePermissionResponse(response: { requestId: string; approved: boolean; modifiedInput?: Record<string, unknown>; alwaysApprove?: boolean }): void {
     console.log('[Claude Service] handlePermissionResponse called:', response.requestId, 'approved:', response.approved, 'alwaysApprove:', response.alwaysApprove);
-    if (agentRunService.handlePermissionResponse(response)) return;
     const pending = this.pendingPermissions.get(response.requestId);
     if (pending) {
       console.log('[Claude Service] Found pending permission, resolving...');
@@ -5609,6 +5608,7 @@ ${bundledPlaybook}`;
    * Parses the URL from stdout and emits CLAUDE_RC_STARTED.
    */
   async startRemoteControl(sessionId: string): Promise<void> {
+    agentRunService.refuseNativeAction(sessionId, 'Phone control');
     // If already running, just re-emit the URL
     if (this.rcProcesses.has(sessionId)) {
       console.log('[Claude Service] Remote control already active for session:', sessionId);
@@ -5795,6 +5795,7 @@ ${bundledPlaybook}`;
   }
 
   async askBtw(sessionId: string, question: string): Promise<void> {
+    agentRunService.refuseNativeAction(sessionId, '/btw');
     // Preferred path: the session has a live SDK Query — use the native
     // `askSideQuestion` control so the side answer runs against the running
     // claude's in-memory context. No duplicate API call, no history rebuild,
@@ -5919,6 +5920,14 @@ ${bundledPlaybook}`;
     cascadeMode?: boolean,
     turnLockOwner?: symbol,
   ): AsyncGenerator<StreamEvent> {
+    // Direct callers must take the same route as IPC before any native harness setup.
+    const remote = agentRunService.config(sessionId);
+    if (remote) {
+      agentRunService.send(sessionId, remote, {
+        text: userMessage, attachments, permissionMode, model, effort: thinkingMode,
+      });
+      return;
+    }
     const apiKey = this.getApiKey();
 
     // Get session for working directory (check both manual and discovered sessions)
@@ -6668,15 +6677,6 @@ ${bundledPlaybook}`;
       // stale or missing: never resume an old native harness thread across a
       // real harness boundary.
       const pendingHarnessSwitch = this.consumePendingHarnessSwitch(sessionId, selectedModel);
-
-      // Route to AgentRun when this chat's turns run on an AgentRun server
-      if (session.agentrunConfig) {
-        console.log(`[Claude Service] Routing to AgentRun: ${session.agentrunConfig.serverUrl} agent=${session.agentrunConfig.agentId}`);
-        for await (const event of agentRunService.streamAsChat(sessionId, userMessage, session.agentrunConfig)) {
-          yield event as StreamEvent;
-        }
-        return;
-      }
 
       // Route to OpenClaw when session has openclawConfig
       if (session.openclawConfig) {
@@ -10735,7 +10735,6 @@ Begin by creating the task structure now.
     // Also kill any active external harness process for this session.
     codexService.cancel(sessionId);
     openclawService.cancel(sessionId);
-    agentRunService.cancel(sessionId);
     getCursorService().cancel(sessionId);
     getCursorCliService().cancel(sessionId);
     getGeminiService().cancel(sessionId);
@@ -10838,6 +10837,7 @@ Begin by creating the task structure now.
    * chat turns use app-server turn/steer.
    */
   async injectMessage(sessionId: string, message: string, attachments?: Attachment[]): Promise<boolean> {
+    if (agentRunService.config(sessionId)) return false;
     if (codexService.canSteer(sessionId) || getAntigravityService().canSteer(sessionId)) {
       message = await this.withCaptainReminder(sessionId, message);
     }
@@ -11936,6 +11936,7 @@ Begin by creating the task structure now.
   }
 
   hasBuildTranscriptForSession(sessionId: string): boolean {
+    if (agentRunService.config(sessionId)) return agentRunService.messages(sessionId, 1).length > 0;
     return this.loadBuildTranscriptForSession(sessionId).exists;
   }
 
@@ -11944,6 +11945,7 @@ Begin by creating the task structure now.
     limit = 200,
     options: { allowSdkFallback?: boolean } = {},
   ): Promise<ChatMessage[]> {
+    if (agentRunService.config(sessionId)) return agentRunService.messages(sessionId, limit);
     const buildTranscript = this.loadBuildTranscriptForSession(sessionId);
     const buildTranscriptEntries = buildTranscript.entries;
     const buildMessages = transcriptEntriesToChatMessages(buildTranscriptEntries);
@@ -12010,6 +12012,7 @@ Begin by creating the task structure now.
    */
   // limit: positive = most recent N, 0 or negative = full transcript (cat instead of tail)
   async getMessages(sessionId: string, limit = 200): Promise<ChatMessage[]> {
+    if (agentRunService.config(sessionId)) return agentRunService.messages(sessionId, limit);
     const session = this.sessionStore.get(`sessions.${sessionId}`) as Session | undefined;
     console.log(`[Claude] getMessages called for ${sessionId.substring(0, 8)}, hasSSH: ${!!session?.sshConfig}, hasTeleport: ${!!session?.isTeleported}`);
     if (session?.isTeleported) {

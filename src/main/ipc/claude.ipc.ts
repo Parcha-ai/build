@@ -1,3 +1,4 @@
+import { agentRunService } from '../services/agentrun/agentrun.service';
 import { getAntigravityService } from '../services/antigravity.service';
 import { app, BrowserWindow, IpcMain } from 'electron';
 import { captainService } from '../services/captain.service';
@@ -84,6 +85,8 @@ async function resolveCrossHarnessWorkflowMessage(
     const activeSession = session === undefined
       ? await sessionService.getSession(sessionId).catch(() => null)
       : session;
+    // A queued injection can enter here without passing through CLAUDE_SEND_MESSAGE.
+    if (agentRunService.config(sessionId)) return message;
     const resolved = await slashWorkflowService.resolveInvocation(sessionId, message, activeSession);
     if (!resolved) return message;
 
@@ -200,9 +203,9 @@ const RALPH_LOOP_COMPLETION_MARKER = '<promise>COMPLETE</promise>';
 
 const claudeService = new ClaudeService();
 captainService.configureRuntime({
-  hasActiveQuery: (id) => claudeService.hasActiveQuery(id),
-  getPendingInteraction: (id) => claudeService.getPendingInteraction(id),
-  getCanonicalMessages: (id, limit) => claudeService.getCanonicalMessages(id, limit),
+  hasActiveQuery: (id) => agentRunService.running(id) || claudeService.hasActiveQuery(id),
+  getPendingInteraction: (id) => agentRunService.config(id) ? agentRunService.interaction(id) : claudeService.getPendingInteraction(id),
+  getCanonicalMessages: async (id, limit) => agentRunService.config(id) ? agentRunService.messages(id, limit) : claudeService.getCanonicalMessages(id, limit),
 });
 claudeService.setOnSessionNameChanged(() => sessionService.refreshSessionList());
 claudeService.setOnPendingInteraction((id, kind, detail) => captainWatch.notePending(id, kind, detail));
@@ -556,6 +559,7 @@ class ChunkBatcher {
 }
 
 export function registerClaudeHandlers(ipcMain: IpcMain): void {
+  agentRunService.register(ipcMain);
   // NOTE: mainWindow reference is set directly in index.ts after window creation
   // Don't try to set it here as the window doesn't exist yet during IPC registration
 
@@ -573,11 +577,15 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
   ipcMain.handle(
     IPC_CHANNELS.CLAUDE_SEND_MESSAGE,
     async (event, sessionId: string, message: string, attachments?: Attachment[], permissionMode?: string, thinkingMode?: string, model?: string, gstackMode?: string, supplementalMessages?: ChatMessage[], fastMode?: boolean, suppressUserMessage?: boolean, userMessageId?: string, cascadeMode?: boolean) => {
-      // A draft can outlive the route shown in New Chat. Fail before persisting or sending the first turn.
-      const streamSession = await sessionService.getSession(sessionId);
-      const remote = streamSession?.agentrunConfig;
-      if (remote && !remote.runId) await agentRunProjectAgents.confirmRoute(remote);
-
+      // Before the local turn lock, automatic routing, optimistic transcript writes and queue drain.
+      const remote = agentRunService.config(sessionId);
+      if (remote) {
+        // A draft can outlive the route shown in New Chat.
+        if (!remote.runId) await agentRunProjectAgents.confirmRoute(remote);
+        return agentRunService.send(sessionId, remote, {
+          text: message, attachments, permissionMode, model, effort: thinkingMode, key: userMessageId,
+        });
+      }
       const mainWindow = getMainWindow();
       if (!mainWindow) return;
 
@@ -614,6 +622,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
       // Resolve an installed leading slash workflow once, before choosing a
       // harness. Natural-language intent remains untouched for Auto Router;
       // every harness receives the same installed command or skill definition.
+      const streamSession = await sessionService.getSession(sessionId).catch(() => null);
       const modelMessage = await resolveCrossHarnessWorkflowMessage(sessionId, message, streamSession);
       agentBus.noteTurnStarted(sessionId, message);
 
@@ -1232,6 +1241,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
   ipcMain.handle(
     IPC_CHANNELS.CLAUDE_RESUME_REMOTE_TURN,
     async (event, sessionId: string, model?: string) => {
+      if (agentRunService.config(sessionId)) return; // The open chat already owns its timeline.
       const mainWindow = getMainWindow();
       if (!mainWindow) return;
 
@@ -1533,6 +1543,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
   );
 
   ipcMain.handle(IPC_CHANNELS.CLAUDE_CANCEL, async (_, sessionId: string) => {
+    if (agentRunService.config(sessionId)) return; // Only AGENTRUN_STOP interrupts a remote turn.
     messageQueueService.clear(sessionId);
     await claudeService.cancelQuery(sessionId);
     // Wait for the abort signal to propagate through the SDK generator and
@@ -1544,6 +1555,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.CLAUDE_GET_MESSAGES, async (_, sessionId: string, limit?: number) => {
+    if (agentRunService.config(sessionId)) return agentRunService.messages(sessionId, limit);
     // Build's canonical per-session transcript is the primary source for app
     // hydration. Claude SDK transcripts are legacy/backfill only inside
     // getCanonicalMessages(), so non-Claude harness messages survive reloads.
@@ -1561,11 +1573,13 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.CLAUDE_HAS_BUILD_TRANSCRIPT, async (_, sessionId: string) => {
+    if (agentRunService.config(sessionId)) return agentRunService.messages(sessionId, 1).length > 0;
     return claudeService.hasBuildTranscriptForSession(sessionId);
   });
 
   // Handle permission responses from user
   ipcMain.handle(IPC_CHANNELS.CLAUDE_PERMISSION_RESPONSE, async (_, response: { requestId: string; approved: boolean; modifiedInput?: Record<string, unknown>; alwaysApprove?: boolean }) => {
+    if (response.requestId.startsWith('agentrun:')) return agentRunService.answer(response.requestId, response.approved);
     console.log('[Claude IPC] Permission response received:', response.requestId, 'approved:', response.approved, 'alwaysApprove:', response.alwaysApprove);
     claudeService.handlePermissionResponse(response);
   });
@@ -1646,7 +1660,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
 
   // Check if session has an active query
   ipcMain.handle(IPC_CHANNELS.CLAUDE_HAS_ACTIVE_QUERY, async (_, sessionId: string) => {
-    return claudeService.hasActiveQuery(sessionId);
+    return agentRunService.running(sessionId) || claudeService.hasActiveQuery(sessionId);
   });
 
   // Update permission mode for an active session (used by GREP IT! button)
@@ -1657,6 +1671,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
 
   // Ephemeral side question (/btw) — direct API call, no history pollution
   ipcMain.handle(IPC_CHANNELS.CLAUDE_BTW_ASK, async (_, sessionId: string, question: string) => {
+    agentRunService.refuseNativeAction(sessionId, '/btw');
     const mainWindow = getMainWindow();
     if (!mainWindow) return;
     claudeService.setMainWindow(mainWindow);
@@ -1665,6 +1680,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
 
   // Remote control — spawn `claude remote-control` as a child process
   ipcMain.handle(IPC_CHANNELS.CLAUDE_RC_START, async (_, sessionId: string) => {
+    agentRunService.refuseNativeAction(sessionId, 'Phone control');
     const mainWindow = getMainWindow();
     if (!mainWindow) return;
     claudeService.setMainWindow(mainWindow);
@@ -1672,11 +1688,13 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.CLAUDE_RC_STOP, async (_, sessionId: string) => {
+    agentRunService.refuseNativeAction(sessionId, 'Phone control');
     claudeService.stopRemoteControl(sessionId);
   });
 
   // Rewind preview — dry-run to see what files would change
   ipcMain.handle(IPC_CHANNELS.CLAUDE_REWIND_PREVIEW, async (_, sessionId: string, messageId: string) => {
+    agentRunService.refuseNativeAction(sessionId, 'Rewind');
     const queryObj = claudeService.getActiveQuery(sessionId);
     if (!queryObj) {
       return { canRewind: false, filesChanged: [], insertions: 0, deletions: 0, error: 'No active query for session' };
@@ -1692,6 +1710,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
 
   // Rewind execute — actually rewind files and fork session
   ipcMain.handle(IPC_CHANNELS.CLAUDE_REWIND_EXECUTE, async (_, sessionId: string, messageId: string) => {
+    agentRunService.refuseNativeAction(sessionId, 'Rewind');
     const queryObj = claudeService.getActiveQuery(sessionId);
     if (!queryObj) {
       return { canRewind: false, filesChanged: [], insertions: 0, deletions: 0, error: 'No active query for session' };
