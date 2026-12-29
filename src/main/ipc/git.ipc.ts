@@ -1,4 +1,6 @@
-import { IpcMain, BrowserWindow } from 'electron';
+import { OwnerGit } from '../services/agentrun/owner-git';
+import { agentRunServersService } from '../services/agentrun/agentrun-servers.service';
+import { app, IpcMain, BrowserWindow } from 'electron';
 import { CachedStore } from '../cached-store';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 import { hostFor } from '../services/hosts/workspace-host';
@@ -7,11 +9,12 @@ import { sshService } from '../services/ssh.service';
 import { getSessionStoreName } from '../store-names';
 import { dedupeSessionsByConversation, isStalePullRequestForSession, withoutOwnTranscriptMirrors } from '../../shared/utils/factory-columns';
 import { isCaptainSession } from '../../shared/utils/captain';
-import type { FileChange, GitIdentity, BoardPullRequestResult, PullRequestStatus, PullRequestStatusResult, Session } from '../../shared/types';
+import type { FileChange, GitIdentity, OwnerGitAction, BoardPullRequestResult, PullRequestStatus, PullRequestStatusResult, Session } from '../../shared/types';
 import { latestReferencedPullRequest, normalizeGitHubRepository, parsePullRequestStatus } from '../../shared/utils/pull-request-status';
 import { transcriptService } from '../services/transcript.service';
 import * as fsp from 'fs/promises';
 
+const ownerGit = new OwnerGit(() => app.getPath('userData'));
 const gitService = new GitService();
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const sessionStore = new CachedStore({ name: getSessionStoreName() }) as any;
@@ -49,12 +52,13 @@ const getStoredSession = (sessionId: string): Session | undefined => {
 function gitWorkspace(sessionId: string) {
   const session = getStoredSession(sessionId);
   if (!session || session.id !== sessionId) throw new Error(`Session ${sessionId} not found`);
-  return { session, target: hostFor(session).git() };
+  const host = hostFor(session);
+  return { session, host, target: host.git() };
 }
 
 function requireLocalGit(sessionId: string): void {
   const { target } = gitWorkspace(sessionId);
-  if (target.kind === 'agentrun') throw new Error('AgentRun has no protected GitHub credential for this operation.');
+  if (target.kind === 'agentrun') throw new Error('This local Git operation is unavailable for AgentRun.');
   if (target.kind !== 'local') throw new Error('This Git operation is not available over SSH.');
 }
 
@@ -383,6 +387,13 @@ export function registerGitHandlers(ipcMain: IpcMain): void {
     if (target.kind === 'agentrun') return target.git.commit(message, identity);
     if (target.kind !== 'local') throw new Error('Commit is not available over SSH.');
     return gitService.commit(sessionId, message);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.GIT_OWNER, async (_, sessionId: string, action: OwnerGitAction) => {
+    const { session, host, target } = gitWorkspace(sessionId);
+    const config = session.agentrunConfig;
+    if (target.kind !== 'agentrun' || !config?.runId) throw new Error('This operation requires an AgentRun checkout.');
+    return ownerGit.execute(config, agentRunServersService.client(config.serverId), host, target.git, action);
   });
 
   ipcMain.handle(IPC_CHANNELS.GIT_PUSH, async (_, sessionId: string) => {

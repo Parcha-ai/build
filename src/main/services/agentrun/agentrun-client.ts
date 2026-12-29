@@ -6,7 +6,7 @@
  *   treats cookie writes as page writes, so every non-GET carries `Origin` set to
  *   the server's own origin and a JSON body (or file bytes on the upload route).
  *   This is the only credential that may answer approvals.
- * - `bearer`: an `ar_key_…` API key, for everything but approvals and live views.
+ * - `bearer`: an `ar_key_…` API key, for operations other than approvals, owner Git and live views.
  */
 import type { AgentRunCapabilitiesSummary } from '../../../shared/types/agentrun';
 
@@ -144,6 +144,7 @@ function summarizeCapabilities(raw: Record<string, unknown>): AgentRunCapabiliti
     messages?: { durable_after_message?: boolean; files?: boolean };
     message_check?: boolean;
     operator_system?: boolean;
+    owner_git?: boolean;
   } | undefined;
   const limits = raw.limits as { idempotency_ttl_s?: number } | undefined;
   const server = (raw.server || {}) as Record<string, unknown>;
@@ -157,6 +158,7 @@ function summarizeCapabilities(raw: Record<string, unknown>): AgentRunCapabiliti
     timelineSse: features?.timeline?.sse === true,
     messageFiles: features?.messages?.files === true && features.message_check !== true,
     operatorSystem: features?.operator_system === true,
+    ownerGit: features?.owner_git === true,
     idempotencyTtlSeconds: features?.messages?.durable_after_message ? 7 * 86_400 : limits?.idempotency_ttl_s,
     backend: String(raw.backend || 'local'),
     serverName: typeof server.name === 'string' ? server.name : undefined,
@@ -260,6 +262,11 @@ export class AgentRunClient {
     const raw = await this.request<Record<string, unknown>>('GET', '/capabilities', undefined, { timeoutMs: 15_000, signal });
     if (raw?.contract !== 'agentrun.v2/0') throw new Error(`Not an AgentRun server (contract ${String(raw?.contract || 'missing')})`);
     return summarizeCapabilities(raw);
+  }
+
+  async hasOwnerGit(): Promise<boolean> {
+    if (this.credential?.kind !== 'session' || !this.credential.cookie) return false;
+    return (await this.capabilities()).ownerGit === true && (await this.authSession()).signed_in === true;
   }
 
   authSession(): Promise<{ accounts: boolean; password_set: boolean; signed_in: boolean }> {

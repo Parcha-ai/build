@@ -54,7 +54,7 @@ class CachedStore {
 // Electron, a shell or git, or let a path supplied by a test touch the disk.
 const fakes: Record<string, unknown> = {
   'agentrun-servers.service': { agentRunServersService: { credential: () => ({}), client: () => api } },
-  electron: { shell: { openPath: record('openPath', '') } },
+  electron: { app: { getPath: () => root }, shell: { openPath: record('openPath', '') } },
   'node-pty': { spawn: (file: string) => record('pty.spawn ' + file, { onData: () => undefined, onExit: () => undefined })() },
   'fs/promises': {
     readFile: record('fs.read', 'local'), writeFile: record('fs.write'), mkdir: record('fs.mkdir'),
@@ -414,10 +414,13 @@ test('Git capabilities and mutations stay scoped to the selected host', async ()
   const { gitCapabilities } = await import('../src/shared/utils/session-backend');
   assert.equal(gitCapabilities(sandbox as Session).stage, true);
   assert.equal(gitCapabilities(sandbox as Session).sync, false);
+  assert.equal(gitCapabilities(sandbox as Session).ownerSync, true);
+  assert.equal(gitCapabilities(local as Session).ownerSync, false);
   assert.equal(gitCapabilities(local as Session).sync, true);
   assert.ok(Object.values(gitCapabilities(session('ssh') as Session)).every(v => !v));
   assert.ok(Object.values(gitCapabilities(session('mixed') as Session)).every(v => !v));
   for (const id of ['ssh', 'local', 'remote', 'mixed', 'missing']) {
+    await assert.rejects(invoke(C.GIT_OWNER, id, { kind: 'pull' }));
     for (const key of [C.GIT_STAGE, C.GIT_UNSTAGE, C.GIT_CREATE_BRANCH, C.GIT_IDENTITY]) {
       await assert.rejects(invoke(key, id, ['file']));
     }
@@ -430,4 +433,23 @@ test('Git capabilities and mutations stay scoped to the selected host', async ()
     await invoke(key, 'local', 'arg');
   }
   assert.deepEqual(calls.slice(1), ['git.getLog', 'git.getBranches', 'git.getDiff', 'git.commit', 'git.checkout', 'git.pull', 'git.push']);
+});
+
+test('owner IPC uses the stored run and never routes a reviewed push to desktop Git', async t => {
+  await ready;
+  const review = { repo: 'example/project', branch: 'topic', commit: '1'.repeat(40) };
+  const requests: string[] = [];
+  await connectFakeComputer(t, createServer(async (req, res) => {
+    if (req.url === '/v2/capabilities') return res.end(JSON.stringify({ contract: 'agentrun.v2/0', features: { owner_git: true } }));
+    if (req.url === '/v2/auth/session') return res.end(JSON.stringify({ signed_in: true }));
+    requests.push(String(req.url));
+    assert.equal(req.headers['agentrun-wake'], undefined);
+    res.end(JSON.stringify(review));
+  }));
+  api = new AgentRunClient(api.baseUrl, { kind: 'session', cookie: 'test=fixture' });
+  assert.deepEqual(await invoke(C.GIT_OWNER, 'sandbox', { kind: 'review' }), { kind: 'review', review });
+  const result = await invoke(C.GIT_OWNER, 'sandbox', { kind: 'push', review, runId: 'other' });
+  assert.equal((result as { kind: string }).kind, 'done');
+  assert.deepEqual(requests, ['/v2/runs/fixture/git/status', '/v2/runs/fixture/git/push']);
+  assert.deepEqual(calls, []);
 });

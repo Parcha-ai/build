@@ -578,6 +578,23 @@ export interface Branch {
   commit: string;
 }
 
+export interface GitReview {
+  repo: string;
+  branch: string;
+  commit: string;
+}
+
+export type OwnerGitAction =
+  | { kind: 'access' | 'review' | 'pull' }
+  | { kind: 'check'; review?: GitReview }
+  | { kind: 'push'; review: GitReview; confirmDefault?: boolean };
+
+export type OwnerGitResult =
+  | { kind: 'access'; enabled: boolean; pending?: GitReview }
+  | { kind: 'review'; review: GitReview }
+  | { kind: 'done'; message: string }
+  | { kind: 'error'; code: string; message: string; pending?: GitReview };
+
 export interface GitIdentity {
   name: string;
   email: string;

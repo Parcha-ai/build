@@ -7,6 +7,8 @@ import type {
   Commit,
   FileChange,
   GitIdentity,
+  OwnerGitAction,
+  OwnerGitResult,
   GitStatus,
   Branch,
   ChatMessage,
@@ -272,6 +274,8 @@ const electronAPI = {
 
   // Git
   git: {
+    owner: (sessionId: string, action: OwnerGitAction): Promise<OwnerGitResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_OWNER, sessionId, action),
     getStatus: (sessionId: string): Promise<GitStatus> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_STATUS, sessionId),
     getLog: (sessionId: string, limit?: number): Promise<Commit[]> =>

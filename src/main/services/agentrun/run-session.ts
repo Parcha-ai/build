@@ -1,3 +1,4 @@
+import { isCheckoutBranch } from '../../../shared/agentrun-branch';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
@@ -61,6 +62,7 @@ export class RunSession {
   private ready = false;
   private sse = false;
   private canSteer?: boolean;
+  private ownerGit = false;
   private messageFiles?: boolean;
   private ttlSeconds = 86400;
   private notice?: string;
@@ -127,6 +129,7 @@ export class RunSession {
       this.sse = !!capabilities.timelineSse;
       this.ttlSeconds = capabilities.idempotencyTtlSeconds ?? 86400;
       this.canSteer = capabilities.harnesses.find(h => h.id === this.config.harness)?.steer === true;
+      this.ownerGit = capabilities.ownerGit === true;
       this.messageFiles = capabilities.messageFiles === true;
       this.publish();
       this.follow();
@@ -243,7 +246,17 @@ export class RunSession {
   }
 
   private async create(send: PendingSend, fileIds: string[], signal: AbortSignal): Promise<string> {
+    let checkout = send.checkout;
+    if (checkout === undefined && this.config.repo && this.config.baseBranch !== undefined) {
+      const { baseBranch, historyDepth = 50 } = this.config;
+      if (!isCheckoutBranch(baseBranch) || !Number.isInteger(historyDepth) || historyDepth < 1 || historyDepth > 1000) {
+        throw new Error('Invalid AgentRun base branch or history depth.');
+      }
+      checkout = this.ownerGit ? { base_branch: baseBranch, history_depth: historyDepth } : null;
+      this.checkpointSend({ ...send, fileIds, checkout });
+    }
     const body = {
+      ...checkout,
       input: { content: send.text }, labels: { source: 'build-desktop' },
       ...(this.config.repo ? { repo: this.config.repo } : {}),
       ...(send.effort ? { effort: send.effort } : {}),

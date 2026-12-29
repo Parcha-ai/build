@@ -39,12 +39,12 @@ export function sessionBackend(session: Session): SessionBackend {
 // Git panel actions. SSH can report its current branch only. The local
 // panel retains its existing commit-all semantics and network operations.
 export function gitCapabilities(session: Session) {
-  const none = { history: false, branches: false, changes: false, sync: false, stage: false, createBranch: false };
+  const none = { history: false, branches: false, changes: false, sync: false, ownerSync: false, stage: false, createBranch: false };
   try {
     const kind = sessionBackend(session);
     if (kind === 'ssh' || (kind === 'agentrun' && !session.agentrunConfig?.runId)) return none;
     const sandbox = kind === 'agentrun';
-    return { history: true, branches: true, changes: true, sync: !sandbox, stage: sandbox, createBranch: sandbox };
+    return { history: true, branches: true, changes: true, sync: !sandbox, ownerSync: sandbox, stage: sandbox, createBranch: sandbox };
   } catch {
     return none;
   }

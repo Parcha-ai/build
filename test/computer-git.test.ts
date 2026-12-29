@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -26,7 +26,7 @@ function fixture(t: TestContext) {
       return run(...args);
     },
   });
-  return { git, run, env, write: (name: string, data: string | Buffer) => writeFileSync(join(root, name), data) };
+  return { git, run, env, root, write: (name: string, data: string | Buffer) => writeFileSync(join(root, name), data) };
 }
 
 test('literal filenames, unborn HEAD, staged-only commit and one-commit identity', async t => {
@@ -215,4 +215,101 @@ test('a lost hash lookup after a successful commit does not invite a second comm
   } });
   await assert.rejects(git.commit('test', identity), /commit created.*refresh/i);
   assert.equal(calls.filter(argv => argv.includes('commit')).length, 1);
+});
+
+async function pullFixture(t: TestContext) {
+  const repo = fixture(t);
+  const { run, write } = repo;
+  const checked = (...args: string[]) => {
+    const result = run(...args);
+    assert.equal(result.exitCode, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const commit = (message: string) => {
+    checked('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', message);
+    return checked('rev-parse', 'HEAD');
+  };
+  write('file', 'base\n');
+  write('.gitignore', 'ignored\n');
+  checked('add', 'file', '.gitignore');
+  const base = commit('base');
+  checked('switch', '-c', 'upstream');
+  write('file', 'fetched\n');
+  write('ignored', 'new tracked file\n');
+  checked('add', '-f', 'file', 'ignored');
+  const remote = commit('upstream');
+  checked('switch', 'main');
+  return { ...repo, checked, commit, base, remote };
+}
+
+test('pull integrates exactly the fetched commit and preserves an ahead branch', async t => {
+  const { git, checked, base, remote } = await pullFixture(t);
+  await git.assertCleanHead('main', base);
+  // A subsequent fetch can move this ref before the panel integrates the result.
+  checked('update-ref', 'refs/remotes/origin/main', base);
+  checked('config', 'branch.main.mergeOptions', '--squash');
+  await git.fastForward('main', base, remote);
+  assert.equal(checked('rev-parse', 'HEAD'), remote);
+  assert.equal(checked('show', 'HEAD:file'), 'fetched');
+  await git.fastForward('main', remote, remote);
+  await git.fastForward('main', remote, base);
+  assert.equal(checked('rev-parse', 'HEAD'), remote);
+  assert.equal(checked('status', '--porcelain'), '');
+});
+
+test('pull rejects changed branches, moved HEAD, invalid revisions and divergence', async t => {
+  const { git, checked, commit, write, base, remote } = await pullFixture(t);
+  checked('switch', '-c', 'other');
+  await assert.rejects(git.fastForward('main', base, remote), /changed.*review/i);
+  assert.equal(checked('rev-parse', 'HEAD'), base);
+  checked('switch', 'main');
+  await assert.rejects(git.fastForward('main', base, '--abort'), /invalid/i);
+  write('local', 'mine\n');
+  checked('add', 'local');
+  const ahead = commit('local');
+  await assert.rejects(git.fastForward('main', base, remote), /changed.*review/i);
+  await assert.rejects(git.fastForward('main', ahead, remote), /diverged/i);
+  assert.equal(checked('rev-parse', 'HEAD'), ahead);
+  assert.equal(checked('status', '--porcelain'), '');
+});
+
+test('pull rejects untracked, modified or staged work before or after fetch', async t => {
+  const { git, checked, write, root, base, remote } = await pullFixture(t);
+  await git.assertCleanHead('main', base);
+  checked('config', 'merge.autoStash', 'true');
+  checked('config', 'status.showUntrackedFiles', 'no');
+  for (const name of ['untracked', 'file']) {
+    write(name, 'mine\n');
+    await assert.rejects(git.assertCleanHead('main', base), /uncommitted/i);
+    await assert.rejects(git.fastForward('main', base, remote), /uncommitted/i);
+    assert.equal(readFileSync(join(root, name), 'utf8'), 'mine\n');
+    if (name === 'untracked') unlinkSync(join(root, name));
+  }
+  checked('add', 'file');
+  await assert.rejects(git.fastForward('main', base, remote), /uncommitted/i);
+  assert.equal(checked('show', ':file'), 'mine');
+  assert.equal(checked('rev-parse', 'HEAD'), base);
+  assert.equal(checked('stash', 'list'), '');
+});
+
+test('pull will not overwrite an ignored file or integrate incomplete history', async t => {
+  const { git, write, checked, root, base, remote } = await pullFixture(t);
+  write('ignored', 'mine\n');
+  await assert.rejects(git.fastForward('main', base, remote), /overwritten|ignored/i);
+  assert.equal(readFileSync(join(root, 'ignored'), 'utf8'), 'mine\n');
+  assert.equal(checked('rev-parse', 'HEAD'), base);
+  write('.git/shallow', remote + '\n');
+  await assert.rejects(git.fastForward('main', base, remote), /shallow/i);
+  assert.equal(checked('rev-parse', 'HEAD'), base);
+});
+
+test('pull rechecks the checkout after ancestry verification', async t => {
+  const { run, checked, write, base, remote } = await pullFixture(t);
+  const git = new ComputerGit({ async exec([, ...args]) {
+    const result = run(...args);
+    if (args.includes('merge-base')) write('concurrent-edit', 'mine\n');
+    return result;
+  } });
+  await assert.rejects(git.fastForward('main', base, remote), /uncommitted/i);
+  assert.equal(checked('rev-parse', 'HEAD'), base);
 });

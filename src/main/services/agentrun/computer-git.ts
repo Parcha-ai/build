@@ -4,6 +4,8 @@ import { ComputerError, type ComputerClient } from './computer-client';
 const PREVIEW_LIMIT = 128 * 1024;
 const invalidOutput = () => new Error('Invalid Git output from the sandbox.');
 const missingCheckout = () => new Error('This sandbox has no Git checkout in /workspace/repo.');
+const fullCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const pullOptions = ['--no-replace-objects', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'submodule.recurse=false'];
 
 function pathsFor(paths: string[]) {
   if (!Array.isArray(paths) || !paths.length || paths.some(path =>
@@ -82,6 +84,37 @@ export class ComputerGit {
 
   async getStatus() {
     return parseStatus((await this.run(['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'])).stdout);
+  }
+
+  async assertCleanHead(branch: string, commit: string): Promise<void> {
+    if (typeof commit !== 'string' || !fullCommit.test(commit)) throw new Error('Invalid commit hash.');
+    // Compare branch, object ID and changes from the same status snapshot.
+    const { stdout } = await this.run([...pullOptions, 'status', '--porcelain=v2', '--branch', '-z',
+      '--untracked-files=all', '--ignore-submodules=none']);
+    const status = parseStatus(stdout);
+    if (!status.current || status.current !== branch || !records(stdout).includes('# branch.oid ' + commit)) {
+      throw new Error('The checkout changed. Review its branch and commit again.');
+    }
+    if (status.files.length) throw new Error('The checkout has uncommitted changes. Commit or move them before pulling.');
+  }
+
+  async fastForward(branch: string, commit: string, remoteCommit: string): Promise<void> {
+    if (typeof remoteCommit !== 'string' || !fullCommit.test(remoteCommit)) throw new Error('Invalid remote commit hash.');
+    await this.assertCleanHead(branch, commit);
+    if (commit === remoteCommit) return;
+    const ancestor = async (from: string, to: string) =>
+      (await this.run([...pullOptions, 'merge-base', '--is-ancestor', from, to], { allow: 1 })).exitCode === 0;
+    if (!await ancestor(commit, remoteCommit)) {
+      if (await ancestor(remoteCommit, commit)) return; // The sandbox is already ahead.
+      const shallow = await this.run([...pullOptions, 'rev-parse', '--is-shallow-repository']);
+      if (shallow.stdout.trim() === 'true') throw new Error('Cannot verify a fast-forward with shallow history. More history is needed.');
+      throw new Error('The branches have diverged. Resolve the differences before pulling.');
+    }
+    // The agent can edit or switch branches while the network calls are in flight.
+    // Pin the fetched object instead of resolving a mutable remote ref.
+    await this.assertCleanHead(branch, commit);
+    await this.run([...pullOptions, 'merge', '--ff-only', '--no-squash', '--no-autostash',
+      '--no-overwrite-ignore', '--quiet', '--', remoteCommit]);
   }
 
   async getLog(limit = 50): Promise<Commit[]> {
@@ -184,7 +217,7 @@ export class ComputerGit {
     const paths = file ? pathsFor(file.originalPath ? [file.path, file.originalPath] : [file.path]) : [];
     const commands: string[][] = [];
     if (hash !== undefined) {
-      if (typeof hash !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash)) throw new Error('Invalid commit hash.');
+      if (typeof hash !== 'string' || !fullCommit.test(hash)) throw new Error('Invalid commit hash.');
       commands.push(['show', '--format=', '--root', ...flags, hash, '--', ...paths]);
     } else if (file?.untracked) {
       // --no-index reads the filesystem directly. Verify a path from the

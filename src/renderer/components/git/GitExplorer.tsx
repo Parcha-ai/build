@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { Session, Commit, Branch, FileChange, GitIdentity } from '../../../shared/types';
 import { gitCapabilities } from '../../../shared/utils/session-backend';
+import { OwnerGitControls } from './OwnerGitControls';
 
 interface GitExplorerProps {
   session: Session;
@@ -164,7 +165,9 @@ function GitExplorerContent({ session }: GitExplorerProps) {
           </button>
         </div>
       </div>
-      {!can.sync && (
+      {can.ownerSync ? (
+        <OwnerGitControls sessionId={id} queryKey={key} busy={busy} setBusy={setBusy} refresh={refresh} />
+      ) : !can.sync && (
         <p className="px-3 py-2 text-xs text-fg-4 border-b border-line">
           {sandbox ? 'Pull and push are unavailable. This run has no protected GitHub credential.'
             : 'Only the current branch is available over SSH.'}

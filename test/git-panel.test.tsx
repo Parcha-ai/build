@@ -80,3 +80,57 @@ test('Git palette commands follow the selected workspace and its capabilities', 
   assert.deepEqual(ids(local, remote.id), []);
   assert.deepEqual(ids(local, null), []);
 });
+
+const reviewed = { repo: 'sample/project', branch: 'release/one', commit: 'a'.repeat(40) };
+
+test('owner actions require verified access for this run and block uncertain pushes', async () => {
+  const { default: GitExplorer } = await import('../src/renderer/components/git/GitExplorer');
+  const render = (enabled: boolean, pending?: typeof reviewed, runId = 'run') => {
+    const client = new QueryClient();
+    client.setQueryData(['git', remote.id, runId, 'owner-access'], { kind: 'access', enabled, pending });
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}><GitExplorer session={remote} /></QueryClientProvider>
+    );
+  };
+  for (const html of [render(false), render(true, undefined, 'another-run')]) {
+    assert.match(html, /Pull and push are unavailable/);
+    assert.doesNotMatch(html, /title="(Pull|Push)"/);
+  }
+  const ready = render(true);
+  assert.match(ready, /title="Push"/);
+  assert.match(ready, /title="Pull"/);
+  assert.doesNotMatch(ready, /Pull and push are unavailable/);
+  const uncertain = render(true, reviewed);
+  assert.match(uncertain, /Check remote/);
+  assert.match(uncertain, /release\/one/);
+  assert.match(uncertain, new RegExp(reviewed.commit));
+  assert.doesNotMatch(uncertain, /title="Push"|Confirm push/);
+});
+
+test('push review requires another explicit action for a default branch and expires on 412', async () => {
+  const { ownerGitTransition, PushReview } = await import('../src/renderer/components/git/OwnerGitControls');
+  const review = ownerGitTransition({ kind: 'review' }, { kind: 'review', review: reviewed });
+  assert.deepEqual(review.review, reviewed);
+  const prompt = (confirmDefault = false) => renderToStaticMarkup(
+    <PushReview review={reviewed} confirmDefault={confirmDefault} onConfirm={() => assert.fail('render cannot push')}
+      onCancel={() => assert.fail('render cannot cancel')} />
+  );
+  assert.match(prompt(), /sample\/project/);
+  assert.match(prompt(), /release\/one/);
+  assert.match(prompt(), new RegExp(reviewed.commit));
+  assert.match(prompt(), /Confirm push/);
+  const push = { kind: 'push' as const, review: reviewed };
+  const refused = ownerGitTransition(push, { kind: 'error', code: 'git_default_branch', message: 'Default branch' });
+  assert.deepEqual(refused.review, reviewed);
+  assert.equal(refused.confirmDefault, true);
+  assert.match(prompt(refused.confirmDefault), /Push to default branch/);
+  for (const code of ['precondition_failed', 'git_protected_branch', 'git_non_fast_forward', 'forbidden']) {
+    const result = ownerGitTransition({ ...push, confirmDefault: true }, { kind: 'error', code, message: 'Review again' });
+    assert.equal(result.review, undefined);
+    assert.equal(result.confirmDefault, undefined);
+    assert.equal(result.message, 'Review again');
+  }
+  const unknown = ownerGitTransition(push, { kind: 'error', code: 'git_push_unknown', message: 'Unknown', pending: reviewed });
+  assert.deepEqual(unknown.pending, reviewed);
+  assert.equal(unknown.review, undefined);
+});

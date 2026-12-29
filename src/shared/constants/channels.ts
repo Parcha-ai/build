@@ -74,6 +74,7 @@ export const IPC_CHANNELS = {
   GIT_CHECKOUT: 'git:checkout',
   GIT_DIFF: 'git:diff',
   GIT_COMMIT: 'git:commit',
+  GIT_OWNER: 'git:owner',
   GIT_PUSH: 'git:push',
   GIT_PULL: 'git:pull',
   GIT_CLONE: 'git:clone',
