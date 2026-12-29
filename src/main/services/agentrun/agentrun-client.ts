@@ -8,7 +8,9 @@
  *   This is the only credential that may answer approvals.
  * - `bearer`: an `ar_key_…` API key, for everything but approvals and live views.
  */
+import { createHash } from 'node:crypto';
 import { readHarness } from './agentrun-harness';
+import { isAgentRunToolOrigin } from '../../../shared/utils/agentrun-chat';
 import type { AgentRunCapabilitiesSummary } from '../../../shared/types/agentrun';
 
 export type AgentRunCredential = { kind: 'session'; cookie: string } | { kind: 'bearer'; token: string };
@@ -162,6 +164,13 @@ export function normalizeServerUrl(input: string): string {
   return `${url.protocol}//${url.host}${path}`;
 }
 
+export function clientToolHarnesses(raw: Record<string, unknown>): string[] | undefined {
+  const tools = (raw.features as { client_tools?: { version?: number; harnesses?: unknown } })?.client_tools;
+  if (tools?.version === 1 && Array.isArray(tools.harnesses) && tools.harnesses.every(h => typeof h === 'string')) {
+    return tools.harnesses;
+  }
+}
+
 function summarizeCapabilities(raw: Record<string, unknown>): AgentRunCapabilitiesSummary {
   const features = raw.features as {
     timeline?: { sse?: boolean };
@@ -178,6 +187,7 @@ function summarizeCapabilities(raw: Record<string, unknown>): AgentRunCapabiliti
   const defaultPlace = (places.default_place || {}) as Record<string, unknown>;
   return {
     contract: String(raw.contract || ''),
+    clientToolHarnesses: clientToolHarnesses(raw),
     ownerModel: features?.messages?.owner_model === true,
     ownerModelDirect: features?.messages?.owner_model_direct === true,
     timelineSse: features?.timeline?.sse === true,
@@ -240,6 +250,13 @@ export class AgentRunClient {
 
   get ownerSession(): boolean { return this.credential?.kind === 'session' && !!this.credential.cookie; }
 
+  /** Stable across a restart, never expose the owner cookie to the journal. */
+  get toolOwner(): string | undefined {
+    if (this.credential?.kind === 'session' && this.credential.cookie && isAgentRunToolOrigin(this.baseUrl)) {
+      return createHash('sha256').update(this.credential.cookie).digest('hex');
+    }
+  }
+
   private origin(): string {
     return new URL(this.baseUrl).origin;
   }
@@ -254,13 +271,14 @@ export class AgentRunClient {
     return headers;
   }
 
-  async request<T>(method: string, path: string, body?: unknown, options?: { signal?: AbortSignal; timeoutMs?: number; idempotencyKey?: string; query?: Record<string, string | number | undefined> }): Promise<T> {
+  async request<T>(method: string, path: string, body?: unknown, options?: { installation?: string; signal?: AbortSignal; timeoutMs?: number; idempotencyKey?: string; query?: Record<string, string | number | undefined> }): Promise<T> {
     const url = new URL(`${this.baseUrl}/v2${path}`);
     for (const [key, value] of Object.entries(options?.query || {})) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
     const extra: Record<string, string> = {};
     if (body !== undefined) extra['content-type'] = body instanceof Uint8Array ? 'application/octet-stream' : 'application/json';
+    if (options?.installation) extra['AgentRun-Installation'] = options.installation;
     if (options?.idempotencyKey) extra['idempotency-key'] = options.idempotencyKey;
     const timeout = AbortSignal.timeout(options?.timeoutMs ?? 30_000);
     const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;

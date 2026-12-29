@@ -4937,6 +4937,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
     // Subscribe before asking main to publish its saved snapshot. A chat
     // remains open across tab switches, including while another tab has focus.
+    const unsubToolClick = window.electronAPI.claude.onAgentRunSelectChat(id => {
+      if (agentRunTarget(get(), id)?.config?.clientTools?.length && get().activeSessionId !== id) {
+        get().setActiveSession(id);
+      }
+    });
     const unsubAgentRun = window.electronAPI.claude.onAgentRunSnapshot((snapshot) => {
       const { sessionId, messages, running, runId, effort, notice, error, failedText, permission, canSteer, messageFiles, modelOptions, heldModelSend } = snapshot;
       const config = agentRunTarget(get(), sessionId)?.config;
@@ -4973,10 +4978,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           session.id === s.activeSessionId || (session.status === 'running' && !isSessionArchived(session))
         ))
         .map((session) => session.id).sort();
-      const key = ids.join(',');
+      const activeToolChat = s.sessions.find(session =>
+        session.id === s.activeSessionId && session.agentrunConfig?.clientTools?.length)?.id;
+      const key = ids.length ? JSON.stringify([ids, activeToolChat]) : '';
       if (watched === key) return;
       watched = key;
-      void window.electronAPI.claude.watchAgentRunChats(ids).catch((error) => {
+      void window.electronAPI.claude.watchAgentRunChats(ids, activeToolChat).catch((error) => {
         if (watched !== key) return;
         watched = '';
         for (const id of ids) set(agentRunError(id, error));
@@ -4987,6 +4994,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
     return () => {
       unsubWatch();
+      unsubToolClick();
       unsubAgentRun();
       if (watched) void window.electronAPI.claude.watchAgentRunChats([]).catch(() => undefined);
       unsubChunk();

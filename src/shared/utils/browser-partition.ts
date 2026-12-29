@@ -30,3 +30,10 @@ export const SHARED_BROWSER_PARTITION = 'persist:browser';
 export function getBrowserPartitionName(_partitionId?: string): string {
   return SHARED_BROWSER_PARTITION;
 }
+
+/** A snapshot-enabled chat must never inherit the user's normal browser logins. */
+export function previewPartition(session: Pick<Session, 'id' | 'agentrunConfig'>, partitionId?: string): string {
+  return session.agentrunConfig?.clientTools?.includes('preview_snapshot')
+    ? `agentrun-preview-${session.id}`
+    : getBrowserPartitionName(partitionId || session.id);
+}

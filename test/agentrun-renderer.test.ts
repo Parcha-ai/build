@@ -138,7 +138,7 @@ test('AgentRun uses one timeline, admits steers immediately, and only stops expl
     assert.deepEqual(draft, { text, files });
     assert.match(state().agentRunStatus.a.localError ?? '', reason);
   }
-  assert.deepEqual(sent, []);
+  assert.equal(sent.length, 0);
   const command = '/remote-skill @example';
   await state().sendMessage('a', command, files);
   assert.deepEqual(sent[0].slice(0, 6), ['a', command, files, 'default', 'medium', 'remote']);
@@ -247,7 +247,15 @@ test('AgentRun uses one timeline, admits steers immediately, and only stops expl
   publish({ ...snapshot, effort: undefined, modelOptions: { ...options, currentModel: choice.model, currentEffort: undefined } });
   assert.equal(state().sessions[0].agentrunConfig?.model, choice.model);
   assert.equal(state().sessions[0].agentrunConfig?.effort, undefined);
-  store.setState({ sessions: [b] });
+  const select = events.get('onAgentRunSelectChat');
+  assert(select);
+  const focus = t.mock.fn();
+  assert(b.agentrunConfig);
+  const withTools = { ...b, agentrunConfig: { ...b.agentrunConfig, clientTools: ['captain_status' as const] } };
+  store.setState({ sessions: [withTools], setActiveSession: focus, activeSessionId: 'a' });
+  select('missing');
+  select('b');
+  assert.deepEqual(focus.mock.calls.map(c => c.arguments), [['b']]);
   unsubscribe();
   assert.deepEqual(watched, [['a', 'b'], ['b'], []]);
   assert.deepEqual(stopped, ['a'], 'teardown only disconnects');

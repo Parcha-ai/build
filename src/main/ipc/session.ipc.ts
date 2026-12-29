@@ -65,7 +65,7 @@ export function registerSessionHandlers(ipcMain: IpcMain): void {
     browserService.cleanupSession(sessionId);
     const agentRun = agentRunService.config(sessionId);
     await sessionService.deleteSession(sessionId);
-    if (agentRun) agentRunService.remove(sessionId);
+    if (agentRun) await agentRunService.remove(sessionId);
   });
 
   ipcMain.handle(IPC_CHANNELS.SESSION_LIST, async () => {

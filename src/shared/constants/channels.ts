@@ -79,6 +79,7 @@ export const IPC_CHANNELS = {
   // Claude channels
   AGENTRUN_WATCH_CHATS: 'agentrun:watch-chats',
   AGENTRUN_SNAPSHOT: 'agentrun:snapshot',
+  AGENTRUN_SELECT_CHAT: 'agentrun:select-chat',
   AGENTRUN_STOP: 'agentrun:stop',
   CLAUDE_SEND_MESSAGE: 'claude:send-message',
   CLAUDE_NOTE_HARNESS_SWITCH: 'claude:note-harness-switch',

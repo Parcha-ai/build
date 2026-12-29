@@ -1,5 +1,5 @@
 import { formatAnnotationContext } from '../../../shared/utils/browser-annotations';
-import { getBrowserPartitionId, getBrowserPartitionName } from '../../../shared/utils/browser-partition';
+import { getBrowserPartitionId, previewPartition } from '../../../shared/utils/browser-partition';
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import {
   ArrowLeft,
@@ -122,7 +122,7 @@ export default function BrowserPreview({
   const containerRef = useRef<HTMLDivElement>(null);
   const registeredWebContentsIdRef = useRef<number | null>(null);
   const isVisibleRef = useRef(isVisible);
-  const partitionName = getBrowserPartitionName(partitionId || session.id);
+  const partitionName = previewPartition(session, partitionId);
   const updateSession = useSessionStore((s) => s.updateSession);
 
   useEffect(() => {

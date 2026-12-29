@@ -1,3 +1,4 @@
+import { ClientTools, matchesTools, validateTools, type ToolHost } from './client-tools';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
@@ -9,6 +10,8 @@ import { applyPage, timelineMessages, type Timeline } from './agentrun-timeline'
 import { RunStorage, type RunJournal, type PendingSend } from './run-storage';
 
 interface RunEvents {
+  project?: () => string | undefined;
+  toolHost?: (run: string) => ToolHost;
   /** Recheck before replaying an unacknowledged first send, including across restarts. */
   currentCredential?: () => boolean;
   beforeCreate?: () => Promise<void>;
@@ -59,6 +62,33 @@ async function fileBytes(file: Attachment, signal: AbortSignal) {
 /** Owns the one follower and the durable HTTP sends for a chat. Neither depends on a turn lock. */
 export class RunSession {
   private journal: RunJournal;
+  private tools?: ClientTools;
+  private toolsStopped = false;
+
+  private startTools(newTurn = false): void {
+    if (newTurn) this.toolsStopped = false;
+    if (this.toolsStopped) return;
+    const run = this.journal.runId;
+    if (!run || !this.config.clientTools || !this.events.toolHost || this.tools || !this.isOwner()) return;
+    const record = this.storage.readTools();
+    if (!record || record.revoked || this.journal.toolInstallation !== record.binding.grant.installation_id
+      || !this.capabilities?.clientToolHarnesses?.includes(this.config.harness)
+      || !matchesTools(record.binding, this.client, this.sessionId, this.events.project?.(), this.config)) return;
+    this.tools = new ClientTools(this.client, this.storage, record, run, this.events.toolHost(run));
+    const worker = this.tools;
+    void worker.start().then(() => {
+      if (this.tools === worker && worker.leaseLost && this.connection && this.credentialCurrent) {
+        this.tools = undefined;
+        this.startTools();
+      }
+    });
+  }
+
+  private stopTools(): void {
+    this.tools?.close();
+    this.tools = undefined;
+  }
+
   private timeline?: Timeline;
   private connection?: AbortController;
   private follower?: AbortController;
@@ -100,6 +130,7 @@ export class RunSession {
     if (saved && saved.runId === this.journal.runId) this.timeline = saved;
   }
 
+  get taskStatus() { return this.timeline?.status; }
   get messages() { return timelineMessages(this.timeline); }
   get permission() { return this.approval; }
   get waitingForReply() { return this.timeline?.state === 'waiting' && !this.approval; }
@@ -163,6 +194,7 @@ export class RunSession {
 
   /** Detach on sleep, tab close or quit. No remote mutation belongs here. */
   close(): void {
+    this.stopTools();
     this.acknowledgement?.reject(new Error('AgentRun disconnected. Check the timeline before resending.'));
     this.acknowledgement = undefined;
     this.connection?.abort();
@@ -337,8 +369,16 @@ export class RunSession {
     return fileIds;
   }
 
-  private async create(send: PendingSend, fileIds: string[], signal: AbortSignal): Promise<string> {
+  private async create(send: PendingSend, fileIds: string[], signal: AbortSignal) {
+    const record = this.storage.readTools();
+    if (record || this.config.clientTools) {
+      if (!record || record.revoked || !matchesTools(record.binding, this.client, this.sessionId, this.events.project?.(), this.config)) {
+        throw new Error('Build tool access changed. Review the owner and project in New Chat.');
+      }
+      validateTools(record.binding.grant.tools, this.client, this.capabilities?.clientToolHarnesses, this.config.harness);
+    }
     const body = {
+      ...(record ? { client_tools: record.binding.grant } : {}),
       input: { content: send.text }, labels: { source: 'build-desktop' },
       ...(this.config.repo ? { repo: this.config.repo } : {}),
       ...(send.effort ? { effort: send.effort } : {}),
@@ -347,9 +387,13 @@ export class RunSession {
     const run = await this.retry(async () => {
       await this.events.beforeCreate?.();
       signal.throwIfAborted();
+      if (record && (!this.isOwner() || this.storage.readTools()?.revoked
+          || !matchesTools(record.binding, this.client, this.sessionId, this.events.project?.(), this.config))) {
+        throw new Error('Build tool access changed before the run started.');
+      }
       return this.client.createRun(this.config.agentId, body, send.key, signal);
     }, signal);
-    return run.run_id;
+    return { runId: run.run_id, installation: record?.binding.grant.installation_id };
   }
 
   private async deliver(signal: AbortSignal): Promise<void> {
@@ -359,6 +403,7 @@ export class RunSession {
       const existing = this.journal.runId;
       let runId: string;
       let receipt: string | undefined;
+      let installation: string | undefined;
       try {
         if (send.selector && (!existing || !this.isOwner())) throw new Error('Sign in as the owner to change this chat’s model.');
         // Once attempted, replay exactly the original body even if a runner change has disabled files.
@@ -379,7 +424,7 @@ export class RunSession {
             : modes[reply.mode];
           runId = existing;
         } else {
-          runId = await this.create(send, fileIds, signal);
+          ({ runId, installation } = await this.create(send, fileIds, signal));
           signal.throwIfAborted();
           this.notice = undefined;
         }
@@ -416,6 +461,7 @@ export class RunSession {
         continue;
       }
       this.update({
+        ...(installation ? { toolInstallation: installation } : {}),
         runId, effort: existing ? this.journal.effort : send.effort,
         receipts: receipt ? [...(this.journal.receipts ?? []), { id: receipt, text: send.text }] : [],
         accepted: [...this.journal.accepted, send.key], pending: this.journal.pending.slice(1),
@@ -429,6 +475,7 @@ export class RunSession {
       }
       this.starting = true;
       this.publish();
+      if (!this.stopWhenCreated) this.startTools(true);
       // An older poll may still be returning the previous turn's final page.
       this.follow();
       if (this.stopWhenCreated) {
@@ -445,6 +492,8 @@ export class RunSession {
   }
 
   async stop(): Promise<void> {
+    this.toolsStopped = true;
+    this.stopTools();
     const runId = this.journal.runId;
     if (!runId) {
       this.stopWhenCreated = this.journal.pending.length > 0;
@@ -518,6 +567,8 @@ export class RunSession {
       this.timeline = next;
     }
     if (page.has_more) return false;
+    if (next.final || page.status === 'paused' || page.state === 'idle' || page.state === 'stopped') this.stopTools();
+    else if (!this.loadingHistory) this.startTools();
     this.starting = false;
     if (this.notice === 'Reconnecting to AgentRun…' || this.notice?.startsWith('AgentRun paused')) this.notice = undefined;
     if (page.status !== 'input_required' || page.state !== 'waiting') this.approval = undefined;
