@@ -101,6 +101,9 @@ export default function MessageList({
   const isAgentRun = useSessionStore((state) => Boolean(
     state.sessions.find((session) => session.id === effectiveSessionId)?.agentrunConfig,
   ));
+  const awaitingApproval = useSessionStore((state) => Boolean(
+    isAgentRun && effectiveSessionId && state.pendingPermission[effectiveSessionId],
+  ));
   const htmlRenderMode = useSessionStore(useCallback((state) => {
     if (!effectiveSessionId) return 'md';
     return state.htmlRenderMode[effectiveSessionId]
@@ -230,7 +233,8 @@ export default function MessageList({
   }, [rewindAndFork]);
 
   // Empty state render - now safe to return early after all hooks are called
-  if (messages.length === 0 && !hasStreamingContent) {
+  // Some runners publish no text until the final answer, even after many reads.
+  if (messages.length === 0 && !hasStreamingContent && !(isAgentRun && isStreaming)) {
     // Loading transcript — show spinner instead of empty state
     if (isLoadingMessages) {
       return (
@@ -510,6 +514,14 @@ export default function MessageList({
       {/* Loading indicator - only show when streaming but no content yet */}
       {thinkingSlot}
       {isStreaming && !hasStreamingContent && !thinkingSlot && (() => {
+        if (isAgentRun) {
+          return awaitingApproval ? null : (
+            <div role="status" className="live-thinking-cluster flex items-center gap-2.5 text-[13px] text-fg-2">
+              <Loader2 size={14} aria-hidden="true" className="animate-spin text-accent" />
+              AgentRun is working…
+            </div>
+          );
+        }
         const gstackMode = activeSessionId ? useSessionStore.getState().gstackMode[activeSessionId] : null;
         const modeMeta = gstackMode ? GSTACK_MODE_META[gstackMode] : null;
 

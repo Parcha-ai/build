@@ -3,7 +3,39 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ChatMessage, Session } from '../src/shared/types';
 import type { AgentRunSnapshot } from '../src/shared/types/agentrun';
-import { admitAgentRunDraft, agentRunInput, agentRunPlaceholder, showComposerAction } from '../src/renderer/utils/session-input';
+import { admitAgentRunDraft, agentRunInput, agentRunPlaceholder, composerGStack, showComposerAction } from '../src/renderer/utils/session-input';
+
+test('unscoped GStack IPC stops when a composer switches to AgentRun', async (t) => {
+  const gstack = {
+    isInstalled: t.mock.fn(async () => true),
+    getModes: t.mock.fn(async () => ['local skill']),
+    install: t.mock.fn(async () => ({ success: true })),
+  };
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { electronAPI: { gstack } } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'window', original);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+
+  let mounted: Session | undefined = { id: 'local', worktreePath: '/local' } as Session;
+  const native = composerGStack(mounted.id, () => mounted);
+  assert.deepEqual(await native.getModes(), ['local skill']);
+  const pending = native.isInstalled().then(installed => installed && native.getModes());
+  mounted = { id: 'remote', agentrunConfig: { serverId: 's' } } as Session;
+  assert.deepEqual(await pending, [], 'a late installation check must not read modes');
+  const remote = composerGStack(mounted.id, () => mounted);
+  assert.equal(await remote.isInstalled(), false);
+  assert.deepEqual(await remote.getModes(), []);
+  assert.equal((await remote.install()).success, false);
+  mounted = { id: 'remote', machineId: 'agentrun:missing' } as Session;
+  assert.deepEqual(await remote.getModes(), []);
+  mounted = undefined;
+  assert.deepEqual(await native.getModes(), []);
+  assert.equal(gstack.isInstalled.mock.callCount(), 1);
+  assert.equal(gstack.getModes.mock.callCount(), 1);
+  assert.equal(gstack.install.mock.callCount(), 0);
+});
 
 test('AgentRun uses one timeline, admits steers immediately, and only stops explicitly', async (t) => {
   const watched: string[][] = [];

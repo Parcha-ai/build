@@ -1,0 +1,18 @@
+{
+  "reset": [
+    0,
+    5
+  ],
+  "drop": [],
+  "live": [],
+  "liveToFinal": [],
+  "changedKinds": [],
+  "interrupted": [],
+  "userMessages": [
+    1,
+    5
+  ],
+  "staleCursorPage": 5,
+  "actions": [],
+  "pageCount": 6
+}

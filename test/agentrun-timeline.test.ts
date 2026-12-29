@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { RunStorage } from '../src/main/services/agentrun/run-storage';
 import { applyPage, timelineMessages } from '../src/main/services/agentrun/agentrun-timeline';
 import type { AgentRunTimelinePage, AgentRunTimelineRow } from '../src/main/services/agentrun/agentrun-client';
 import { normalizeServerUrl, sessionCookieFrom } from '../src/main/services/agentrun/agentrun-client';
@@ -55,13 +57,31 @@ test('server address and cookie normalization', () => {
   assert.equal(sessionCookieFrom(['other=1']), null);
 });
 
-// The server team records scrubbed pages and a sidecar containing the stale-cursor reset index.
-const fixtures = process.env.AGENTRUN_TIMELINES ?? path.join(__dirname, 'fixtures', 'agentrun');
-for (const name of existsSync(fixtures) ? readdirSync(fixtures).filter(f => f.endsWith('.index.json')) : []) {
-  test('recorded timeline replay: ' + name, () => {
-    const index = JSON.parse(readFileSync(path.join(fixtures, name), 'utf8'));
-    const pages: AgentRunTimelinePage[] = JSON.parse(readFileSync(path.join(fixtures, name.replace('.index.json', '.json')), 'utf8'));
+// Require the four checked-in recordings even when replaying additional captures.
+const fixtures = path.join(__dirname, 'fixtures', 'agentrun');
+const expected: Record<string, string[]> = {
+  'cancel-drop': ['user'],
+  'steer-stop': ['user', 'user', 'assistant'],
+  'stop-follow-up': ['user', 'tool', 'system', 'user', 'assistant'],
+  'stream-final-only': ['user', 'assistant'],
+};
+const extra = process.env.AGENTRUN_TIMELINES;
+const recordings = Object.keys(expected).map(name => ({ dir: fixtures, name }));
+if (extra) {
+  for (const file of readdirSync(extra).filter(f => f.endsWith('.index.json'))) {
+    const name = file.slice(0, -'.index.json'.length);
+    if (!(name in expected)) recordings.push({ dir: extra, name });
+  }
+}
+for (const { dir, name } of recordings) {
+  test('recorded timeline replay: ' + name, async t => {
+    const index = JSON.parse(readFileSync(path.join(dir, name + '.index.json'), 'utf8'));
+    const pages: AgentRunTimelinePage[] = JSON.parse(readFileSync(path.join(dir, name + '.json'), 'utf8'));
     assert.equal(pages.length, index.pageCount);
+    assert.equal(index.staleCursorPage, pages.length - 1);
+    const root = mkdtempSync(path.join(tmpdir(), 'agentrun-replay-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const signal = new AbortController().signal;
     let state;
     for (const [i, page] of pages.entries()) {
       const first = applyPage(state, page);
@@ -73,7 +93,18 @@ for (const name of existsSync(fixtures) ? readdirSync(fixtures).filter(f => f.en
       const messages = timelineMessages(first);
       assert.equal(new Set(messages.map(m => m.id)).size, messages.length);
       for (const id of page.drop) assert(!first.rows.some(row => row.id === id));
-      state = first;
+      // Restart at every recorded read, including before the final drop and reset.
+      await new RunStorage(root, 'chat').saveTimeline(first, signal);
+      state = new RunStorage(root, 'chat').readTimeline();
+      assert.deepEqual(state, first);
+    }
+    if (dir === fixtures) {
+      assert.deepEqual(timelineMessages(state).map(m => m.toolCalls?.length ? 'tool' : m.role), expected[name]);
+      for (const action of index.actions) {
+        if (action.messagePage !== undefined) {
+          assert(pages[action.messagePage].rows.some(row => row.kind === 'user_message'), action.action);
+        }
+      }
     }
   });
 }

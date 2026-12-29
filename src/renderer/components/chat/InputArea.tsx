@@ -5,7 +5,7 @@ import NewChatSettingsRow from './NewChatSettingsRow';
 import { isCaptainSession } from '../../../shared/utils/captain';
 import { annotationChipLabel, annotationOf } from '../../../shared/utils/browser-annotations';
 import { useChatDraftStore } from '../../stores/chat-draft.store';
-import { admitAgentRunDraft, agentRunInput, agentRunPlaceholder, showComposerAction } from '../../utils/session-input';
+import { admitAgentRunDraft, agentRunInput, agentRunPlaceholder, composerGStack, showComposerAction } from '../../utils/session-input';
 import { useSessionStore, type PermissionMode, type ThinkingMode, type EffortLevel, migrateThinkingMode, normalizePermissionModeForModel, getSupportedPermissionModes, supportsEffortLevel } from '../../stores/session.store';
 import { getKnownModelPricing } from '../../../shared/config/model-pricing';
 import { useUIStore } from '../../stores/ui.store';
@@ -200,8 +200,21 @@ const extensionScanCache = new Map<string, {
   promise: Promise<ExtensionScanResult>;
 }>();
 
+// Command Center can mount multiple composers. Track this one, not the globally active tab.
+function useComposerGStack(sessionId: string) {
+  const mountedId = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    mountedId.current = sessionId;
+    return () => { mountedId.current = null; };
+  }, [sessionId]);
+  return useMemo(() => composerGStack(sessionId, () =>
+    useSessionStore.getState().sessions.find((s) => s.id === mountedId.current)
+  ), [sessionId]);
+}
+
 // GStack skill launcher — discovers real gstack skills from disk and invokes them via /command messages
 function GStackLauncher({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
+  const gstack = useComposerGStack(sessionId);
   const menuRef = useRef<HTMLDivElement>(null);
   const [skills, setSkills] = useState<Array<{ id: string; name: string; shortName: string; description: string; color: string; category: string }>>([]);
   const [isInstalled, setIsInstalled] = useState(true);
@@ -209,17 +222,17 @@ function GStackLauncher({ sessionId, onClose }: { sessionId: string; onClose: ()
   const sendMessage = useSessionStore((s) => s.sendMessage);
 
   useEffect(() => {
-    window.electronAPI.gstack.isInstalled().then(installed => {
+    gstack.isInstalled().then(installed => {
       setIsInstalled(installed);
       if (installed) {
-        window.electronAPI.gstack.getModes().then(setSkills).catch((error) => {
+        gstack.getModes().then(setSkills).catch((error) => {
           console.warn('[GStackLauncher] Failed to load modes:', error);
         });
       }
     }).catch((error) => {
       console.warn('[GStackLauncher] Failed to check installation:', error);
     });
-  }, []);
+  }, [gstack]);
 
   useEffect(() => {
     const handleMouseDown = (e: MouseEvent) => {
@@ -238,11 +251,11 @@ function GStackLauncher({ sessionId, onClose }: { sessionId: string; onClose: ()
 
   const handleInstall = async () => {
     setIsInstalling(true);
-    const result = await window.electronAPI.gstack.install();
+    const result = await gstack.install();
     setIsInstalling(false);
     if (result.success) {
       setIsInstalled(true);
-      const modes = await window.electronAPI.gstack.getModes();
+      const modes = await gstack.getModes();
       setSkills(modes);
     }
   };
@@ -536,6 +549,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   const chatSession = useSessionStore((s) => s.sessions.find((session) => session.id === sessionId));
   const { config: agentRun, error: unavailable } = agentRunInput(chatSession);
   const nativeComposer = Boolean(chatSession && !agentRun && !unavailable);
+  const gstack = useComposerGStack(sessionId);
   const agentRunStatus = useSessionStore((s) => s.agentRunStatus[sessionId]);
   const awaitingAgentRunApproval = useSessionStore((s) => Boolean(agentRun && s.pendingPermission[sessionId]));
   const agentRunError = agentRunStatus?.localError || agentRunStatus?.error;
@@ -1076,7 +1090,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
         settle(window.electronAPI.extensions.scanCommands({ sessionId, projectPath }), []),
         settle(window.electronAPI.extensions.scanSkills({ sessionId, projectPath }), []),
         settle(window.electronAPI.extensions.scanAgents({ sessionId, projectPath }), []),
-        settle(window.electronAPI.gstack.getModes(), []),
+        settle(gstack.getModes(), []),
       ]).then(([cmds, skls, agts, gstackModes]) => {
         // Never cache a partial result; the next open of the menu scans again.
         if (failed) extensionScanCache.delete(cacheKey);
@@ -1121,7 +1135,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     return () => {
       cancelled = true;
     };
-  }, [sessionId, sessionProjectPath, extensionReload, nativeComposer]);
+  }, [sessionId, sessionProjectPath, extensionReload, nativeComposer, gstack]);
 
   useEffect(() => {
     if (showCommands && extensionScanFailedRef.current) {
