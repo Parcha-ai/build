@@ -1,0 +1,30 @@
+{
+  "reset": [
+    0,
+    10
+  ],
+  "drop": [],
+  "live": [],
+  "liveToFinal": [],
+  "changedKinds": [],
+  "interrupted": [],
+  "userMessages": [
+    1,
+    8,
+    10,
+    10
+  ],
+  "staleCursorPage": 10,
+  "actions": [
+    {
+      "action": "stop",
+      "pagesReceived": 4
+    },
+    {
+      "action": "follow-up",
+      "pagesReceived": 5,
+      "messagePage": 8
+    }
+  ],
+  "pageCount": 11
+}
