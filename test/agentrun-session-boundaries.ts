@@ -6,6 +6,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import Module from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { agentRunChatConfig } from '../src/shared/utils/agentrun-chat';
+import { WORKSPACE_CHANNELS as W } from '../src/shared/types/workspace';
 import { IPC_CHANNELS as C } from '../src/shared/constants/channels';
 import type { Session } from '../src/shared/types';
 
@@ -19,6 +21,8 @@ const sessions = [
   remote, { ...remote, id: 'stale', worktreePath: root, repoPath: root },
   local, { ...local, id: 'ssh', sshConfig }, { ...local, id: 'docker', containerId: 'container' },
   { ...local, id: 'unknown', machineId: 'agentrun:missing' },
+  { ...local, id: 'backend', backend: 'agentrun' },
+  { ...local, id: 'null-config', agentrunConfig: null },
   { ...remote, id: 'mixed', sshConfig }, { ...local, id: 'empty', worktreePath: '', repoPath: '' },
 ];
 
@@ -36,6 +40,7 @@ beforeEach(() => {
   records.set('sessions.mismatch', local);
 });
 class CachedStore {
+  static setDiskReplacer() { /* No disk writes in this fixture. */ }
   get(key: string) { return records.get(key); }
   set(key: string, value: unknown) { calls.push('set:' + key); records.set(key, value); }
   delete(key: string) { calls.push('delete:' + key); records.delete(key); }
@@ -64,19 +69,38 @@ const mocks: Record<string, unknown> = {
     getSessionEnvVars: record('keys', [{ name: 'TEST', value: 'fake' }]),
   } },
   'ssh.service': { sshService: {
+    runRemoteCommand: record('ssh.git', 'remote\n__BUILD_BRANCHES__\nremote'),
+    createRemoteWorktree: record('ssh.worktree', { workingDirectory: '/wt', repositoryPath: '/repo', branch: 'remote' }),
+    setConnectionWorkdir: record('ssh.set-workdir'),
     writeRemoteFile: record('ssh.env'), connect: record('connect'),
     runPreSessionSetup: record('setup', { success: true }),
     teleportSession: record('copy', { success: false, error: 'fake copy stopped' }),
   } },
-  'session-factory': { sendSetupProgress: record('progress') },
+  'session-factory': {
+    sendSetupProgress: record('progress'), getPathHash: () => 'hash',
+    createLocalWorktreeCheckout: record('local.worktree', { worktreePath: root, branch: 'feature' }),
+  },
+  'simple-git': record('local.git', { raw: async () => 'main' }),
+  'agentrun-servers.service': { agentRunServersService: { list: () => [], subscribe: () => undefined } },
+  'agentrun.ipc': {}, 'ssh-config.service': {}, 'codex-projects.service': {},
+  'workspace-registry.service': { workspaceRegistry: { configure: () => undefined, syncAgentRunServers: () => undefined } },
+  'captain.service': { captainService: { configureCreator: () => undefined } },
+  'agent-bus.service': {}, 'build-hq.service': { buildHq: { start: async () => undefined } },
   'docker.service': { DockerService: class {} }, 'git.service': { GitService: class {} },
-  'transcript.service': { transcriptService: { cloneTranscript: record('clone', { copied: 1 }) } },
+  'transcript.service': { transcriptService: { loadMessages: record('history', []), cloneTranscript: record('clone', { copied: 1 }) } },
   'claude.ipc': { claudeService: { prepareFastStack: record('prepare') } },
   '@anthropic-ai/claude-agent-sdk': { forkSession: record('sdk.fork', { sessionId: nativeId }) },
   'session-activity.service': { sessionActivityEvents: new EventEmitter() },
-  'codex-threads.service': { codexThreadImportEvents: new EventEmitter() },
-  'machine-secrets.service': { stripPassphrase: (value: unknown) => value },
-  'browser.service': {}, 'session-title.service': {}, 'desktop-project-metadata': {},
+  'codex-threads.service': { configureCodexThreadImport: () => undefined, codexThreadImportEvents: new EventEmitter() },
+  'machine-secrets.service': {
+    migrateSessionPassphrases: () => undefined, machineSecrets: { getForConfig: record('ssh.key') },
+    stripPassphrase: (value: unknown) => value },
+  'browser.service': {}, 'session-title.service': {}, 'desktop-project-metadata': {
+    findDesktopProjectMetadata: async ({host}: {host: string}) => {
+      calls.push('metadata:' + host);
+      return { name: 'Desktop project' };
+    },
+  },
   'remote-session-discovery': {},
 };
 const loader = Module as typeof Module & { _load: (name: string, parent: NodeModule, main: boolean) => unknown };
@@ -93,8 +117,9 @@ after(() => {
   rmSync(root, { recursive: true, force: true });
 });
 const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>();
-const ipc = { handle: (key: string, fn: () => Promise<unknown>) => handlers.set(key, fn) } as unknown as Electron.IpcMain;
+const ipc = { on: () => undefined, handle: (key: string, fn: () => Promise<unknown>) => handlers.set(key, fn) } as unknown as Electron.IpcMain;
 async function register() {
+  const { registerWorkspaceHandlers } = await import('../src/main/ipc/workspace.ipc');
   const { registerCodexHandlers } = await import('../src/main/ipc/codex.ipc');
   const { registerSessionHandlers, sessionService } = await import('../src/main/ipc/session.ipc');
   const { registerSSHHandlers } = await import('../src/main/ipc/ssh.ipc');
@@ -106,6 +131,7 @@ async function register() {
   try {
     Object.assign(globalThis, { setTimeout: () => 0, setInterval: () => 0 });
     registerSessionHandlers(ipc);
+    registerWorkspaceHandlers(ipc);
   } finally { Object.assign(globalThis, timers); }
   return sessionService;
 }
@@ -227,4 +253,76 @@ test('reverse teleport cannot download a mixed AgentRun and SSH chat', async () 
   const result = await invoke(C.SSH_DOWNLOAD_SESSION, 'mixed', {}) as { success: boolean };
   assert.deepEqual(calls, []);
   assert.equal(result.success, false);
+});
+
+test('desktop metadata skips remote paths, mixed hosts and missing AgentRun configs', async () => {
+  const service = await ready;
+  const stored = Object.fromEntries(sessions.map(s => [s.id, records.get('sessions.' + s.id)]));
+  // Give each forbidden host its own path so lookup deduplication cannot hide a local probe.
+  for (const id of ['stale', 'unknown', 'backend', 'null-config']) {
+    (stored[id] as Session).worktreePath = '/server/' + id;
+  }
+  records.set('sessions', stored);
+  await service.refreshNativeProjectMetadata(true);
+  assert.deepEqual(calls.filter(c => c.startsWith('metadata:')).sort(), ['metadata:local', 'metadata:ssh.example']);
+  for (const id of ['remote', 'stale', 'mixed', 'unknown', 'backend', 'null-config']) {
+    assert.equal((records.get('sessions.' + id) as Session).nativeProjectName, undefined);
+  }
+  for (const id of ['local', 'ssh']) {
+    assert.equal((records.get('sessions.' + id) as Session).nativeProjectName, 'Desktop project');
+  }
+});
+
+test('a stale desktop metadata lookup cannot change an AgentRun chat', async () => {
+  await ready;
+  const { SessionService } = await import('../src/main/services/session.service');
+  const service = new SessionService();
+  records.set('sessions', { local });
+  const lookup = service.refreshNativeProjectMetadata(true);
+  const changed = { ...local, agentrunConfig: config };
+  records.set('sessions.local', changed);
+  await lookup;
+  assert.deepEqual(records.get('sessions.local'), changed);
+  assert.deepEqual(calls, ['metadata:local']);
+});
+
+for (const id of ['remote', 'stale', 'mixed', 'unknown', 'backend', 'null-config', 'mismatch']) {
+  test('branch and worktree requests never use a checkout for ' + id, async () => {
+    for (const channel of [W.CHAT_LIST_BRANCHES, W.CHAT_PREPARE_WORKTREE]) {
+      await assert.rejects(invoke(channel, id, 'main'), /AgentRun|machine|not found/i);
+      assert.deepEqual(calls, []);
+    }
+  });
+}
+for (const id of ['local', 'ssh']) {
+  test('branch and worktree requests keep the ' + id + ' checkout', async () => {
+    records.set('sdkSessionMappings.' + id, 'new');
+    const name = id === 'ssh' ? 'remote' : 'main';
+    assert.deepEqual(await invoke(W.CHAT_LIST_BRANCHES, id), { branches: [name], current: name });
+    const next = await invoke(W.CHAT_PREPARE_WORKTREE, id, name) as Session;
+    assert.equal(next.isWorktree, true);
+    assert.deepEqual(calls, id === 'ssh'
+      ? ['ssh.key', 'ssh.git', 'history', 'ssh.key', 'ssh.worktree', 'ssh.set-workdir', 'set:sessions.ssh']
+      : ['local.git', 'history', 'local.worktree', 'set:sessions.local']);
+  });
+}
+
+test('startup repairs only a stale local stamp on an unambiguous AgentRun chat', async () => {
+  await ready;
+  const { SessionService } = await import('../src/main/services/session.service');
+  const legacy = { ...remote, machineId: 'local', worktreePath: '/repo/.claudette-worktrees/wt' };
+  const mixed = { ...legacy, id: 'mixed', sshConfig };
+  const broken = { ...legacy, id: 'broken', agentrunConfig: { ...config, agentId: '' } };
+  const stored = { remote: legacy, mixed, broken };
+  records.set('sessions', stored);
+  for (const s of Object.values(stored)) records.set('sessions.' + s.id, s);
+  const service = new SessionService();
+  const restored = await service.getSession(legacy.id);
+  assert.deepEqual(restored, { ...legacy, machineId: 'agentrun:box' });
+  assert.deepEqual(agentRunChatConfig(restored), config);
+  assert.throws(() => agentRunChatConfig(records.get('sessions.mixed') as Session), /machine/);
+  assert.deepEqual(calls, ['set:sessions.remote']);
+  records.set('sessions', { ...stored, remote: restored });
+  new SessionService();
+  assert.deepEqual(calls, ['set:sessions.remote']);
 });

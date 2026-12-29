@@ -18,7 +18,7 @@ const hostFields = [
   'remoteNativeSessionId', 'remoteHarness', 'remoteAgentProvider',
 ];
 
-function hasAgentRunMarker(session: Partial<Session>): boolean {
+export function hasAgentRunMarker(session: Partial<Session>): boolean {
   return session.agentrunConfig !== undefined || session.machineId?.startsWith('agentrun:')
     || ('backend' in session && session.backend === 'agentrun');
 }

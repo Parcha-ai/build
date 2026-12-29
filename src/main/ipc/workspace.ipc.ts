@@ -4,6 +4,7 @@
 import { agentRunServersService } from '../services/agentrun/agentrun-servers.service';
 import { createAgentRunSession } from './agentrun.ipc';
 import { agentRunMachineId } from '../../shared/utils/agentrun-project';
+import { sessionBackend } from '../../shared/utils/session-backend';
 import { hasStartedSdkSession } from '../../shared/utils/sdk-session';
 import { BrowserWindow, dialog, shell, type IpcMain } from 'electron';
 import Store from 'electron-store';
@@ -434,8 +435,8 @@ const SAFE_BRANCH = /^[A-Za-z0-9._/@+-]+$/;
 function storedChat(sessionId: string): Session {
   if (typeof sessionId !== 'string' || !sessionId) throw new Error('sessionId is required');
   const session = sessionStore().get(`sessions.${sessionId}`) as Session | undefined;
-  if (!session) throw new Error('Chat not found');
-  if (session.agentrunConfig || session.machineId?.startsWith('agentrun:')) {
+  if (!session || session.id !== sessionId) throw new Error('Chat not found');
+  if (sessionBackend(session) === 'agentrun') {
     throw new Error('AgentRun chats do not support local or SSH branches and worktrees.');
   }
   return session;
@@ -535,8 +536,7 @@ async function prepareChatWorktree(sessionId: string, baseBranch?: string): Prom
     };
   }
   // Re-read: the chat may have been renamed while git ran.
-  const latest = sessionStore().get(`sessions.${sessionId}`) as Session | undefined;
-  if (!latest) throw new Error('Chat was deleted while its worktree was being created.');
+  const latest = storedChat(sessionId);
   const merged: Session = {
     ...latest,
     repoPath: next.repoPath,

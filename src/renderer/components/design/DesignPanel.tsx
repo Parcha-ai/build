@@ -1,6 +1,7 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { ExternalLink, RefreshCw, X, Loader2 } from 'lucide-react';
 import OpenDesignIcon from './OpenDesignIcon';
+import { useWorkspaceNotice } from '../../hooks/useWorkspaceNotice';
 import { useUIStore } from '../../stores/ui.store';
 
 interface DesignPanelProps {
@@ -18,16 +19,18 @@ interface DesignPanelProps {
 export default function DesignPanel({ sessionId, chromeless }: DesignPanelProps) {
   const toggleDesignPanel = useUIStore((s) => s.toggleDesignPanel);
   const showDesignPanel = useUIStore((s) => s.showDesignPanel);
-  const panel = useUIStore(
+  const notice = useWorkspaceNotice('files');
+  const cachedPanel = useUIStore(
     useCallback((s) => (sessionId ? s.sessionDesignPanels[sessionId] || null : null), [sessionId])
   );
+  const panel = notice ? null : cachedPanel;
   const webviewRef = useRef<Electron.WebviewTag>(null);
   const [isActivating, setIsActivating] = useState(false);
   const [activationError, setActivationError] = useState<string | null>(null);
 
   // Manual activation path (panel opened without the agent's DesignMode tool)
   const handleActivate = async () => {
-    if (!sessionId) return;
+    if (!sessionId || notice) return;
     setIsActivating(true);
     setActivationError(null);
     try {
@@ -91,7 +94,11 @@ export default function DesignPanel({ sessionId, chromeless }: DesignPanelProps)
       </div>
       )}
 
-      {panel ? (
+      {notice ? (
+        <p role="status" className="m-auto px-6 text-center text-[13px] text-fg-3">
+          Design Mode needs workspace files. {notice}
+        </p>
+      ) : panel ? (
         <div className="flex-1 relative">
           <webview
             ref={webviewRef}

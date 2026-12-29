@@ -119,3 +119,19 @@ test('folder and SSH operations reject AgentRun, even with a spoofed hostname', 
     await assert.rejects(registry.addProject({ machineId: id, repo: bad }), /owner\/name/);
   }
 });
+
+test('incomplete AgentRun markers cannot turn a nonempty server path into a local or SSH project', async () => {
+  const registry = fixture().open();
+  const sessions = [
+    { machineId: 'agentrun:missing' },
+    { backend: 'agentrun' },
+    { agentrunConfig: null },
+    { machineId: 'agentrun:missing', sshConfig: { host: 'stale.test', username: 'example' } },
+  ].map((marker, i) => ({
+    id: 'stale-' + i, worktreePath: '/srv/project', repoPath: '/srv/project', ...marker,
+  } as unknown as Session));
+  for (const session of sessions) assert.equal(registry.machineIdForSession(session), undefined);
+  const result = await registry.backfill({ ...input, sessions });
+  assert.deepEqual(result.machinesAdded, []);
+  assert.deepEqual(result.projectsAdded, []);
+});

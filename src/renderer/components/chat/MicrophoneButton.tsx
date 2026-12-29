@@ -10,6 +10,7 @@ import { useVoiceConversationSDK } from '../../hooks/useVoiceConversationSDK';
 import { useAudioStore } from '../../stores/audio.store';
 import { useSessionStore } from '../../stores/session.store';
 import { useUIStore } from '../../stores/ui.store';
+import { siblingWorkspace } from '../../utils/sibling-workspace';
 import { getSessionDisplayName } from '../../utils/session-display';
 import {
   APP_VOICE_SESSION_ID,
@@ -278,21 +279,11 @@ async function createFreshVoiceBuildTab(
   requestedName: string,
   attachments?: Attachment[],
 ): Promise<Session> {
-  // A fresh voice tab is created directly. Never leave the unrelated manual
-  // New Session setup form covering the tab that was just created.
+  const target = siblingWorkspace(useSessionStore.getState().sessions, sourceSessionId);
+  if (!target) throw new Error('This chat cannot start a sibling tab. Use New Chat to choose the machine and model.');
+  const { root: rootSession, workspace: workspaceSession } = target;
+  const rootId = rootSession.id;
   useUIStore.getState().closeNewSessionDialog();
-  const state = useSessionStore.getState();
-  const sourceSession = state.sessions.find((candidate) => candidate.id === sourceSessionId);
-  if (!sourceSession) throw new Error(`The active ${APP_NAME} session is no longer available.`);
-
-  let rootId = sourceSessionId;
-  let walk: Session | undefined = sourceSession;
-  while (walk?.parentSessionId) {
-    rootId = walk.parentSessionId;
-    walk = state.sessions.find((candidate) => candidate.id === rootId);
-  }
-  const rootSession = state.sessions.find((candidate) => candidate.id === rootId) || sourceSession;
-  const workspaceSession = rootSession.sshConfig ? rootSession : sourceSession;
   const tabName = requestedName.trim().slice(0, 80) || `${workspaceSession.name} (parallel)`;
 
   let newSession: Session;

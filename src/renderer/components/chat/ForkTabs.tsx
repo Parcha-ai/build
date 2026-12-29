@@ -2,6 +2,7 @@ import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import ReactDOM from 'react-dom';
 import { Plus, MoreHorizontal, GitFork, MessageSquare, NotebookTabs, Bot, ShieldCheck } from 'lucide-react';
 import { useSessionStore } from '../../stores/session.store';
+import { siblingWorkspace } from '../../utils/sibling-workspace';
 import { getSessionDisplayName } from '../../utils/session-display';
 import PullRequestStatusIcon from '../git/PullRequestStatusIcon';
 
@@ -237,7 +238,8 @@ export default function ForkTabs({ sessionId, variant = 'strip', isJobRoomOpen =
   // Overflow: closed forks + project sessions not already in the fork group
   const forkGroupIds = new Set(forkSiblings.map(f => f.id));
   const closedForks = forkSiblings.filter(f => overflowIds.has(f.id));
-  const projectOnlySessions = projectSessions.filter(s => !forkGroupIds.has(s.id));
+  const canAddSibling = !!siblingWorkspace(sessions, sessionId);
+  const projectOnlySessions = canAddSibling ? projectSessions.filter(s => !forkGroupIds.has(s.id)) : [];
   const hasOverflowItems = closedForks.length > 0 || projectOnlySessions.length > 0;
   const managerTab = forkSiblings.find(session => session.managedAgentRole === 'manager');
   const availableQ = sessions.find(session => (
@@ -416,10 +418,11 @@ export default function ForkTabs({ sessionId, variant = 'strip', isJobRoomOpen =
         {/* New tab — fresh session in the same directory, added as a sibling tab
             (same fork group, clean transcript). NOT a fork — Option+Enter forks with transcript. */}
         <button
+          disabled={!canAddSibling}
           onClick={async () => {
-            const currentSession = sessions.find(s => s.id === sessionId);
-            const rootSession = sessions.find(s => s.id === rootId);
-            const session = rootSession?.sshConfig ? rootSession : currentSession;
+            const target = siblingWorkspace(useSessionStore.getState().sessions, sessionId);
+            if (!target || target.root.id !== rootId) return;
+            const session = target.workspace;
             try {
               const root = forkSiblings.find(f => f.id === rootId);
               let newSession: any;
@@ -502,12 +505,12 @@ export default function ForkTabs({ sessionId, variant = 'strip', isJobRoomOpen =
             }
           }}
           className="flex items-center justify-center px-2 py-[3px] text-fg-4 hover:text-fg hover:bg-white/[0.04] transition-colors"
-          title="New tab — fresh session (Cmd+T)"
+          title={canAddSibling ? 'New tab — fresh session (Cmd+T)' : 'Use New Chat to start another chat on this machine.'}
         >
           <Plus size={12} />
         </button>
 
-        {!managerTab && availableQ && (
+        {canAddSibling && !managerTab && availableQ && (
           <button
             onClick={async () => {
               const root = sessions.find(session => session.id === rootId);
@@ -636,6 +639,8 @@ export default function ForkTabs({ sessionId, variant = 'strip', isJobRoomOpen =
                     <button
                       key={session.id}
                       onClick={async () => {
+                        const live = useSessionStore.getState().sessions;
+                        if (siblingWorkspace(live, sessionId)?.root.id !== rootId || !siblingWorkspace(live, session.id)) return;
                         // Optimistically update the local store FIRST so the tab
                         // appears immediately — don't wait for backend round-trip.
                         useSessionStore.setState((state) => ({

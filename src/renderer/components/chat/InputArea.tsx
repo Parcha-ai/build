@@ -4,6 +4,7 @@ import { X, Image, FileCode, Target, File, Folder, Brain, Square, Code, Smartpho
 import NewChatSettingsRow from './NewChatSettingsRow';
 import { isCaptainSession } from '../../../shared/utils/captain';
 import { annotationChipLabel, annotationOf } from '../../../shared/utils/browser-annotations';
+import { siblingWorkspace } from '../../utils/sibling-workspace';
 import { useChatDraftStore } from '../../stores/chat-draft.store';
 import { admitAgentRunDraft, agentRunInput, agentRunPlaceholder, showComposerAction } from '../../utils/session-input';
 import { useSessionStore, type PermissionMode, type ThinkingMode, type EffortLevel, migrateThinkingMode, normalizePermissionModeForModel, getSupportedPermissionModes, supportsEffortLevel } from '../../stores/session.store';
@@ -1622,21 +1623,15 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     if (e.key === 't' && e.metaKey && !e.shiftKey && !e.altKey) {
       e.preventDefault();
       const state = useSessionStore.getState();
-      const currentSession = state.sessions.find(s => s.id === sessionId);
-      if (currentSession?.sshConfig) {
-        // Find root of fork group
-        let rootId = sessionId;
-        let walk: typeof currentSession | undefined = currentSession;
-        while (walk?.parentSessionId) {
-          rootId = walk.parentSessionId;
-          walk = state.sessions.find(s => s.id === rootId);
-        }
-        const root = state.sessions.find(s => s.id === rootId);
+      const target = siblingWorkspace(state.sessions, sessionId);
+      if (target?.source.sshConfig) {
+        const { root, source: currentSession } = target;
+        const rootId = root.id;
 
         // Strip worktreeScript — reuse existing directory, don't re-run setup
         const { worktreeScript: _, ...cleanConfig } = currentSession.sshConfig as any;
         window.electronAPI.ssh.createSession({
-          name: `${(root || currentSession).name} (new)`,
+          name: `${root.name} (new)`,
           sshConfig: { ...cleanConfig, syncSettings: false },
         }).then(async (newSession) => {
           if (!newSession) return;

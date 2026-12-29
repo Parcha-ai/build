@@ -15,6 +15,7 @@ import { promises as fsp } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { v4 as uuid } from 'uuid';
+import { hasAgentRunMarker } from './hosts/session-guards';
 import type { AgentRunServer } from '../../shared/types/agentrun';
 import { agentRunMachineId, normalizeGitHubRepo } from '../../shared/utils/agentrun-project';
 import type { SavedSSHConfig, Session, StarredProject } from '../../shared/types';
@@ -220,7 +221,8 @@ export class WorkspaceRegistry {
   /** Machine id for a session: stamped id, else 'local', else via legacy 'ssh:user@host'. */
   machineIdForSession(session: Session): string | undefined {
     this.load();
-    if (session.agentrunConfig) return agentRunMachineId(session.agentrunConfig.serverId);
+    if (session.agentrunConfig?.serverId) return agentRunMachineId(session.agentrunConfig.serverId);
+    if (hasAgentRunMarker(session)) return undefined;
     if (session.machineId && this.machines[session.machineId]) return session.machineId;
     const ssh = session.sshConfig;
     if (!ssh) return LOCAL_MACHINE_ID;
@@ -762,7 +764,7 @@ export class WorkspaceRegistry {
     }
     for (const session of input.sessions) {
       const ssh = session?.sshConfig;
-      if (!ssh || session.agentrunConfig) continue;
+      if (!ssh || hasAgentRunMarker(session)) continue;
       if (session.machineId && this.machines[session.machineId]) continue;
       addEndpoint({
         host: ssh.host,
@@ -878,7 +880,8 @@ export class WorkspaceRegistry {
 
     for (const session of input.sessions) {
       if (!session || session.openclawConfig) continue;
-      if (session.agentrunConfig) {
+      if (hasAgentRunMarker(session)) {
+        if (!session.agentrunConfig?.serverId) continue;
         const machineId = agentRunMachineId(session.agentrunConfig.serverId);
         const repo = normalizeGitHubRepo(session.agentrunConfig.repo || '');
         if (!repo || !this.machines[machineId]) continue;

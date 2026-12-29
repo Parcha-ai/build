@@ -1,3 +1,5 @@
+import { sessionBackend } from '../../shared/utils/session-backend';
+import { agentRunMachineId } from '../../shared/utils/agentrun-project';
 import { findDesktopProjectMetadata } from './desktop-project-metadata';
 import { getAllArchiveRecords, getAllRecordedActivity, noteSessionActivity } from './session-activity.service';
 import { resolveLastActivity } from '../../shared/utils/session-archive';
@@ -25,7 +27,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { transcriptService } from './transcript.service';
 import { hasExistingSessionTitle, rememberAutoSessionTitle, sanitizeSessionTitle } from './session-title.service';
 import { normalizeClaudeSdkSessionId } from '../../shared/utils/claude-session-id';
-import { checkSessionUpdate, requireForkSession } from './hosts/session-guards';
+import { checkSessionUpdate, hasAgentRunMarker, requireForkSession } from './hosts/session-guards';
 import { stripPassphrase } from './machine-secrets.service';
 
 interface SessionCreateConfig {
@@ -96,10 +98,32 @@ export class SessionService extends EventEmitter {
     this.gitService = new GitService();
     this.sessionsPath = path.join(app.getPath('userData'), 'sessions');
 
+    this.repairAgentRunMachineIds();
     // Prune stale sessions before loading to prevent bloat crashes
     this.pruneStaleSessionsOnStartup();
     // Load persisted discovered sessions into cache immediately
     this.loadPersistedDiscoveredSessions();
+  }
+
+  // Older builds stamped some server chats as local. Repair only that stamp.
+  // A mixed host must still fail the normal chat and workspace routing checks.
+  private repairAgentRunMachineIds(): void {
+    for (const collection of ['sessions', 'discoveredSessions']) {
+      const sessions = this.store.get(collection) as Record<string, Session> | undefined;
+      for (const [id, session] of Object.entries(sessions ?? {})) {
+        const config = session?.agentrunConfig;
+        if (!config || session.id !== id || session.machineId !== 'local') continue;
+        if (![config.serverId, config.serverUrl, config.harness, config.agentId].every(
+          value => typeof value === 'string' && value.trim(),
+        )) continue;
+        if (session.remoteProfileId || session.remoteNativeSessionId || session.remoteHarness || session.remoteAgentProvider) continue;
+        const repaired = { ...session, machineId: agentRunMachineId(config.serverId) };
+        try {
+          if (sessionBackend(repaired) !== 'agentrun') continue;
+        } catch { continue; }
+        this.store.set(`${collection}.${id}`, repaired);
+      }
+    }
   }
 
   /**
@@ -158,6 +182,7 @@ export class SessionService extends EventEmitter {
 
     // Migrate worktrees without fork metadata
     Object.values(storedSessions).forEach(session => {
+      if (hasAgentRunMarker(session)) return;
       // Check if this is a worktree that needs migration
       // Look for paths like ~/.claudette/worktrees/ or old .claudette-worktrees/
       const worktreePath = session.worktreePath || '';
@@ -482,7 +507,7 @@ Only return the title, nothing else.`
     for (const [sid, s] of Object.entries(sessions)) {
       if (!s || typeof s !== 'object') continue;
       // A run cannot be rediscovered from a local transcript.
-      if (s.agentrunConfig || s.isStarred || s.remoteProfileId || s.nativeProjectPinned || s.projectNameManuallySet || s.projectStarredOverride !== undefined) continue;
+      if (hasAgentRunMarker(s) || s.isStarred || s.remoteProfileId || s.nativeProjectPinned || s.projectNameManuallySet || s.projectStarredOverride !== undefined) continue;
       const updated = (s as any).updatedAt;
       const ts = updated ? new Date(updated).getTime() : 0;
       if (ts < cutoff) {
@@ -566,7 +591,7 @@ Only return the title, nothing else.`
       let changed = false;
       const locations = new Map<string, Promise<{ name?: string; pinned?: boolean; projectPath?: string } | undefined>>();
       await Promise.all(candidates.map(async session => {
-        if (session.agentrunConfig) return;
+        if (hasAgentRunMarker(session)) return;
         const cwd = session.sshConfig?.remoteWorkdir || session.worktreePath || session.repoPath;
         if (!cwd) return;
         const location = session.sshConfig ? { host: session.sshConfig.host, username: session.sshConfig.username, port: session.sshConfig.port, cwd } : { host: 'local', cwd };
@@ -575,7 +600,8 @@ Only return the title, nothing else.`
         const metadata = await locations.get(key);
         if (!metadata) return;
         const current = (this.store.get(`sessions.${session.id}`) || this.discoveredSessionsCache.get(session.id)) as Session | undefined;
-        if (!current || current.nativeProjectName === metadata.name && current.nativeProjectPinned === metadata.pinned && current.nativeProjectPath === metadata.projectPath) return;
+        if (!current || current.id !== session.id || hasAgentRunMarker(current)) return;
+        if (current.nativeProjectName === metadata.name && current.nativeProjectPinned === metadata.pinned && current.nativeProjectPath === metadata.projectPath) return;
         const next = { ...current, nativeProjectName: metadata.name, nativeProjectPath: metadata.projectPath, nativeProjectPinned: metadata.pinned };
         if (this.store.get(`sessions.${session.id}`)) this.store.set(`sessions.${session.id}`, next);
         else this.discoveredSessionsCache.set(session.id, next);
@@ -1094,8 +1120,6 @@ Only return the title, nothing else.`
     const originalSession = await this.getSession(sessionId);
     requireForkSession(originalSession, sessionId, 'Rewind');
 
-    if (originalSession.agentrunConfig) throw new Error('AgentRun does not support local transcript forks.');
-
     // Find the transcript file for this session
     const claudeProjectsDir = getClaudeProjectsDir();
 
@@ -1261,8 +1285,6 @@ Only return the title, nothing else.`
   ): Promise<Session> {
     const parentSession = await this.getSession(parentSessionId);
     requireForkSession(parentSession, parentSessionId, 'Fork');
-
-    if (parentSession.agentrunConfig) throw new Error('AgentRun does not support local transcript forks.');
 
     // Resolve the SDK session ID for the parent — this is what the SDK knows
     // the session as (may differ from our internal parentSessionId).

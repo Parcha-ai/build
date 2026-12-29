@@ -6452,14 +6452,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   getProjectSessions: (sessionId: string) => {
     const { sessions } = get();
     const currentSession = sessions.find(s => s.id === sessionId);
-    if (!currentSession) return [];
+    if (!currentSession || workspaceUnavailableMessage(currentSession, 'files')) return [];
 
     const currentWorkdir = currentSession.worktreePath || currentSession.repoPath || '';
     const remoteKey = getRemoteSessionProjectKey(currentSession);
     const matches = sessions.filter(s => {
       if (s.id === sessionId) return false;
-      if (currentSession.sshConfig) return Boolean(remoteKey && getRemoteSessionProjectKey(s) === remoteKey);
-      return !s.sshConfig && Boolean(currentWorkdir) && (s.worktreePath || s.repoPath || '') === currentWorkdir;
+      const sameWorkspace = currentSession.sshConfig
+        ? Boolean(remoteKey && getRemoteSessionProjectKey(s) === remoteKey)
+        : !s.sshConfig && Boolean(currentWorkdir) && (s.worktreePath || s.repoPath || '') === currentWorkdir;
+      return sameWorkspace && !workspaceUnavailableMessage(s, 'files');
     });
 
     // Sort by most recently updated
