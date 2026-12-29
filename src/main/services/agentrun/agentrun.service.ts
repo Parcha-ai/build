@@ -24,6 +24,7 @@ class AgentRunService {
   private chats = new Map<string, RunSession>();
   private windows = new Map<WebContents, Set<string>>();
   private suspended = false;
+  private historyOpens = new Set<string>();
 
   register(ipc: IpcMain): void {
     ipc.handle(IPC_CHANNELS.AGENTRUN_WATCH_CHATS, ({ sender }, ids: string[]) => {
@@ -108,6 +109,7 @@ class AgentRunService {
           sessions.set(`${collection}.${id}.agentrunConfig`, {
             ...current, runId: snapshot.runId, effort: snapshot.effort, cursor: undefined,
           });
+          if (!current.runId) sessions.flushToDisk();
         }
         const last = snapshot.messages[snapshot.messages.length - 1];
         if (last) noteSessionActivity(id, last.timestamp);
@@ -118,12 +120,22 @@ class AgentRunService {
     return chat;
   }
 
+  savedRunId(id: string): string | undefined {
+    return storageFor(id).readJournal()?.runId;
+  }
+
+  refreshHistory(id: string): void {
+    // If the tab is already subscribed the renderer won't change its watch list.
+    this.historyOpens.add(id);
+    if (!this.suspended && this.watchedIds().has(id)) this.watch(id);
+  }
+
   private watch(id: string): void {
     let config: AgentRunSessionConfig | undefined;
     try {
       config = this.config(id);
       if (!config) return;
-      this.owner(id, config).open();
+      this.owner(id, config).open(this.historyOpens.delete(id));
     } catch (error) {
       const snapshot: AgentRunSnapshot = {
         sessionId: id, messages: [], running: false, runId: config?.runId, effort: config?.effort,
@@ -137,6 +149,7 @@ class AgentRunService {
   send(id: string, config: AgentRunSessionConfig, input: ChatInput): void {
     // Validate before persisting text or resolving credentials, including direct IPC callers.
     checkAgentRunCommand(input.text);
+    if (this.historyOpens.has(id)) throw new Error('Wait for AgentRun history to load before replying.');
     if (secureKeysService.getSessionKeys(id).length || /\[SECURE_KEY:/i.test(input.text) || secureKeysService.detectKeys(input.text).length) {
       throw new Error('AgentRun chats do not support secure variables or keys. Remove them before sending.');
     }
@@ -159,6 +172,7 @@ class AgentRunService {
   }
 
   remove(id: string): void {
+    this.historyOpens.delete(id);
     this.chats.get(id)?.close();
     this.chats.delete(id);
     storageFor(id).remove();

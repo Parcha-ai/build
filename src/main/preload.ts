@@ -28,6 +28,8 @@ import type {
   AgentRunServer,
   AgentRunSnapshot,
   AgentRunCreateSessionInput,
+  AgentRunHistoryPage,
+  AgentRunHistoryQuery,
   FocusTask,
   GoogleCalendarEvent,
   LegacyCalendarPomodoroState,
@@ -1357,6 +1359,10 @@ const electronAPI = {
   },
 
   agentrun: {
+    listRuns: (serverId: string, query?: AgentRunHistoryQuery): Promise<AgentRunHistoryPage> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_LIST_RUNS, serverId, query),
+    openRun: (serverId: string, runId: string): Promise<Session> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_OPEN_RUN, serverId, runId),
     listServers: (): Promise<AgentRunServer[]> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_LIST_SERVERS),
     addServer: (data: { url: string; label?: string }): Promise<AgentRunServer> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_ADD_SERVER, data),
     removeServer: (serverId: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_REMOVE_SERVER, serverId),

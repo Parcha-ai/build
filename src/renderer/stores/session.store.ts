@@ -440,6 +440,7 @@ interface SessionState {
   activeForkIndex: Record<string, number>; // rootId → selected tab index
 
   setActiveSession: (sessionId: string | null) => void;
+  openAgentRunChat: (serverId: string, runId: string) => Promise<string>;
   addSession: (session: Session) => void;
   loadSessions: () => Promise<void>;
   createSession: (config: {
@@ -2035,6 +2036,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       // 2. Fire-and-forget IPC operations (non-blocking, parallel)
       window.electronAPI.dev.setActiveSession(sessionId);
 
+      // The AgentRun watcher attaches the timeline. Opening an existing run
+      // must never start a local session or send worktree setup instructions.
+      if (agentRunTarget(get(), sessionId)) return;
+
       const session = get().sessions.find(s => s.id === sessionId);
 
       // 3. Start session if stopped (non-blocking)
@@ -2079,6 +2084,22 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         sendMessage(sessionId, instructionsMessage);
       }
     }
+  },
+
+  openAgentRunChat: async (serverId, runId) => {
+    const session = await window.electronAPI.agentrun.openRun(serverId, runId);
+    const { config } = agentRunInput(session);
+    if (!config || config.serverId !== serverId || config.runId !== runId) {
+      throw new Error('The server returned a different chat. Refresh the list and try again.');
+    }
+    // Main may have already broadcast the session, or restored a hidden tab.
+    set(({ sessions }) => ({
+      sessions: sessions.some(s => s.id === session.id)
+        ? sessions.map(s => s.id === session.id ? session : s)
+        : [...sessions, session],
+    }));
+    await get().setActiveSession(session.id);
+    return session.id;
   },
 
   addSession: (session) => {

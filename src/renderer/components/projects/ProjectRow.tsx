@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import {
   ChevronRight, Folder, FolderX, MoreHorizontal, Pin, PinOff, SquarePen, Pencil, FolderOpen,
-  CheckCheck, GitBranch, Server, Trash2, Loader2, Crown,
+  CheckCheck, GitBranch, Server, Trash2, Loader2, Crown, History,
 } from 'lucide-react';
 import type { Session } from '../../../shared/types';
 import type { Machine, MachineConnectionState, Project } from '../../../shared/types/workspace';
@@ -400,6 +400,10 @@ export default function ProjectRow({
           <MenuItem icon={<SquarePen size={13} />} onClick={() => { closeMenu(); void newChat('local'); }} disabled={project.missing}>
             New chat
           </MenuItem>
+          {agentRun && machine?.serverId && <MenuItem icon={<History size={13} />} onClick={() => {
+            closeMenu();
+            useWorkspaceStore.getState().setAgentRunChat({ machine, existing: true });
+          }}>Open existing chat on server…</MenuItem>}
           {!agentRun && <MenuItem icon={<GitBranch size={13} />} onClick={() => { closeMenu(); void newChat('worktree'); }} disabled={project.missing}>
             New chat in worktree
           </MenuItem>}

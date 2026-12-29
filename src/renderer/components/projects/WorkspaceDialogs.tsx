@@ -3,6 +3,7 @@ import { Folder, Loader2, Plus } from 'lucide-react';
 import { useWorkspaceStore, machineState, isRemoteMachine } from '../../stores/workspace.store';
 import type { Project } from '../../../shared/types/workspace';
 import AgentRunChatDialog from './AgentRunChatDialog';
+import AgentRunPicker from './AgentRunPicker';
 import AddProjectDialog from './AddProjectDialog';
 import { ConnectionDot, DialogShell, inputClass } from './workspace-ui';
 
@@ -15,7 +16,9 @@ export default function WorkspaceDialogs() {
     <>
       <AddProjectDialog />
       {pickerOpen && <ProjectPicker />}
-      {agentRunChat && <AgentRunChatDialog key={agentRunChat.project?.id ?? agentRunChat.machine.id} {...agentRunChat} />}
+      {agentRunChat && (agentRunChat.existing
+        ? <AgentRunPicker key={agentRunChat.machine.id} machine={agentRunChat.machine} />
+        : <AgentRunChatDialog key={agentRunChat.project?.id ?? agentRunChat.machine.id} {...agentRunChat} />)}
     </>
   );
 }
