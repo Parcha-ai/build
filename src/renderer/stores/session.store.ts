@@ -1,7 +1,7 @@
 import { workspaceUnavailableMessage } from '../../shared/utils/session-backend';
 import { create } from 'zustand';
 import { normalizeEffortForModel } from '../../shared/utils/model-effort';
-import type { Session, ChatMessage, ToolCall, ContentBlock, PermissionRequest, PermissionResponse, QuestionRequest, QuestionResponse, SetupProgressEvent, CompactionStatus, PlanApprovalRequest, PlanApprovalResponse, GStackMode, Harness, TaskTier } from '../../shared/types';
+import type { AgentRunModelChoice, AgentRunModelOptions, Session, ChatMessage, ToolCall, ContentBlock, PermissionRequest, PermissionResponse, QuestionRequest, QuestionResponse, SetupProgressEvent, CompactionStatus, PlanApprovalRequest, PlanApprovalResponse, GStackMode, Harness, TaskTier } from '../../shared/types';
 import { AGENT_COLORS } from '../../shared/types';
 import { normalizeToolCall } from '../../shared/utils/tool-call-transformer';
 import { contentBlockSignature, filterInternalPromptEchoes, hasRecoverableOutput, isCloseContentDuplicate, isCloseTimelineDuplicate, isExactLongAssistantDuplicate, isInterruptedSafetyNetDuplicate, isPrefixAssistantDuplicate, toolSignature } from '../../shared/utils/message-recovery';
@@ -351,7 +351,11 @@ interface SessionState {
   messages: Record<string, ChatMessage[]>;
   isLoadingMessages: Record<string, boolean>;
   isStreaming: Record<string, boolean>;
+  agentRunChoice: Record<string, AgentRunModelChoice | undefined>;
+  setAgentRunChoice: (sessionId: string, choice?: AgentRunModelChoice) => void;
   agentRunStatus: Record<string, {
+    modelOptions?: AgentRunModelOptions;
+    heldModelSend?: boolean;
     notice?: string; error?: string; failedText?: string; localError?: string;
     canSteer?: boolean; messageFiles?: boolean;
   }>;
@@ -483,6 +487,7 @@ interface SessionState {
   sendMessage: (sessionId: string, message: string, attachments?: unknown[], opts?: {
     /** Keep the composer's draft until AgentRun has durably accepted the send. */
     throwOnAdmissionError?: boolean;
+    useAgentRunChoice?: boolean;
     existingMessageId?: string;
     suppressUserMessage?: boolean;
     fromQueueDrain?: boolean;
@@ -1071,7 +1076,8 @@ async function submitAgentRunMessage(
 ): Promise<void> {
   // The server selects steer, answer or follow-up. Never echo, coalesce,
   // cancel, or enqueue a second copy in the local harness queue.
-  const effort = config.effort ?? (config.runId ? undefined : migrateThinkingMode(state.thinkingMode[sessionId]));
+  const choice = opts?.useAgentRunChoice ? state.agentRunChoice[sessionId] : undefined;
+  const effort = config.runId ? undefined : config.effort ?? migrateThinkingMode(state.thinkingMode[sessionId]);
   const sendId = opts?.existingMessageId || crypto.randomUUID();
   try {
     if (state.pendingPermission[sessionId]) throw new Error('Approve or deny the pending request before sending.');
@@ -1084,12 +1090,16 @@ async function submitAgentRunMessage(
     // store the variable locally and forward an unusable placeholder.
     checkAgentRunCommand(message);
     await window.electronAPI.claude.sendMessage(
-      sessionId, message, attachments, 'default', effort, config.model,
-      undefined, undefined, false, false, sendId,
+      sessionId, message, attachments, 'default', effort, config.runId ? undefined : config.model,
+      undefined, undefined, false, false, sendId, false, choice,
     );
   } catch (error) {
     set(agentRunError(sessionId, error));
     if (opts?.throwOnAdmissionError || opts?.returnAfterAdmission) throw error;
+  } finally {
+    // A refusal needs fresh consent. Do not discard a newer choice made while waiting for the receipt.
+    if (choice) set(s => s.agentRunChoice[sessionId] === choice
+      ? { agentRunChoice: { ...s.agentRunChoice, [sessionId]: undefined } } : {});
   }
 }
 
@@ -1893,6 +1903,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   messages: {},
   isLoadingMessages: {},
   isStreaming: {},
+  agentRunChoice: {},
+  setAgentRunChoice: (id, choice) => set(s => ({
+    agentRunChoice: { ...s.agentRunChoice, [id]: choice },
+    agentRunStatus: { ...s.agentRunStatus, [id]: { ...s.agentRunStatus[id], localError: undefined } },
+  })),
   agentRunStatus: {},
   sessionActivity: {},
   isProcessingQueue: {},
@@ -2252,6 +2267,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         isLoadingMessages: clean(state.isLoadingMessages),
         isStreaming: clean(state.isStreaming),
         agentRunStatus: clean(state.agentRunStatus),
+        agentRunChoice: clean(state.agentRunChoice),
         sessionActivity: clean(state.sessionActivity),
         isProcessingQueue: clean(state.isProcessingQueue),
         streamEvents: clean(state.streamEvents),
@@ -4922,23 +4938,29 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     // Subscribe before asking main to publish its saved snapshot. A chat
     // remains open across tab switches, including while another tab has focus.
     const unsubAgentRun = window.electronAPI.claude.onAgentRunSnapshot((snapshot) => {
-      const { sessionId, messages, running, runId, effort, notice, error, failedText, permission, canSteer, messageFiles } = snapshot;
+      const { sessionId, messages, running, runId, effort, notice, error, failedText, permission, canSteer, messageFiles, modelOptions, heldModelSend } = snapshot;
       const config = agentRunTarget(get(), sessionId)?.config;
       if (!config) return;
       const status = get().agentRunStatus[sessionId];
-      const sameStatus = notice === status?.notice && error === status?.error && failedText === status?.failedText
+      const model = modelOptions?.currentModel ?? config.model;
+      const staged = get().agentRunChoice[sessionId];
+      const sameStatus = heldModelSend === status?.heldModelSend && modelOptions === status?.modelOptions && notice === status?.notice && error === status?.error && failedText === status?.failedText
         && canSteer === status?.canSteer && messageFiles === status?.messageFiles;
       set((s) => ({
-        sessions: runId !== config.runId || effort !== config.effort
+        // Bind a choice made mid-turn to the first completed turn we observe.
+        agentRunChoice: modelOptions?.completedTurn && staged && !staged.completedTurn && !running
+          ? { ...s.agentRunChoice, [sessionId]: { ...staged, completedTurn: modelOptions.completedTurn } }
+          : s.agentRunChoice,
+        sessions: runId !== config.runId || effort !== config.effort || model !== config.model
           ? s.sessions.map((session) => session.id === sessionId
-            ? { ...session, agentrunConfig: { ...config, runId, effort } }
+            ? { ...session, agentrunConfig: { ...config, runId, effort, model, payer: model === config.model ? config.payer : modelOptions?.currentPayer } }
             : session)
           : s.sessions,
         messages: { ...s.messages, [sessionId]: messages },
         isStreaming: { ...s.isStreaming, [sessionId]: running },
         sessionActivity: { ...s.sessionActivity, [sessionId]: running ? 'active' : 'waiting' },
         agentRunStatus: sameStatus ? s.agentRunStatus : {
-          ...s.agentRunStatus, [sessionId]: { notice, error, failedText, canSteer, messageFiles, localError: status?.localError },
+          ...s.agentRunStatus, [sessionId]: { notice, error, failedText, canSteer, messageFiles, modelOptions, heldModelSend, localError: status?.localError },
         },
         pendingPermission: { ...s.pendingPermission, [sessionId]: permission ?? null },
       }));

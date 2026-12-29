@@ -15,6 +15,7 @@ interface Agent {
   agent_id: string;
   revision: string | null;
   archived_at?: string | null;
+  external?: unknown;
   definition?: Definition;
 }
 
@@ -38,13 +39,13 @@ function refusal(run: AgentRunRun): string | undefined {
 }
 
 // One request-local cache. Never reuse owner data after a sign-out or machine change.
-class HistoryReader {
+export class HistoryReader {
   private readonly agents = new Map<string, Promise<Agent>>();
   private readonly revisions = new Map<string, Promise<Awaited<ReturnType<AgentRunClient['agentRevisions']>>>>();
 
   constructor(private client: AgentRunClient, readonly checkOwner: () => void) {}
 
-  private async definition(run: AgentRunRun) {
+  async definition(run: AgentRunRun) {
     const id = run.agent_id;
     if (!this.agents.has(id)) {
       this.agents.set(id, this.client.request<Agent>('GET', `/agents/${encodeURIComponent(id)}`));
@@ -52,10 +53,11 @@ class HistoryReader {
     const agent = await this.agents.get(id);
     this.checkOwner();
     if (!agent || agent.agent_id !== id) throw new AgentRunProtocolError('The server returned a different agent.');
+    const external = !!agent.external;
     if (agent.archived_at) return { archived: true };
     // The agent may have changed harness since this run. Only use its pinned revision.
     if (!text(run.revision)) return {};
-    if (agent.revision === run.revision) return { definition: agent.definition };
+    if (agent.revision === run.revision) return { definition: agent.definition, external };
     const seen = new Set<string>();
     let cursor: string | undefined;
     do {
@@ -67,7 +69,7 @@ class HistoryReader {
       this.checkOwner();
       if (!Array.isArray(page?.revisions)) throw new AgentRunProtocolError('AgentRun returned invalid revisions.');
       const found = page.revisions.find(entry => entry.revision === run.revision);
-      if (found) return { definition: found.definition };
+      if (found) return { definition: found.definition, external };
       cursor = page.next_cursor ?? undefined;
     } while (cursor);
     return {};

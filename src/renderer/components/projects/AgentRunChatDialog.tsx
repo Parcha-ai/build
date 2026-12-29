@@ -5,6 +5,7 @@ import { useSessionStore } from '../../stores/session.store';
 import { focusComposer, type AgentRunChatTarget, useWorkspaceStore } from '../../stores/workspace.store';
 import { agentRunChatOptions } from '../../utils/agentrun-chat-options';
 import { btnGhost, btnPrimary, DialogShell, inputClass } from './workspace-ui';
+import { AgentRunBilling } from './AgentRunBilling';
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
   .replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -132,22 +133,10 @@ export default function AgentRunChatDialog({ machine, project }: AgentRunChatTar
               {(project || !boxes.length) && <> · {box === 'runner' ? 'Runner (no shell)' : `${box} sandbox`}</>}
             </div>
             <div>{controls.join(' · ')}</div>
-            <div className="flex items-baseline gap-2">{payer && 'Payer'}
-              <strong className="font-medium text-fg break-words min-w-0">{payer || 'Unknown payer'}</strong>
-            </div>
-            {!payer && !problem && (
-              !selected ? <p>Select a harness with a ready model to start.</p>
-                : conflict ? <p role="alert">The server reported conflicting or unsupported payer information.</p>
-                : <>
-                  <p>This server does not say who pays. Its own provider account or plan may be charged.</p>
-                  {savedFor === route ? <p>Confirmed for this server, agent and model.</p> :
-                    <label className="flex items-center gap-2 text-fg">
-                      <input type="checkbox" checked={confirmUnknownPayer}
-                        onChange={e => setAcceptedFor(e.target.checked ? route : '')} />
-                      I accept possible charges for this server, agent and model.
-                    </label>}
-                </>
-            )}
+            <AgentRunBilling payer={payer} checked={confirmUnknownPayer} saved={!problem && !payer && savedFor === route}
+              problem={problem ? undefined : !selected ? 'Select a harness with a ready model to start.'
+                : conflict ? 'The server reported conflicting or unsupported payer information.' : undefined}
+              onConfirm={!payer && !problem ? checked => setAcceptedFor(checked ? route : '') : undefined} />
           </div>
         </fieldset>
       )}

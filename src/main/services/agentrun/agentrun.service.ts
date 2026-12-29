@@ -38,6 +38,11 @@ class AgentRunService {
       this.prune();
       if (!this.suspended) for (const id of ids) this.watch(id);
     });
+    ipc.handle(IPC_CHANNELS.AGENTRUN_RETRY_HELD_MODEL_SEND, (_event, id: string) => {
+      const config = this.config(id);
+      if (!config?.runId || this.suspended || !this.watchedIds().has(id)) throw new Error('Reopen this AgentRun chat to retry.');
+      this.owner(id, config).retryHeldModelSend();
+    });
     ipc.handle(IPC_CHANNELS.AGENTRUN_STOP, (_event, id: string) => this.chats.get(id)?.stop());
     const suspend = () => {
       this.suspended = true;
@@ -89,25 +94,32 @@ class AgentRunService {
   }
 
   private owner(id: string, config: AgentRunSessionConfig): RunSession {
-    if (!agentRunServersService.credential(config.serverId)) {
+    const credential = agentRunServersService.credential(config.serverId);
+    if (!credential) {
       throw new Error('Sign in under Settings → Connections to resume this chat.');
     }
     const active = this.chats.get(id);
-    if (active) return active;
+    if (active?.credentialCurrent) return active;
+    // A new sign-in must replace the client bound to the previous cookie.
+    active?.close();
+    this.chats.delete(id);
     const client = agentRunServersService.client(config.serverId);
     const chat = new RunSession(id, config, client, storageFor(id), {
+      currentCredential: () => agentRunServersService.credential(config.serverId) === credential,
       beforeCreate: async () => { await agentRunProjectAgents.confirmRoute(config); },
       signedOut: () => {
-        agentRunServersService.markSignedOut(config.serverId);
+        if (agentRunServersService.credential(config.serverId) === credential) agentRunServersService.markSignedOut(config.serverId);
         this.chats.delete(id);
       },
       snapshot: snapshot => {
         const current = this.config(id);
         if (!current) return;
-        if (snapshot.runId && (current.runId !== snapshot.runId || current.effort !== snapshot.effort)) {
+        const model = snapshot.modelOptions?.currentModel ?? current.model;
+        if (snapshot.runId && (current.runId !== snapshot.runId || current.effort !== snapshot.effort || current.model !== model)) {
           const collection = sessions.has(`sessions.${id}`) ? 'sessions' : 'discoveredSessions';
           sessions.set(`${collection}.${id}.agentrunConfig`, {
-            ...current, runId: snapshot.runId, effort: snapshot.effort, cursor: undefined,
+            ...current, runId: snapshot.runId, effort: snapshot.effort, model, cursor: undefined,
+            payer: current.model === model ? current.payer : snapshot.modelOptions?.currentPayer,
           });
           if (!current.runId) sessions.flushToDisk();
         }
@@ -146,7 +158,7 @@ class AgentRunService {
     }
   }
 
-  send(id: string, config: AgentRunSessionConfig, input: ChatInput): void {
+  send(id: string, config: AgentRunSessionConfig, input: ChatInput): void | Promise<void> {
     // Validate before persisting text or resolving credentials, including direct IPC callers.
     checkAgentRunCommand(input.text);
     if (this.historyOpens.has(id)) throw new Error('Wait for AgentRun history to load before replying.');
@@ -156,7 +168,8 @@ class AgentRunService {
     if (this.suspended) throw new Error('AgentRun is disconnected while Build sleeps.');
     // Persist a newly created session before the first remote write, even if the cache timer has not fired.
     if (!config.runId) sessions.flushToDisk();
-    this.owner(id, config).send(input);
+    const accepted = this.owner(id, config).send(input);
+    if (accepted) return accepted.then(() => noteSessionActivity(id));
     noteSessionActivity(id);
   }
 

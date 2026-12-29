@@ -49,6 +49,7 @@ test('open server history over HTTP', async t => {
   const paths: URL[] = [];
   const writes: string[] = [];
   const explicitReplies: string[] = [];
+  const modelReplies: { cookie?: string; body: string }[] = [];
   const cursors: number[] = [];
   const summary = (run_id: string) => ({
     run_id, agent_id: 'agent', title: 'Example ' + run_id, agent_name: 'Sample agent', status: 'completed',
@@ -75,11 +76,23 @@ test('open server history over HTTP', async t => {
       });
       return;
     }
+    if (req.method === 'POST' && url.pathname === '/v2/runs/chat/messages' && req.headers['idempotency-key'] === 'held') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => {
+        modelReplies.push({ cookie: req.headers.cookie, body });
+        if (modelReplies.length === 1) {
+          credential = { kind: 'session', cookie: 'session=replaced' };
+          req.socket.destroy();
+        } else reply({ run_id: 'chat', message_id: 'second', mode: 'follow_up' });
+      });
+      return;
+    }
     if (req.method !== 'GET') {
       writes.push(req.method + ' ' + url.pathname);
       return reply({}, 405);
     }
-    if (req.headers.cookie !== owner.cookie) return reply({}, 401);
+    if (req.headers.cookie !== owner.cookie && req.headers.cookie !== 'session=replaced') return reply({}, 401);
     switch (url.pathname) {
       case '/v2/auth/session':
         if (replaceOwner) credential = { ...owner };
@@ -309,6 +322,29 @@ test('open server history over HTTP', async t => {
     await until(() => first.snapshots.at(-1)?.notice?.includes('queued') === true);
     assert.deepEqual(explicitReplies, [JSON.stringify({ content: 'One follow-up' })]);
     assert.equal(first.snapshots.at(-1)?.runId, 'chat');
+    watch({ sender: first }, []);
+  });
+
+  await t.test('replacing the owner cookie recovers a held selector without restarting Build', async () => {
+    const session = await select('chat');
+    const storage = new RunStorage(join(dir, 'agentrun-chats'), session.id);
+    storage.saveJournal({
+      agentId: 'agent', serverId: 'machine', runId: 'chat', accepted: [],
+      pending: [{ text: 'Example', key: 'held', expiresAt: Date.now() + 60000,
+        selector: { model: 'example/next', expect_mode: 'follow_up', follow_up_after: '1.00' } }],
+    });
+    const prior = cursors.length;
+    watch({ sender: first }, [session.id]);
+    await until(() => first.snapshots.at(-1)?.heldModelSend === true && !first.snapshots.at(-1)?.running);
+    await until(() => cursors.length > prior && cursors.at(-1) === 3);
+    const retry = handlers.get(IPC_CHANNELS.AGENTRUN_RETRY_HELD_MODEL_SEND) as (e: object, id: string) => void;
+    await until(() => first.snapshots.at(-1)?.messages.length === 3);
+    retry({}, session.id);
+    await until(() => !!first.snapshots.at(-1)?.error?.includes('owner session changed'));
+    retry({}, session.id);
+    await until(() => storage.readJournal()?.accepted.includes('held') === true);
+    assert.deepEqual(modelReplies.map(r => r.cookie), [owner.cookie, 'session=replaced']);
+    assert.equal(modelReplies[0].body, modelReplies[1].body);
     watch({ sender: first }, []);
   });
 

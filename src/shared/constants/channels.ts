@@ -349,6 +349,7 @@ export const IPC_CHANNELS = {
   OPENCLAW_CREATE_SESSION: 'openclaw:create-session',
 
   // AgentRun servers
+  AGENTRUN_RETRY_HELD_MODEL_SEND: 'agentrun:retry-held-model-send',
   AGENTRUN_LIST_RUNS: 'agentrun:list-runs',
   AGENTRUN_OPEN_RUN: 'agentrun:open-run',
   AGENTRUN_LIST_SERVERS: 'agentrun:list-servers',
