@@ -3,7 +3,8 @@ import { IPC_CHANNELS } from '../../shared/constants/channels';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
-import { hostFor } from '../services/hosts/workspace-host';
+import { hostFor, type WorkspaceHost } from '../services/hosts/workspace-host';
+import { WORKSPACE } from '../services/agentrun/computer-client';
 import { createHash } from 'crypto';
 import { sessionService } from './session.ipc';
 import { sshService } from '../services/ssh.service';
@@ -37,7 +38,7 @@ interface SearchResult {
   matchCount: number;
 }
 
-function parseGrepOutput(output: string, basePath: string, maxResults: number): SearchResult[] {
+function parseGrepOutput(output: string, basePath: string, maxResults: number, inSandbox: boolean): SearchResult[] {
   const fileMap = new Map<string, SearchMatch[]>();
   const lines = output.split('\n');
   let totalMatches = 0;
@@ -50,20 +51,23 @@ function parseGrepOutput(output: string, basePath: string, maxResults: number): 
     const match = line.match(/^(.+?):(\d+):(.*)$/);
     if (!match) continue;
 
-    const [, filePath, lineNumStr, lineContent] = match;
+    const [, rawPath, lineNumStr, lineContent] = match;
+    // Sandbox grep runs in /workspace. Return the same absolute path as the
+    // file tree so clicking a match reuses an existing editor buffer.
+    const filePath = inSandbox ? path.posix.resolve(WORKSPACE, rawPath) : rawPath;
+    if (inSandbox && !filePath.startsWith(WORKSPACE + '/')) continue;
     const lineNumber = parseInt(lineNumStr, 10);
     if (isNaN(lineNumber)) continue;
 
-    if (!fileMap.has(filePath)) {
-      fileMap.set(filePath, []);
-    }
-    fileMap.get(filePath)!.push({ lineNumber, lineContent: lineContent.trimEnd() });
+    const matches = fileMap.get(filePath) ?? [];
+    matches.push({ lineNumber, lineContent: lineContent.trimEnd() });
+    fileMap.set(filePath, matches);
     totalMatches++;
   }
 
   const results: SearchResult[] = [];
   for (const [filePath, matches] of fileMap) {
-    const relativePath = path.relative(basePath, filePath);
+    const relativePath = inSandbox ? path.posix.relative(WORKSPACE, filePath) : path.relative(basePath, filePath);
     const fileName = path.basename(filePath);
     results.push({ filePath, relativePath, fileName, matches, matchCount: matches.length });
   }
@@ -71,11 +75,54 @@ function parseGrepOutput(output: string, basePath: string, maxResults: number): 
   return results;
 }
 
+type SearchOptions = { caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean; maxResults?: number };
+
+async function grepFiles(host: WorkspaceHost, root: string, searchTerm: string, options?: SearchOptions) {
+  const maxResults = options?.maxResults || 200;
+
+  // Search all text in the sandbox. Lower-case -r skips symlinks.
+  const args = host.kind === 'agentrun' ? ['-rnIH'] : [
+    '-rn',
+    '--include=*.ts', '--include=*.tsx', '--include=*.js', '--include=*.jsx',
+    '--include=*.json', '--include=*.py', '--include=*.rb', '--include=*.go',
+    '--include=*.rs', '--include=*.java', '--include=*.c', '--include=*.cpp',
+    '--include=*.h', '--include=*.hpp', '--include=*.cs', '--include=*.php',
+    '--include=*.swift', '--include=*.kt', '--include=*.scala', '--include=*.html',
+    '--include=*.css', '--include=*.scss', '--include=*.yaml', '--include=*.yml',
+    '--include=*.xml', '--include=*.sql', '--include=*.sh', '--include=*.md',
+    '--include=*.toml', '--include=*.vue', '--include=*.svelte',
+  ];
+  args.push(
+    '--exclude-dir=node_modules', '--exclude-dir=.git', '--exclude-dir=dist',
+    '--exclude-dir=build', '--exclude-dir=.next', '--exclude-dir=__pycache__',
+    '--exclude-dir=.venv', '--exclude-dir=venv', '--exclude-dir=coverage',
+  );
+
+  if (!options?.caseSensitive) args.push('-i');
+  if (options?.wholeWord) args.push('-w');
+  if (!options?.regex) args.push('-F');
+
+  args.push('--', searchTerm, root);
+
+  const output = await host.exec(['grep', ...args]);
+  return parseGrepOutput(output, root, maxResults, host.kind === 'agentrun');
+}
+
 // No sessionless workspace operations. Project setup is handled by DEV_CHECK_WORKTREE_SETUP.
-async function fileWorkspace(sessionId: string, capability: 'files.read' | 'files.write' = 'files.read') {
+async function workspace(sessionId: string) {
   const session = sessionId && await sessionService.getSession(sessionId);
   if (!session || session.id !== sessionId) throw new Error('Chat not found. File access is disabled.');
-  const host = hostFor(session);
+  return { session, host: hostFor(session) };
+}
+
+async function sandbox(sessionId: string) {
+  const { host } = await workspace(sessionId);
+  if (host.kind !== 'agentrun') throw new Error('This chat does not use an AgentRun sandbox.');
+  return host;
+}
+
+async function fileWorkspace(sessionId: string, capability: 'files.read' | 'files.write' = 'files.read') {
+  const { session, host } = await workspace(sessionId);
   host.require(capability);
   if (host.kind === 'ssh' && session.sshConfig) {
     const root = session.worktreePath || session.sshConfig.remoteWorkdir || '~';
@@ -95,9 +142,17 @@ async function fileWorkspace(sessionId: string, capability: 'files.read' | 'file
 }
 
 export function registerFsHandlers(ipcMain: IpcMain): void {
+  ipcMain.handle(IPC_CHANNELS.SANDBOX_STATE, async (_, sessionId: string) =>
+    (await sandbox(sessionId)).state());
+  ipcMain.handle(IPC_CHANNELS.SANDBOX_WAKE, async (_, sessionId: string) => {
+    const host = await sandbox(sessionId);
+    await host.wake();
+    return host.state();
+  });
+
   ipcMain.handle(IPC_CHANNELS.FS_LIST_FILES, async (_event, sessionId: string, query?: string) => {
     const { session, host } = await fileWorkspace(sessionId);
-    if (!session.worktreePath) return [];
+    if (host.kind !== 'agentrun' && !session.worktreePath) return [];
     const files = await host.files.list();
     if (!query?.trim()) return files;
     const lowerQuery = query.toLowerCase();
@@ -108,6 +163,7 @@ export function registerFsHandlers(ipcMain: IpcMain): void {
   ipcMain.handle(IPC_CHANNELS.FS_READ_FILE, async (_event, filePath: string, sessionId: string) => {
     try {
       const { session, host } = await fileWorkspace(sessionId);
+      if (host.kind === 'agentrun') return { success: true, content: await host.files.read(filePath) };
       const normalizedFilePath = resolveFilePathForSession(filePath, session.worktreePath || session.repoPath);
       return { success: true, content: await host.files.read(normalizedFilePath) };
     } catch (error) {
@@ -148,6 +204,10 @@ export function registerFsHandlers(ipcMain: IpcMain): void {
   ipcMain.handle(IPC_CHANNELS.FS_WRITE_FILE, async (_event, filePath: string, content: string, sessionId: string) => {
     try {
       const { session, host } = await fileWorkspace(sessionId, 'files.write');
+      if (host.kind === 'agentrun') {
+        await host.files.write(filePath, content);
+        return { success: true };
+      }
       const normalizedFilePath = resolveFilePathForSession(filePath, session.worktreePath || session.repoPath);
       await host.files.write(normalizedFilePath, content);
       return { success: true };
@@ -161,46 +221,22 @@ export function registerFsHandlers(ipcMain: IpcMain): void {
     _event,
     sessionId: string,
     searchTerm: string,
-    options?: { caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean; maxResults?: number }
+    options?: SearchOptions
   ) => {
     const { session, host } = await fileWorkspace(sessionId);
-    if (!session.worktreePath || !searchTerm) return [];
+    const root = host.kind === 'agentrun' ? '.' : session.worktreePath;
+    if (!root || !searchTerm) return [];
 
-    const maxResults = options?.maxResults || 200;
-
-    const args = [
-      '-rn',
-      '--include=*.ts', '--include=*.tsx', '--include=*.js', '--include=*.jsx',
-      '--include=*.json', '--include=*.py', '--include=*.rb', '--include=*.go',
-      '--include=*.rs', '--include=*.java', '--include=*.c', '--include=*.cpp',
-      '--include=*.h', '--include=*.hpp', '--include=*.cs', '--include=*.php',
-      '--include=*.swift', '--include=*.kt', '--include=*.scala', '--include=*.html',
-      '--include=*.css', '--include=*.scss', '--include=*.yaml', '--include=*.yml',
-      '--include=*.xml', '--include=*.sql', '--include=*.sh', '--include=*.md',
-      '--include=*.toml', '--include=*.vue', '--include=*.svelte',
-      '--exclude-dir=node_modules', '--exclude-dir=.git', '--exclude-dir=dist',
-      '--exclude-dir=build', '--exclude-dir=.next', '--exclude-dir=__pycache__',
-      '--exclude-dir=.venv', '--exclude-dir=venv', '--exclude-dir=coverage',
-    ];
-
-    if (!options?.caseSensitive) args.push('-i');
-    if (options?.wholeWord) args.push('-w');
-    if (!options?.regex) args.push('-F');
-
-    args.push('--', searchTerm, session.worktreePath);
-
-    const output = await host.exec(['grep', ...args]);
-    return parseGrepOutput(output, session.worktreePath, maxResults);
+    return grepFiles(host, root, searchTerm, options);
   });
 
   // Search for symbols (functions, classes, methods, etc.)
   ipcMain.handle(IPC_CHANNELS.FS_SEARCH_SYMBOLS, async (_event, sessionId: string, query: string) => {
     const { session, host } = await fileWorkspace(sessionId);
-    if (!session.worktreePath || !query?.trim()) {
+    if ((host.kind !== 'agentrun' && !session.worktreePath) || !query?.trim()) {
       return [];
     }
 
-    const files = await host.files.list();
     const symbolResults: Array<{
       name: string;
       kind: string;
@@ -234,47 +270,57 @@ export function registerFsHandlers(ipcMain: IpcMain): void {
       /^impl(?:<[^>]*>)?\s+(\w+)/,
     ];
 
-    for (const file of files.filter((f) => f.type === 'file').slice(0, 100)) {
-      try {
-        const content = await host.files.read(file.path);
-        const lines = content.split('\n');
+    function collectSymbol(filePath: string, relativePath: string, line: string, lineNumber: number) {
+      for (const pattern of symbolPatterns) {
+        const match = line.match(pattern);
+        if (match && match[1]) {
+          const symbolName = match[1];
 
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i];
+          // Filter by query
+          if (symbolName.toLowerCase().includes(lowerQuery)) {
+            // Determine symbol kind
+            let kind = 'symbol';
+            if (/class\s/.test(line)) kind = 'class';
+            else if (/interface\s/.test(line)) kind = 'interface';
+            else if (/type\s/.test(line)) kind = 'type';
+            else if (/(?:function|def|fn)\s/.test(line) || /^\s*(?:async\s+)?(\w+)\s*\(/.test(line)) kind = 'function';
+            else if (/struct\s/.test(line)) kind = 'struct';
+            else if (/const\s/.test(line)) kind = 'const';
 
-          for (const pattern of symbolPatterns) {
-            const match = line.match(pattern);
-            if (match && match[1]) {
-              const symbolName = match[1];
+            symbolResults.push({
+              name: symbolName,
+              kind,
+              path: filePath,
+              relativePath,
+              lineNumber,
+              detail: line.trim().substring(0, 80),
+            });
 
-              // Filter by query
-              if (symbolName.toLowerCase().includes(lowerQuery)) {
-                // Determine symbol kind
-                let kind = 'symbol';
-                if (/class\s/.test(line)) kind = 'class';
-                else if (/interface\s/.test(line)) kind = 'interface';
-                else if (/type\s/.test(line)) kind = 'type';
-                else if (/(?:function|def|fn)\s/.test(line) || /^\s*(?:async\s+)?(\w+)\s*\(/.test(line)) kind = 'function';
-                else if (/struct\s/.test(line)) kind = 'struct';
-                else if (/const\s/.test(line)) kind = 'const';
-
-                symbolResults.push({
-                  name: symbolName,
-                  kind,
-                  path: file.path,
-                  relativePath: file.relativePath,
-                  lineNumber: i + 1,
-                  detail: line.trim().substring(0, 80),
-                });
-
-                // Only include first match per line
-                break;
-              }
-            }
+            // Only include first match per line
+            break;
           }
         }
-      } catch {
-        // Skip files that can't be read
+      }
+    }
+
+    if (host.kind === 'agentrun') {
+      // Filter lines in the sandbox in one exec. The protocol already limits
+      // command output. Apply the symbol result limit only after ranking.
+      const files = await grepFiles(host, '.', query, { maxResults: Infinity });
+      for (const file of files) {
+        for (const { lineContent, lineNumber } of file.matches) {
+          collectSymbol(file.filePath, file.relativePath, lineContent, lineNumber);
+        }
+      }
+    } else {
+      const files = await host.files.list();
+      for (const file of files.filter(f => f.type === 'file').slice(0, 100)) {
+        try {
+          const content = await host.files.read(file.path);
+          content.split('\n').forEach((line, i) => collectSymbol(file.path, file.relativePath, line, i + 1));
+        } catch {
+          // Skip files that can't be read.
+        }
       }
     }
 

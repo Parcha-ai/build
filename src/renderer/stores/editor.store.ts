@@ -1,4 +1,4 @@
-import { workspaceUnavailableMessage } from '../../shared/utils/session-backend';
+import { sessionBackend } from '../../shared/utils/session-backend';
 import { create } from 'zustand';
 
 // Check if running in Electron environment
@@ -199,7 +199,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     const { useSessionStore } = await import('./session.store');
     const owner = useSessionStore.getState().sessions.find(session => session.id === activeSessionId);
-    if (owner && workspaceUnavailableMessage(owner, 'files')) {
+    let sandbox = false;
+    try {
+      sandbox = !!owner && sessionBackend(owner) === 'agentrun';
+    } catch {
+      set(state => updateEditorWorkspace(state, activeSessionId, workspace => ({
+        ...workspace, isEditorOpen: true, isLoading: false, error: 'Unknown workspace. File access is disabled.',
+      })));
+      return;
+    }
+    if (sandbox && !owner?.agentrunConfig?.runId) {
       set(state => updateEditorWorkspace(state, activeSessionId, workspace => ({
         ...workspace, isEditorOpen: true, isLoading: false,
       })));
@@ -217,6 +226,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       set((state) => updateEditorWorkspace(state, activeSessionId, (current) => ({
         ...current,
         activeTabId: existingTab.id,
+        error: null,
         isEditorOpen: true,
         tabs: current.tabs.map(tab => tab.id === existingTab.id
           ? { ...tab, lineNumber: normalizedLineNumber ?? tab.lineNumber }
@@ -232,13 +242,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((state) => updateEditorWorkspace(state, activeSessionId, (current) => ({
       ...current,
       isLoading: true,
+      isEditorOpen: sandbox || current.isEditorOpen,
       error: null,
     })));
 
     try {
       console.log('[EditorStore] Reading file via IPC, sessionId:', activeSessionId);
       const result = await window.electronAPI.fs.readFile(normalizedFilePath, activeSessionId);
-      console.log('[EditorStore] Read result:', result);
 
       if (!result.success) {
         console.error('[EditorStore] Failed to read file:', result.error);
@@ -333,6 +343,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((state) => updateEditorWorkspace(state, state.activeSessionId, (workspace) => ({
       ...workspace,
       activeTabId: tabId,
+      error: null,
     })));
   },
 
@@ -379,8 +390,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           if (t.id !== tabId) return t;
           return {
             ...t,
-            originalContent: t.content,
-            isDirty: false,
+            originalContent: tab.content,
+            isDirty: t.content !== tab.content,
           };
         }),
         error: null,

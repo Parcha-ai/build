@@ -10,7 +10,7 @@ import type { Session } from '../src/shared/types';
 const local = { id: 'local', worktreePath: '/fake/checkout' } as Session;
 const remote = {
   id: 'remote', worktreePath: '', repoPath: '',
-  agentrunConfig: { serverId: 'box', serverUrl: 'https://box.example' },
+  agentrunConfig: { runId: 'fixture', serverId: 'box', serverUrl: 'https://box.example' },
 } as Session;
 const sessions = [
   local, remote,
@@ -109,8 +109,8 @@ test('local scan methods deny AgentRun before walking directories or using cache
 });
 
 test('command lookup, source listing and legacy path-only scans cannot bypass host checks', async () => {
-  await assert.rejects(invoke(C.EXTENSION_GET_COMMAND, 'test', { sessionId: remote.id }), /box.example/);
-  await assert.rejects(invoke(C.EXTENSION_LIST_AVAILABLE_SKILLS, 'fake', { sessionId: remote.id }), /box.example/);
+  await assert.rejects(invoke(C.EXTENSION_GET_COMMAND, 'test', { sessionId: remote.id }), /desktop extensions/);
+  await assert.rejects(invoke(C.EXTENSION_LIST_AVAILABLE_SKILLS, 'fake', { sessionId: remote.id }), /desktop extensions/);
   for (const channel of scans) await assert.rejects(invoke(channel, '/fake/checkout'), /Chat not found/);
   assert.deepEqual(calls, []);
 });
@@ -118,7 +118,7 @@ test('command lookup, source listing and legacy path-only scans cannot bypass ho
 test('skill installation cannot run npx for an AgentRun session', async () => {
   const result = await invoke(C.EXTENSION_INSTALL_SKILL, 'fake', { sessionId: remote.id });
   assert.deepEqual(calls, []);
-  assert.match(JSON.stringify(result), /box.example/);
+  assert.match(JSON.stringify(result), /desktop extensions/);
 });
 
 for (const id of ['remote', 'local', 'ssh']) {

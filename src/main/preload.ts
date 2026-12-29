@@ -27,6 +27,7 @@ import type {
   OpenClawConfig,
   AgentRunServer,
   AgentRunSnapshot,
+  SandboxState,
   AgentRunCreateSessionInput,
   FocusTask,
   GoogleCalendarEvent,
@@ -234,6 +235,13 @@ const electronAPI = {
     },
   },
 
+  sandbox: {
+    state: (sessionId: string): Promise<SandboxState> =>
+      ipcRenderer.invoke(IPC_CHANNELS.SANDBOX_STATE, sessionId),
+    wake: (sessionId: string): Promise<SandboxState> =>
+      ipcRenderer.invoke(IPC_CHANNELS.SANDBOX_WAKE, sessionId),
+  },
+
   // Terminal
   terminal: {
     create: (sessionId: string): Promise<string> =>
@@ -244,10 +252,17 @@ const electronAPI = {
       ipcRenderer.send(IPC_CHANNELS.TERMINAL_RESIZE, terminalId, cols, rows),
     close: (terminalId: string): void =>
       ipcRenderer.send(IPC_CHANNELS.TERMINAL_CLOSE, terminalId),
+    onExit: (terminalId: string, callback: (reason?: string) => void) => {
+      const channel = `${IPC_CHANNELS.TERMINAL_EXIT}:${terminalId}`;
+      const handler = (_: IpcRendererEvent, reason?: string) => callback(reason);
+      ipcRenderer.on(channel, handler);
+      return () => ipcRenderer.removeListener(channel, handler);
+    },
     onOutput: (terminalId: string, callback: (data: string) => void) => {
       const channel = `${IPC_CHANNELS.TERMINAL_OUTPUT}:${terminalId}`;
       const handler = (_: IpcRendererEvent, data: string) => callback(data);
       ipcRenderer.on(channel, handler);
+      ipcRenderer.send(IPC_CHANNELS.TERMINAL_LISTEN, terminalId);
       return () => ipcRenderer.removeListener(channel, handler);
     },
   },

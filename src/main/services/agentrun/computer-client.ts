@@ -39,7 +39,10 @@ export class ComputerClient {
   private probe?: Promise<Hello>;
   private waking?: Promise<void>;
   private ended = false;
+  private readonly waiters = new Set<(error?: Error) => void>();
   generation = 0;
+  lastParkGeneration = 0;
+  asleep = false;
 
   constructor(private readonly api: AgentRunClient | (() => AgentRunClient), readonly runId: string) {
     if (!runId || /[/\\?#\0]/.test(runId) || ['.', '..'].includes(runId)) throw new Error('Invalid run ID.');
@@ -47,7 +50,29 @@ export class ComputerClient {
 
   private connection() { return typeof this.api === 'function' ? this.api() : this.api; }
 
-  markProcessesEnded(): void { this.ended = true; this.generation++; }
+  markProcessesEnded(): void {
+    this.ended = true;
+    this.generation++;
+    this.waiters.forEach(finish => finish(new ComputerError('gone', PROCESSES_ENDED)));
+  }
+
+  /** A parked terminal waits for the panel or chat to observe a live computer.
+   * It cannot initiate traffic, even if left open overnight. */
+  async waitUntilReady(signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    if (!this.asleep) return;
+    await new Promise<void>((resolve, reject) => {
+      const cancel = () => finish(signal.reason);
+      const finish = (error?: Error) => {
+        signal.removeEventListener('abort', cancel);
+        this.waiters.delete(finish);
+        if (error) reject(error);
+        else resolve();
+      };
+      this.waiters.add(finish);
+      signal.addEventListener('abort', cancel, { once: true });
+    });
+  }
 
   private async unavailable(error: AgentRunApiError, signal?: AbortSignal): Promise<ComputerError> {
     if (error.status === 401 || error.status === 403) return new ComputerError('refused', 'Sandbox access denied. Check your server sign-in and permissions.');
@@ -99,7 +124,10 @@ export class ComputerClient {
       return await this.send<T>(method, params, signal);
     } catch (error) {
       if (error instanceof ComputerError && ['gone', 'asleep'].includes(error.code)) {
-        if (error.code === 'asleep') this.generation++;
+        if (error.code === 'asleep' && !this.asleep) {
+          this.asleep = true;
+          this.lastParkGeneration = ++this.generation;
+        }
         if (error.code === 'gone') this.markProcessesEnded();
       }
       throw error;
@@ -112,6 +140,8 @@ export class ComputerClient {
           || !Array.isArray(value.groups) || !value.groups.every(group => typeof group === 'string')) {
         throw new ComputerError('refused', 'This sandbox requires Linux computer protocol 0.2 or a compatible version.');
       }
+      this.asleep = false;
+      this.waiters.forEach(finish => finish());
       return value;
     }).finally(() => { this.probe = undefined; });
     return this.probe;
@@ -136,10 +166,11 @@ export class ComputerClient {
 
   wake(): Promise<void> {
     if (!this.waking) {
-      this.generation++;
       // hello alone cannot start a lazy sandbox. A stat is an active, non-mutating call.
       this.waking = this.send<{ type: string }>('files.stat', { path: WORKSPACE }, undefined, true).then(async stat => {
         if (stat.type !== 'dir') throw new ComputerError('refused', 'The sandbox has no workspace directory.');
+        // A passive probe may have started before the wake request.
+        if (this.probe) await this.probe.catch(() => undefined);
         await this.hello();
       }).catch(error => {
         if (error instanceof ComputerError && error.code === 'asleep') {
@@ -155,6 +186,15 @@ export class ComputerClient {
     if (!Array.isArray(argv) || !argv[0] || argv.some(arg => typeof arg !== 'string' || arg.includes('\0'))) throw new Error('Invalid command arguments.');
     if (cwd !== WORKSPACE && (!cwd.startsWith(WORKSPACE + '/') || cwd.split('/').includes('..'))) throw new Error('Invalid workspace directory.');
     await this.ready('exec');
+    if (cwd !== WORKSPACE) {
+      let path = WORKSPACE;
+      for (const part of cwd.slice(WORKSPACE.length + 1).split('/')) {
+        if (!part || part === '.' || /[\\\0]/.test(part)) throw new Error('Invalid workspace directory.');
+        path += '/' + part;
+        const stat = await this.call<{ type: string }>('files.stat', { path, follow: false });
+        if (stat.type !== 'dir') throw new Error('Expected a workspace directory without links.');
+      }
+    }
     const result = await this.call<ComputerExecResult>('exec.run', { argv, cwd, timeoutMs: 30_000 });
     if ((result.exitCode !== null && !Number.isInteger(result.exitCode))
       || typeof result.truncated !== 'boolean' || typeof result.timedOut !== 'boolean') throw invalid();

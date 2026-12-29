@@ -53,7 +53,11 @@ export const IPC_CHANNELS = {
   DOCKER_REMOTE_OVERVIEW: 'docker:remote-overview',
 
   // Terminal channels
+  SANDBOX_STATE: 'sandbox:state',
+  SANDBOX_WAKE: 'sandbox:wake',
   TERMINAL_CREATE: 'terminal:create',
+  TERMINAL_LISTEN: 'terminal:listen',
+  TERMINAL_EXIT: 'terminal:exit',
   TERMINAL_INPUT: 'terminal:input',
   TERMINAL_OUTPUT: 'terminal:output',
   TERMINAL_RESIZE: 'terminal:resize',

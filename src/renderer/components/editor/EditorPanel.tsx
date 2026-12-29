@@ -3,7 +3,8 @@ import Editor, { OnMount, OnChange, BeforeMount, loader } from '@monaco-editor/r
 import * as monaco from 'monaco-editor';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { X, Save, FileText, Circle, Loader2, Eye, Edit3 } from 'lucide-react';
+import { SandboxFiles } from './SandboxFiles';
+import { X, Save, Folder, FileText, Circle, Loader2, Eye, Edit3 } from 'lucide-react';
 import { useEditorStore } from '../../stores/editor.store';
 import { useUIStore } from '../../stores/ui.store';
 import { useSessionStore } from '../../stores/session.store';
@@ -14,9 +15,11 @@ const PRIMARY_MODIFIER_KEY: 'metaKey' | 'ctrlKey' = /mac/i.test(navigator.platfo
 
 interface EditorPanelProps {
   onClose?: () => void;
+  sandboxId?: string;
 }
 
-export default function EditorPanel({ onClose }: EditorPanelProps) {
+export default function EditorPanel({ onClose, sandboxId }: EditorPanelProps) {
+  const [browse, setBrowse] = React.useState(false);
   const {
     tabs,
     activeTabId,
@@ -37,9 +40,11 @@ export default function EditorPanel({ onClose }: EditorPanelProps) {
   const editorRef = useRef<unknown>(null);
   const activeTab = tabs.find(tab => tab.id === activeTabId);
 
+  useEffect(() => { setBrowse(false); }, [activeTabId, sandboxId]);
+
   // Auto-open HTML preview panel when an HTML file is opened
   React.useEffect(() => {
-    if (activeTab?.language === 'html' && activeSessionId) {
+    if (!sandboxId && activeTab?.language === 'html' && activeSessionId) {
       setHtmlArtifact(activeSessionId, {
         html: activeTab.content,
         messageId: `editor-${activeTab.id}`,
@@ -47,7 +52,7 @@ export default function EditorPanel({ onClose }: EditorPanelProps) {
       });
       showHtmlPanel();
     }
-  }, [activeTab?.id, activeTab?.language]);
+  }, [activeTab?.id, activeTab?.language, sandboxId]);
 
   const handleClose = () => {
     closeEditor();
@@ -210,28 +215,36 @@ export default function EditorPanel({ onClose }: EditorPanelProps) {
       <div className="h-11 flex items-center justify-between bg-ink-1 border-b border-line">
         {/* Tabs */}
         <div className="flex-1 flex items-center gap-0.5 px-2 overflow-x-auto">
+          {sandboxId && (
+            <button title="Browse sandbox files" aria-pressed={browse || !activeTab}
+              onClick={() => setBrowse(value => !value)} className="p-1.5 text-fg-3 hover:bg-white/5">
+              <Folder size={15} />
+            </button>
+          )}
           {tabs.map(tab => (
-            <button
+            <div
               key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
               className={`flex items-center gap-1.5 h-7 px-2.5 text-[12.5px] whitespace-nowrap transition-colors ${
                 tab.id === activeTabId
                   ? 'bg-[#262626] text-fg'
                   : 'text-fg-4 hover:text-fg-2'
               }`}
             >
-              <FileText size={13} className="flex-shrink-0 opacity-70" />
-              <span className="truncate max-w-[150px]">{tab.fileName}</span>
+              <button className="flex h-full items-center gap-1.5" onClick={() => { setBrowse(false); setActiveTab(tab.id); }}>
+                <FileText size={13} className="flex-shrink-0 opacity-70" />
+                <span className="truncate max-w-[150px]">{tab.fileName}</span>
+              </button>
               {tab.isDirty && (
                 <Circle size={7} className="fill-accent text-accent flex-shrink-0" />
               )}
               <button
+                aria-label={`Close ${tab.fileName}`}
                 onClick={(e) => handleTabClose(e, tab.id)}
                 className="ml-0.5 p-0.5 text-fg-5 hover:text-fg hover:bg-white/10"
               >
                 <X size={12} />
               </button>
-            </button>
+            </div>
           ))}
         </div>
 
@@ -258,7 +271,7 @@ export default function EditorPanel({ onClose }: EditorPanelProps) {
             </button>
           )}
           {/* HTML preview opens in the HTML preview panel */}
-          {activeTab?.language === 'html' && (
+          {!sandboxId && activeTab?.language === 'html' && (
             <button
               onClick={() => {
                 if (!activeTab || !activeSessionId) return;
@@ -286,7 +299,7 @@ export default function EditorPanel({ onClose }: EditorPanelProps) {
               Save
             </button>
           )}
-          {activeTab && activeSessionId && (
+          {!sandboxId && activeTab && activeSessionId && (
             <button
               onClick={() => window.electronAPI.fs.openPath(activeTab.filePath, activeSessionId)}
               className="w-7 h-7 flex items-center justify-center text-fg-4 hover:text-fg hover:bg-claude-surface-hover transition-colors"
@@ -310,7 +323,7 @@ export default function EditorPanel({ onClose }: EditorPanelProps) {
       </div>
 
       {/* File path breadcrumb */}
-      {activeTab && (
+      {activeTab && !browse && (
         <div className="px-3 py-1.5 bg-ink-1 border-b border-line">
           <span className="text-[11.5px] font-mono text-fg-4">
             {activeTab.filePath}
@@ -320,7 +333,9 @@ export default function EditorPanel({ onClose }: EditorPanelProps) {
 
       {/* Editor area */}
       <div className="flex-1 relative overflow-hidden">
-        {isLoading ? (
+        {sandboxId && (browse || (!activeTab && !isLoading && !error)) ? (
+          <SandboxFiles key={sandboxId} sessionId={sandboxId} onSelect={() => setBrowse(false)} />
+        ) : isLoading ? (
           <div className="absolute inset-0 flex items-center justify-center">
             <Loader2 className="w-6 h-6 animate-spin text-accent" />
           </div>
@@ -359,7 +374,7 @@ export default function EditorPanel({ onClose }: EditorPanelProps) {
               // NOTE: Do NOT use key prop here - it forces remount and causes model leaks
               // Monaco handles model switching internally via the path prop
               height="100%"
-              path={activeTab.filePath} // Monaco uses this for model management
+              path={sandboxId ? `sandbox://${encodeURIComponent(sandboxId)}/${encodeURIComponent(activeTab.filePath)}` : activeTab.filePath}
               language={activeTab.language}
               value={activeTab.content}
               theme="claudette-dark"

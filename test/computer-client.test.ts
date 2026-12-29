@@ -69,3 +69,53 @@ test('exec keeps argv intact, returns decoded streams and never retries an ambig
   await assert.rejects(client.call('process.write', { id: 'p1', data: 'YQ==' }), { code: 'transport' });
   assert.equal(calls.length, 3);
 });
+
+test('idle polls suspend terminals once, and only a successful hello releases them', async t => {
+  const { client, calls } = await fixture(t, [
+    parked, { run_id: 'test-run', idle_paused: true }, parked, { run_id: 'test-run', idle_paused: true },
+    ok({ type: 'dir' }), ok(hello),
+  ]);
+  await client.state();
+  assert.equal(client.lastParkGeneration, 1);
+  const stop = new AbortController();
+  let ready = false;
+  const waiting = client.waitUntilReady(stop.signal).then(() => { ready = true; });
+  await client.state();
+  assert.equal(ready, false);
+  assert.equal(client.generation, 1);
+  assert.equal(calls.length, 4);
+  await client.wake();
+  await waiting;
+  await client.waitUntilReady(stop.signal);
+  assert.equal(client.asleep, false);
+  assert.equal(calls.length, 6);
+});
+
+test('a command cannot select a working directory through a link or traversal', async t => {
+  const { client, calls } = await fixture(t, [ok(hello), ok({ type: 'symlink', target: '/tmp' })]);
+  for (const dir of ['/tmp', '/workspace/../tmp', '/workspace2', '/workspace/link/sub']) {
+    await assert.rejects(client.exec(['pwd'], dir), /workspace|link/);
+  }
+  assert.ok(calls.every(c => (c.body as { method: string }).method !== 'exec.run'));
+});
+
+test('a failed save cleans up the temporary file and never replaces the target', async t => {
+  const { ComputerFiles } = await import('../src/main/services/agentrun/computer-files');
+  const { client, calls } = await fixture(t, [
+    ok(hello), ok({ type: 'file', mode: 0o755 }), ok({ size: 512 * 1024 }),
+    { ok: false, error: { code: 'limit', message: 'No space' } }, ok({}),
+  ]);
+  await assert.rejects(new ComputerFiles(client).write('test.txt', 'a'.repeat(512 * 1024 + 1)), /No space/);
+  const commands = calls.map(c => c.body as { method: string; params: { path: string; mode: number } });
+  assert.deepEqual(commands.map(c => c.method), ['hello', 'files.stat', 'files.write', 'files.write', 'files.remove']);
+  assert.equal(commands[3].params.mode, 0o755);
+  assert.notEqual(commands[2].params.path, '/workspace/test.txt');
+  assert.equal(commands[4].params.path, commands[2].params.path);
+});
+
+test('an incompatible listing cannot loop forever on the same page', async t => {
+  const { ComputerFiles } = await import('../src/main/services/agentrun/computer-files');
+  const page = ok({ entries: [{ path: '/workspace/test', type: 'file' }], truncated: true });
+  const { client } = await fixture(t, [ok(hello), page, page]);
+  await assert.rejects(new ComputerFiles(client).list(), /listing/);
+});

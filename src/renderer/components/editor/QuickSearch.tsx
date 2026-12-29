@@ -130,7 +130,10 @@ export default function QuickSearch() {
   } = useUIStore();
 
   const [query, setQuery] = useState('');
-  const notice = useWorkspaceNotice('files');
+  const notice = useWorkspaceNotice('files', isQuickSearchOpen);
+  const [fileError, setFileError] = useState('');
+  const [symbolError, setSymbolError] = useState('');
+  const [loadingSymbols, setLoadingSymbols] = useState(false);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
@@ -397,29 +400,19 @@ export default function QuickSearch() {
     }
   }, [query]);
 
-  // Load files when opened
+  // Ignore results from an earlier open or a workspace that has gone to sleep.
   useEffect(() => {
-    console.log('[QuickSearch] Effect triggered - isOpen:', isQuickSearchOpen, 'activeSessionId:', activeSessionId);
-    if (isQuickSearchOpen && activeSessionId && !notice) {
-      setIsLoading(true);
-      console.log('[QuickSearch] Loading files for session:', activeSessionId);
-      window.electronAPI.fs.listFiles(activeSessionId)
-        .then((files) => {
-          console.log('[QuickSearch] Loaded', files.length, 'files from session', activeSessionId);
-          console.log('[QuickSearch] Sample files:', files.slice(0, 5).map(f => f.relativePath));
-          setAllFiles(files);
-          setIsLoading(false);
-        })
-        .catch((error) => {
-          console.error('[QuickSearch] Failed to load files for session', activeSessionId, ':', error);
-          console.error('[QuickSearch] Error details:', error.message, error.stack);
-          setAllFiles([]); // Ensure we clear stale data
-          setIsLoading(false);
-        });
-    } else if (isQuickSearchOpen && !activeSessionId) {
-      console.warn('[QuickSearch] ⚠️  No active session - file search will be empty. Please create or select a session.');
-      setAllFiles([]);
-    }
+    setAllFiles([]);
+    setFileError('');
+    setIsLoading(false);
+    if (!isQuickSearchOpen || !activeSessionId || notice) return;
+    let cancelled = false;
+    setIsLoading(true);
+    window.electronAPI.fs.listFiles(activeSessionId)
+      .then(files => { if (!cancelled) setAllFiles(files); })
+      .catch(error => { if (!cancelled) setFileError(String(error)); })
+      .finally(() => { if (!cancelled) setIsLoading(false); });
+    return () => { cancelled = true; };
   }, [isQuickSearchOpen, activeSessionId, notice]);
 
   // Focus input when opened
@@ -554,7 +547,9 @@ export default function QuickSearch() {
 
   // Async symbol search
   useEffect(() => {
-    if (searchMode !== 'symbols' || !activeSessionId) return;
+    setSymbolError('');
+    setLoadingSymbols(false);
+    if (!isQuickSearchOpen || searchMode !== 'symbols' || !activeSessionId) return;
 
     const searchQuery = query.replace(/^@/, '').trim();
     if (notice || searchQuery.length < 2) {
@@ -562,9 +557,11 @@ export default function QuickSearch() {
       return;
     }
 
-    setIsLoading(true);
+    setLoadingSymbols(true);
+    let cancelled = false;
     window.electronAPI.fs.searchSymbols(activeSessionId, searchQuery)
       .then((symbols: SymbolEntry[]) => {
+        if (cancelled) return;
         const symbolResults: SearchResult[] = symbols.map(s => ({
           type: 'symbol' as const,
           id: `${s.path}:${s.lineNumber}`,
@@ -576,14 +573,16 @@ export default function QuickSearch() {
           icon: <Hash size={16} className="text-fg-4" />,
         }));
         setResults([...filteredResults, ...symbolResults]);
-        setIsLoading(false);
+        setLoadingSymbols(false);
       })
       .catch((error) => {
-        console.error('Failed to search symbols:', error);
+        if (cancelled) return;
+        setSymbolError(String(error));
         setResults(filteredResults);
-        setIsLoading(false);
+        setLoadingSymbols(false);
       });
-  }, [query, searchMode, activeSessionId, filteredResults, notice]);
+    return () => { cancelled = true; };
+  }, [query, searchMode, activeSessionId, filteredResults, notice, isQuickSearchOpen]);
 
   // Update results when filtered results change (non-symbol modes)
   useEffect(() => {
@@ -650,12 +649,12 @@ export default function QuickSearch() {
       setActiveSession(result.sessionId);
       closeQuickSearch();
     } else if (result.type === 'file' || result.type === 'symbol') {
-      if (result.path) {
-        openFile(result.path, result.lineNumber);
+      if (!notice && result.path && activeSessionId) {
+        openFile(result.path, result.lineNumber, activeSessionId);
       }
       closeQuickSearch();
     }
-  }, [isCommandCenterActive, toggleCommandCenter, setActiveSession, openFile, closeQuickSearch]);
+  }, [isCommandCenterActive, toggleCommandCenter, setActiveSession, openFile, closeQuickSearch, notice, activeSessionId]);
 
   // Scroll selected item into view
   useEffect(() => {
@@ -707,6 +706,8 @@ export default function QuickSearch() {
   };
 
   if (!isQuickSearchOpen) return null;
+  const searchNotice = searchMode === 'commands' || searchMode === 'sessions'
+    ? undefined : notice || (searchMode === 'symbols' ? symbolError : fileError);
 
   return (
     <div
@@ -731,7 +732,7 @@ export default function QuickSearch() {
             spellCheck={false}
           />
           {getModeIndicator()}
-          {isLoading && <Loader2 size={15} className="text-accent animate-spin" />}
+          {(isLoading || loadingSymbols) && <Loader2 size={15} className="text-accent animate-spin" />}
           <button
             onClick={closeQuickSearch}
             className="w-7 h-7 flex items-center justify-center hover:bg-claude-surface-hover transition-colors"
@@ -740,14 +741,17 @@ export default function QuickSearch() {
           </button>
         </div>
 
+        {searchNotice && (
+          <div className="px-4 py-2 text-center text-fg-4 text-[13px]">{searchNotice}</div>
+        )}
         {/* Results */}
         <div
           ref={resultsRef}
           className="max-h-[400px] overflow-y-auto"
         >
-          {results.length === 0 ? (
+          {results.length === 0 ? searchNotice ? null : (
             <div className="px-4 py-8 text-center text-fg-4 text-[13px]">
-              {notice && (searchMode === 'files' || searchMode === 'symbols') ? notice : query.trim() ? 'No results found' : (
+              {query.trim() ? 'No results found' : (
                 <div className="space-y-2">
                   <p>Type to search...</p>
                   <div className="flex justify-center gap-4 font-mono text-[10.5px] text-fg-5">

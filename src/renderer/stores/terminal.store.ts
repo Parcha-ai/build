@@ -8,6 +8,7 @@ interface TerminalStore {
   bySession: Record<string, SessionTerminals>;
   starting: Record<string, boolean>;
   errors: Record<string, string | undefined>;
+  exits: Record<string, string | undefined>;
   open: (sessionId: string) => Promise<void>;
   close: (sessionId: string, id: string) => void;
   select: (sessionId: string, id: string) => void;
@@ -28,11 +29,14 @@ export const useTerminalStore = create<TerminalStore>((set, get) => {
     bySession: {},
     starting: {},
     errors: {},
+    exits: {},
     open: async (sessionId) => {
       if (get().starting[sessionId]) return;
       note(sessionId, true);
       try {
-        const id = await startTerminal(sessionId);
+        const id = await startTerminal(sessionId, (terminalId, reason) => {
+          set(state => ({ exits: { ...state.exits, [terminalId]: reason } }));
+        });
         update(sessionId, (prev) => addTerminal(prev, id));
         note(sessionId, false);
       } catch (error) {
@@ -42,6 +46,11 @@ export const useTerminalStore = create<TerminalStore>((set, get) => {
     },
     close: (sessionId, id) => {
       disposeTerminal(id);
+      if (get().exits[id]) {
+        const exits = { ...get().exits };
+        delete exits[id];
+        set({ exits });
+      }
       const wasLast = get().bySession[sessionId]?.tabs.length === 1;
       // Hide the panel first, so an empty one doesn't start a new shell.
       const ui = useUIStore.getState();

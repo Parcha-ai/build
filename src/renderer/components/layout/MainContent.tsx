@@ -53,13 +53,12 @@ function GenericTopBar({ title }: { title: string }) {
 
 const PRIMARY_MODIFIER_KEY: 'metaKey' | 'ctrlKey' = /mac/i.test(navigator.platform) ? 'metaKey' : 'ctrlKey';
 
-function WorkspaceNotice({ message }: { message: string }) {
+function WorkspaceNotice({ message }: { message: React.ReactNode }) {
   return <div role="status" className="flex h-full items-center justify-center px-6 text-center text-[13px] text-fg-4 break-words">{message}</div>;
 }
 
 export default function MainContent() {
-  const terminalNotice = useWorkspaceNotice('terminal');
-  const filesNotice = useWorkspaceNotice('files');
+  const extensionsNotice = useWorkspaceNotice('extensions');
   const gitNotice = useWorkspaceNotice('git');
 
   const sidePanelMenu = useSidePanelMenu();
@@ -111,6 +110,8 @@ export default function MainContent() {
   const agentViewSelectedSessionId = useUIStore((s) => s.agentViewSelectedSessionId);
   const isEditorOpen = useEditorStore((s) => s.isEditorOpen);
   const closeEditor = useEditorStore((s) => s.closeEditor);
+  const terminalNotice = useWorkspaceNotice('terminal', isTerminalPanelOpen);
+  const filesNotice = useWorkspaceNotice('files', isEditorOpen);
   const [isPanelResizing, setIsPanelResizing] = useState(false);
   const [isMobileBrowserResizing, setIsMobileBrowserResizing] = useState(false);
   const [isSessionSplitDropActive, setIsSessionSplitDropActive] = useState(false);
@@ -745,7 +746,7 @@ export default function MainContent() {
                         // Showing the panel starts the first terminal; otherwise add one.
                         const hasTerminals = Boolean(useTerminalStore.getState().bySession[activeSession.id]?.tabs.length);
                         if (!isTerminalPanelOpen) toggleTerminalPanel();
-                        if (terminalNotice) setTerminalFront(activeSession.id, true);
+                        if (terminalNotice || (activeSession.agentrunConfig && !isTerminalPanelOpen)) setTerminalFront(activeSession.id, true);
                         else if (hasTerminals || isTerminalPanelOpen) void openTerminal(activeSession.id);
                         if (captainSideId) selectCaptainTab(captainSideId, PANELS_TAB);
                       }}
@@ -863,7 +864,7 @@ export default function MainContent() {
                 {/* Editor panel */}
                 {isEditorOpen && (
                   <div className={`flex flex-col overflow-hidden ${(isBrowserPanelOpen || isGitPanelOpen) ? 'flex-1' : 'h-full'}`}>
-                    {filesNotice ? <WorkspaceNotice message={filesNotice} /> : <EditorPanel onClose={closeEditor} />}
+                    {filesNotice ? <WorkspaceNotice message={filesNotice} /> : <EditorPanel onClose={closeEditor} sandboxId={activeSession.agentrunConfig ? activeSession.id : undefined} />}
                   </div>
                 )}
 
@@ -884,7 +885,7 @@ export default function MainContent() {
                         </button>
                       </div>
                       <div className="flex-1 overflow-hidden">
-                        {filesNotice ? <WorkspaceNotice message={filesNotice} /> : <ExtensionsExplorer sessionId={activeSession.id} projectPath={activeSession.worktreePath} />}
+                        {extensionsNotice ? <WorkspaceNotice message={extensionsNotice} /> : <ExtensionsExplorer sessionId={activeSession.id} projectPath={activeSession.worktreePath} />}
                       </div>
                     </div>
                   </>
@@ -959,7 +960,7 @@ export default function MainContent() {
                     </button>
                   </div>
                   <div className="flex-1 overflow-hidden">
-                    {filesNotice ? <WorkspaceNotice message={filesNotice} /> : <ExtensionsExplorer sessionId={activeSession.id} projectPath={activeSession.worktreePath} />}
+                    {extensionsNotice ? <WorkspaceNotice message={extensionsNotice} /> : <ExtensionsExplorer sessionId={activeSession.id} projectPath={activeSession.worktreePath} />}
                   </div>
                 </div>
               )}

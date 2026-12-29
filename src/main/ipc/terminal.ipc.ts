@@ -1,61 +1,79 @@
-import { IpcMain, IpcMainEvent } from 'electron';
+import type { IpcMain, WebContents } from 'electron';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 import { TerminalService } from '../services/terminal.service';
-import { getMainWindow } from '../index';
 
 const terminalService = new TerminalService();
-
-// Batched output buffers per terminal — flush every 16ms (~60fps)
-const outputBuffers = new Map<string, string>();
-const flushTimers = new Map<string, NodeJS.Timeout>();
 const FLUSH_INTERVAL_MS = 16;
+const MAX_PENDING_CHARS = 1024 * 1024;
 
-function flushOutput(terminalId: string): void {
-  const buffer = outputBuffers.get(terminalId);
-  if (!buffer) return;
-
-  outputBuffers.delete(terminalId);
-  flushTimers.delete(terminalId);
-
-  const mainWindow = getMainWindow();
-  if (mainWindow) {
-    mainWindow.webContents.send(`${IPC_CHANNELS.TERMINAL_OUTPUT}:${terminalId}`, buffer);
-  }
+interface OutputStream {
+  sender: WebContents;
+  listen(): void;
+  close(): void;
 }
 
 export function registerTerminalHandlers(ipcMain: IpcMain): void {
-  ipcMain.handle(IPC_CHANNELS.TERMINAL_CREATE, async (_, sessionId: string) => {
-    const terminalId = await terminalService.createTerminal(sessionId);
+  const streams = new Map<string, OutputStream>();
+  const owned = (sender: WebContents, id: string) => streams.get(id)?.sender === sender;
 
-    // Subscribe to terminal output with batching to prevent IPC flooding
-    terminalService.onOutput(terminalId, (data: string) => {
-      const existing = outputBuffers.get(terminalId) || '';
-      outputBuffers.set(terminalId, existing + data);
+  ipcMain.handle(IPC_CHANNELS.TERMINAL_CREATE, async ({ sender }, sessionId: string) => {
+    // A fast command can print and exit before create() returns to xterm. Hold
+    // both events until that window has subscribed, then flush output first.
+    let listening = false;
+    let output = '';
+    let exit: { reason?: string } | undefined;
+    let timer: NodeJS.Timeout | undefined;
 
-      if (!flushTimers.has(terminalId)) {
-        flushTimers.set(terminalId, setTimeout(() => flushOutput(terminalId), FLUSH_INTERVAL_MS));
+    function close() {
+      clearTimeout(timer);
+      streams.delete(id);
+      sender.removeListener('destroyed', close);
+      terminalService.closeTerminal(id);
+    }
+    function flush() {
+      clearTimeout(timer);
+      timer = undefined;
+      if (sender.isDestroyed()) return close();
+      if (output) sender.send(`${IPC_CHANNELS.TERMINAL_OUTPUT}:${id}`, output);
+      output = '';
+      if (exit) {
+        sender.send(`${IPC_CHANNELS.TERMINAL_EXIT}:${id}`, exit.reason);
+        close();
       }
+    }
+    const id = await terminalService.createTerminal(sessionId, {
+      data(text) {
+        output += text;
+        if (!listening && output.length > MAX_PENDING_CHARS) {
+          output = '\r\n[Output lost before terminal opened]\r\n' + output.slice(-MAX_PENDING_CHARS);
+        }
+        if (listening && !timer) timer = setTimeout(flush, FLUSH_INTERVAL_MS);
+      },
+      exit(reason) {
+        exit = { reason };
+        if (listening) flush();
+      },
     });
-
-    return terminalId;
+    if (sender.isDestroyed()) {
+      terminalService.closeTerminal(id);
+      throw new Error('Terminal window closed.');
+    }
+    sender.once('destroyed', close);
+    timer = setTimeout(close, 30_000); // Renderer disappeared before subscribing.
+    streams.set(id, { sender, close, listen: () => { listening = true; flush(); } });
+    return id;
   });
 
-  ipcMain.on(IPC_CHANNELS.TERMINAL_INPUT, (_, terminalId: string, data: string) => {
-    terminalService.write(terminalId, data);
+  ipcMain.on(IPC_CHANNELS.TERMINAL_LISTEN, ({ sender }, id: string) => {
+    if (owned(sender, id)) streams.get(id)?.listen();
   });
-
-  ipcMain.on(IPC_CHANNELS.TERMINAL_RESIZE, (_, terminalId: string, cols: number, rows: number) => {
-    terminalService.resize(terminalId, cols, rows);
+  ipcMain.on(IPC_CHANNELS.TERMINAL_INPUT, ({ sender }, id: string, data: string) => {
+    if (owned(sender, id)) terminalService.write(id, data);
   });
-
-  ipcMain.on(IPC_CHANNELS.TERMINAL_CLOSE, (_, terminalId: string) => {
-    // Flush any pending output before closing
-    const timer = flushTimers.get(terminalId);
-    if (timer) clearTimeout(timer);
-    flushOutput(terminalId);
-
-    outputBuffers.delete(terminalId);
-    flushTimers.delete(terminalId);
-    terminalService.closeTerminal(terminalId);
+  ipcMain.on(IPC_CHANNELS.TERMINAL_RESIZE, ({ sender }, id: string, cols: number, rows: number) => {
+    if (owned(sender, id)) terminalService.resize(id, cols, rows);
+  });
+  ipcMain.on(IPC_CHANNELS.TERMINAL_CLOSE, ({ sender }, id: string) => {
+    if (owned(sender, id)) streams.get(id)?.close();
   });
 }
