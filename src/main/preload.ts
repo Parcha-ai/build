@@ -29,6 +29,7 @@ import type {
   AgentRunSnapshot,
   AgentRunCreateSessionInput,
   AgentRunHistoryPage,
+  AgentRunModelChoice,
   AgentRunHistoryQuery,
   FocusTask,
   GoogleCalendarEvent,
@@ -306,8 +307,8 @@ const electronAPI = {
       ipcRenderer.on(IPC_CHANNELS.AGENTRUN_SNAPSHOT, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.AGENTRUN_SNAPSHOT, handler);
     },
-    sendMessage: (sessionId: string, message: string, attachments?: unknown[], permissionMode?: string, thinkingMode?: string, model?: string, gstackMode?: string, supplementalMessages?: ChatMessage[], fastMode?: boolean, suppressUserMessage?: boolean, userMessageId?: string, cascadeMode?: boolean): Promise<void> =>
-      ipcRenderer.invoke(IPC_CHANNELS.CLAUDE_SEND_MESSAGE, sessionId, message, attachments, permissionMode, thinkingMode, model, gstackMode, supplementalMessages, fastMode, suppressUserMessage, userMessageId, cascadeMode),
+    sendMessage: (sessionId: string, message: string, attachments?: unknown[], permissionMode?: string, thinkingMode?: string, model?: string, gstackMode?: string, supplementalMessages?: ChatMessage[], fastMode?: boolean, suppressUserMessage?: boolean, userMessageId?: string, cascadeMode?: boolean, choice?: AgentRunModelChoice): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.CLAUDE_SEND_MESSAGE, sessionId, message, attachments, permissionMode, thinkingMode, model, gstackMode, supplementalMessages, fastMode, suppressUserMessage, userMessageId, cascadeMode, choice),
     noteHarnessSwitch: (sessionId: string, fromModel: string, toModel: string): void =>
       ipcRenderer.send(IPC_CHANNELS.CLAUDE_NOTE_HARNESS_SWITCH, { sessionId, fromModel, toModel }),
     resumeRemoteTurn: (sessionId: string, model?: string): Promise<void> =>
@@ -1359,6 +1360,7 @@ const electronAPI = {
   },
 
   agentrun: {
+    retryHeldModelSend: (id: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_RETRY_HELD_MODEL_SEND, id),
     listRuns: (serverId: string, query?: AgentRunHistoryQuery): Promise<AgentRunHistoryPage> =>
       ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_LIST_RUNS, serverId, query),
     openRun: (serverId: string, runId: string): Promise<Session> =>

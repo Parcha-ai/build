@@ -40,6 +40,7 @@ test('unscoped GStack IPC stops when a composer switches to AgentRun', async (t)
 test('AgentRun uses one timeline, admits steers immediately, and only stops explicitly', async (t) => {
   const watched: string[][] = [];
   const sent: unknown[][] = [];
+  let rejectChange: ((error: Error) => void) | undefined;
   const stopped: string[] = [];
   const decisions: boolean[] = [];
   let autoTitles = 0;
@@ -55,6 +56,7 @@ test('AgentRun uses one timeline, admits steers immediately, and only stops expl
       if (args[1] === 'sensitive' || String(args[1]).includes('[SECURE_KEY:')) throw new Error('AgentRun chats do not support secure variables or keys.');
       if (args[1] === 'invalid') throw new Error('Cannot add files to a follow-up.');
       sent.push(args);
+      if (args[1] === 'Keep draft') return new Promise<void>((_, reject) => { rejectChange = reject; });
     },
     async stopAgentRun(id: string) { stopped.push(id); },
     async respondToPermission(request: { approved: boolean }) { decisions.push(request.approved); },
@@ -210,6 +212,41 @@ test('AgentRun uses one timeline, admits steers immediately, and only stops expl
   assert.equal(state().agentRunStatus.a.failedText, 'draft');
   assert.equal(state().isStreaming.a, false);
   assert.deepEqual(watched, [['a', 'b']], 'snapshots and switching tabs do not restart followers');
+  const choice = { model: 'provider/second', effort: 'high', revision: 'one', confirmed: true };
+  const options = {
+    direct: true, effortOnly: true, revision: 'one', currentModel: 'provider/first', currentEffort: 'medium',
+    models: [{ id: choice.model, efforts: ['high'] }], completed: false,
+  };
+  publish({ ...initial, modelOptions: options });
+  state().setAgentRunChoice('a', choice);
+  await state().sendMessage('a', 'Automatic steer', undefined, { throwOnAdmissionError: true });
+  assert.equal(sent[sent.length - 1][12], undefined, 'automation never consumes a user choice');
+  assert.deepEqual(state().agentRunChoice.a, choice);
+  publish({ ...snapshot, running: false, modelOptions: { ...options, completed: true, completedTurn: 'one.00' } });
+  const selected = { ...choice, completedTurn: 'one.00' };
+  assert.deepEqual(state().agentRunChoice.a, selected);
+  const draft = { text: 'Keep draft', files: [...files] };
+  const result = admitAgentRunDraft(
+    () => state().sendMessage('a', draft.text, draft.files, { throwOnAdmissionError: true, useAgentRunChoice: true }),
+    () => { draft.text = ''; draft.files = []; },
+  );
+  const request = sent[sent.length - 1];
+  assert.deepEqual(request[12], selected);
+  assert.deepEqual(request.slice(4, 6), [undefined, undefined]);
+  assert.equal(draft.text, 'Keep draft');
+  assert.ok(rejectChange);
+  rejectChange(new Error('revision_payer'));
+  assert.equal(await result, false);
+  assert.deepEqual(draft, { text: 'Keep draft', files });
+  assert.equal(state().agentRunChoice.a, undefined);
+  assert.match(state().agentRunStatus.a.localError ?? '', /revision_payer/);
+  assert.equal(state().sessions[0].agentrunConfig?.model, options.currentModel);
+  state().setAgentRunChoice('a', selected);
+  await state().sendMessage('a', 'Confirmed', undefined, { throwOnAdmissionError: true, useAgentRunChoice: true });
+  assert.equal(state().agentRunChoice.a, undefined);
+  publish({ ...snapshot, effort: undefined, modelOptions: { ...options, currentModel: choice.model, currentEffort: undefined } });
+  assert.equal(state().sessions[0].agentrunConfig?.model, choice.model);
+  assert.equal(state().sessions[0].agentrunConfig?.effort, undefined);
   store.setState({ sessions: [b] });
   unsubscribe();
   assert.deepEqual(watched, [['a', 'b'], ['b'], []]);

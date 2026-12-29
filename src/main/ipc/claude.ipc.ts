@@ -12,7 +12,7 @@ import { ClaudeService } from '../services/claude.service';
 import { checkAgentRunCommand } from '../../shared/utils/agentrun-chat';
 import { agentRunProjectAgents } from '../services/agentrun/agentrun-project-agent';
 import { getMainWindow } from '../index';
-import type { QuestionResponse, Attachment, PlanApprovalResponse, ChatMessage, ToolCall, ContentBlock } from '../../shared/types';
+import type { AgentRunModelChoice, QuestionResponse, Attachment, PlanApprovalResponse, ChatMessage, ToolCall, ContentBlock } from '../../shared/types';
 import {
   hasRecoverableOutput,
   mergeRecoveredStreamMessages,
@@ -577,15 +577,16 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
 
   ipcMain.handle(
     IPC_CHANNELS.CLAUDE_SEND_MESSAGE,
-    async (event, sessionId: string, message: string, attachments?: Attachment[], permissionMode?: string, thinkingMode?: string, model?: string, gstackMode?: string, supplementalMessages?: ChatMessage[], fastMode?: boolean, suppressUserMessage?: boolean, userMessageId?: string, cascadeMode?: boolean) => {
+    async (event, sessionId: string, message: string, attachments?: Attachment[], permissionMode?: string, thinkingMode?: string, model?: string, gstackMode?: string, supplementalMessages?: ChatMessage[], fastMode?: boolean, suppressUserMessage?: boolean, userMessageId?: string, cascadeMode?: boolean, choice?: AgentRunModelChoice) => {
       // Before the local turn lock, automatic routing, optimistic transcript writes and queue drain.
       const remote = agentRunService.config(sessionId);
+      if (choice && !remote?.runId) throw new Error('A model change requires an existing AgentRun chat.');
       if (remote) {
         checkAgentRunCommand(message);
         // A draft can outlive the route shown in New Chat.
         if (!remote.runId) await agentRunProjectAgents.confirmRoute(remote);
         return agentRunService.send(sessionId, remote, {
-          text: message, attachments, permissionMode, model, effort: thinkingMode, key: userMessageId,
+          text: message, attachments, permissionMode, model, effort: thinkingMode, key: userMessageId, choice,
         });
       }
       const mainWindow = getMainWindow();

@@ -37,6 +37,8 @@ export interface AgentRunBoxInfo {
 /** What `GET /v2/capabilities` says, trimmed to what Build shows. */
 export interface AgentRunCapabilitiesSummary {
   contract: string;
+  ownerModel?: boolean;
+  ownerModelDirect?: boolean;
   timelineSse?: boolean;
   /** Follow-up uploads available to a console key or owner session. */
   messageFiles?: boolean;
@@ -111,6 +113,8 @@ export interface AgentRunSnapshot {
   sessionId: string;
   messages: import('./index').ChatMessage[];
   running: boolean;
+  modelOptions?: AgentRunModelOptions;
+  heldModelSend?: boolean;
   canSteer?: boolean;
   messageFiles?: boolean;
   runId?: string;
@@ -145,4 +149,28 @@ export interface AgentRunHistoryItem {
 export interface AgentRunHistoryPage {
   runs: AgentRunHistoryItem[];
   nextCursor: string | null;
+}
+
+/** A draft selection is local to a composer until an explicit message is sent. */
+export interface AgentRunModelChoice {
+  model: string;
+  effort?: string;
+  revision: string;
+  completedTurn?: string;
+  payer?: string;
+  confirmed?: boolean;
+}
+
+export interface AgentRunModelOptions {
+  direct: boolean;
+  directReason?: string;
+  effortOnly: boolean;
+  reason?: string;
+  currentModel?: string;
+  currentEffort?: string;
+  currentPayer?: string;
+  revision: string;
+  completed: boolean;
+  completedTurn?: string;
+  models: Array<{ id: string; efforts: string[]; payer?: string; reason?: string }>;
 }

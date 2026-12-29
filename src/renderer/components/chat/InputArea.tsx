@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMe
 import FloatingAboveAnchor from './FloatingAboveAnchor';
 import { X, Image, FileCode, Target, File, Folder, Brain, Square, Code, Smartphone, RefreshCw, Paperclip, Workflow, MoreHorizontal, Shield, ChevronDown, Check, Plus, ArrowUp, Lightbulb, RadioTower, Zap, FileType, ShieldQuestion, ShieldOff, ShieldX, PencilLine, ClipboardList, MessageSquare } from 'lucide-react';
 import NewChatSettingsRow from './NewChatSettingsRow';
+import { agentRunChoiceBlock, AgentRunModelButton, AgentRunModelNotice, AgentRunModelPicker, RetryEarlierSend } from './AgentRunModelPicker';
 import { isCaptainSession } from '../../../shared/utils/captain';
 import { annotationChipLabel, annotationOf } from '../../../shared/utils/browser-annotations';
 import { siblingWorkspace } from '../../utils/sibling-workspace';
@@ -555,6 +556,15 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   const awaitingAgentRunApproval = useSessionStore((s) => Boolean(agentRun && s.pendingPermission[sessionId]));
   const agentRunError = agentRunStatus?.localError || agentRunStatus?.error;
   const agentRunStarted = Boolean(agentRun?.runId || agentRun?.effort);
+  const modelOptions = agentRun?.runId ? agentRunStatus?.modelOptions : undefined;
+  const modelChoice = useSessionStore(s => agentRun?.runId ? s.agentRunChoice[sessionId] : undefined);
+  const setAgentRunChoice = useSessionStore(s => s.setAgentRunChoice);
+  const [modelDialogSession, setModelDialogSession] = useState<string>();
+  const displayedModel = modelChoice?.model || modelOptions?.currentModel || agentRun?.model || agentRun?.harness;
+  const displayedEffort = modelChoice ? modelChoice.effort : modelOptions?.currentEffort || agentRun?.effort;
+  const canPickEffort = !modelOptions?.reason && modelOptions?.models.some(row =>
+    row.id === displayedModel && !row.reason && row.efforts.length &&
+    (row.id === modelOptions.currentModel ? modelOptions.effortOnly : modelOptions.direct));
   const admitting = useRef(false);
   const isStreamingState = useSessionStore(useCallback((s) => s.isStreaming[sessionId] || false, [sessionId]));
   const isProcessingQueueState = useSessionStore(useCallback((s) => s.isProcessingQueue[sessionId] || false, [sessionId]));
@@ -638,6 +648,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   const effortConfig = EFFORT_LEVEL_CONFIG[migratedThinkingMode] || EFFORT_LEVEL_CONFIG['high'];
 
   const isSending = isStreamingState || isProcessingQueueState || (isStreamingProp ?? false);
+  const modelBlock = agentRunChoiceBlock(modelOptions, modelChoice, isSending);
   // Don't count messages as "queued" when they're being actively injected
   // into a live stream — they've already been sent to Claude via streamInput.
   const effectiveQueuedCount = (isProcessingQueueState && isStreamingState) ? 0 : queuedMessages.length;
@@ -1370,7 +1381,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
   const handleSubmit = async (planNudgeAction?: 'switch-to-plan' | 'keep-current' | 'suppress') => {
     if (!message.trim() && attachments.length === 0) return;
-    if (disabled || awaitingAgentRunApproval || unavailable || !chatSession) return;
+    if (disabled || awaitingAgentRunApproval || modelBlock || unavailable || !chatSession) return;
 
     // Intercept /btw — ephemeral side question (not added to history)
     const trimmed = message.trim();
@@ -1477,7 +1488,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       admitting.current = true;
       try {
         const accepted = await admitAgentRunDraft(
-          () => sendMessage(sessionId, fullMessage, attachmentsToSend, { throwOnAdmissionError: true }),
+          () => sendMessage(sessionId, fullMessage, attachmentsToSend, { throwOnAdmissionError: true, useAgentRunChoice: true }),
           () => {
             // The user can begin a new draft while IPC confirms admission.
             setMessage((current) => current === message ? '' : current);
@@ -2144,8 +2155,8 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       label: 'Continue',
       title: 'Continue with next turn',
       icon: <RefreshCw size={14} />,
-      onSelect: () => { void sendMessage(sessionId, 'continue'); },
-      disabled,
+      onSelect: () => { void sendMessage(sessionId, 'continue', undefined, agentRun ? { useAgentRunChoice: true } : undefined); },
+      disabled: disabled || !!modelBlock || awaitingAgentRunApproval,
     },
     {
       id: 'remote',
@@ -2180,7 +2191,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   // Derive this on every render. The overflow menu can remain open across tab switches.
   const visibleToolbarActions = toolbarActions.filter((action) => showComposerAction(action.id, nativeComposer));
   const hasActiveHiddenToggle = visibleToolbarActions.some((action) => action.active);
-  const canSubmit = !disabled && !awaitingAgentRunApproval && (message.trim().length > 0 || attachments.length > 0);
+  const canSubmit = !disabled && !awaitingAgentRunApproval && !modelBlock && (message.trim().length > 0 || attachments.length > 0);
 
   if (unavailable) return <div role="alert" className="p-3 text-[12px] text-amber">{unavailable}</div>;
 
@@ -2191,9 +2202,10 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
       {/* Message Queue Panel */}
       {!agentRun && <MessageQueuePanel sessionId={sessionId} />}
-      {agentRun && (awaitingAgentRunApproval || agentRunError || agentRunStatus?.notice) && (
+      {agentRun && (awaitingAgentRunApproval || agentRunError || agentRunStatus?.notice || agentRunStatus?.heldModelSend) && (
         <div role={agentRunError ? 'alert' : 'status'} className={`mb-2 break-words text-[12px] ${agentRunError ? 'text-amber' : 'text-fg-3'}`}>
           {agentRunError || (awaitingAgentRunApproval ? 'Approve or deny the request before sending.' : agentRunStatus?.notice)}
+          {agentRunStatus?.heldModelSend && <RetryEarlierSend key={sessionId} sessionId={sessionId} />}
           {agentRunStatus?.failedText && (
             <button
               type="button"
@@ -2205,6 +2217,17 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
             </button>
           )}
         </div>
+      )}
+
+      {agentRun && <AgentRunModelNotice choice={modelChoice} reason={modelBlock || modelOptions?.reason}
+        onClear={() => setAgentRunChoice(sessionId)} />}
+      {modelDialogSession === sessionId && modelOptions && !modelOptions.reason && (
+        <AgentRunModelPicker key={`${sessionId}:${modelOptions.revision}`} options={modelOptions} choice={modelChoice} busy={isSending}
+          onClose={() => setModelDialogSession(undefined)}
+          onChoose={choice => {
+            setAgentRunChoice(sessionId, choice);
+            setModelDialogSession(undefined);
+          }} />
       )}
 
       {/* Fresh project chat: machine · project · Additional settings (New worktree, Branch) */}
@@ -2534,15 +2557,15 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
           <div className="relative flex-none" ref={effortDropdownRef}>
             <button
               type="button"
-              onClick={() => setShowEffortDropdown(!showEffortDropdown)}
-              disabled={disabled || agentRunStarted}
+              onClick={() => agentRunStarted ? setModelDialogSession(sessionId) : setShowEffortDropdown(!showEffortDropdown)}
+              disabled={disabled || (agentRunStarted && !canPickEffort)}
               className={`build-composer-icon-btn is-ghost ${effortConfig.color === 'is-accent' ? 'text-accent-text' : ''} ${showEffortDropdown ? '!bg-white/[0.06]' : ''}`}
-              title={agentRunStarted ? `Effort: ${agentRun?.effort || 'server default'}. Start a new chat to change it.` : `${EFFORT_DISPLAY_NAME[effortConfig.label] || effortConfig.label} — ${effortConfig.description}`}
-              aria-label={EFFORT_DISPLAY_NAME[effortConfig.label] || effortConfig.label}
-              aria-haspopup="menu"
-              aria-expanded={showEffortDropdown}
+              title={agentRunStarted ? modelOptions?.reason || `Effort: ${displayedEffort || 'server default'}. ${canPickEffort ? 'Change for the next message.' : 'Start a new chat to change it.'}` : `${EFFORT_DISPLAY_NAME[effortConfig.label] || effortConfig.label} — ${effortConfig.description}`}
+              aria-label={agentRunStarted ? `Effort: ${displayedEffort || 'server default'}` : EFFORT_DISPLAY_NAME[effortConfig.label] || effortConfig.label}
+              aria-haspopup={agentRunStarted ? 'dialog' : 'menu'}
+              aria-expanded={agentRunStarted ? modelDialogSession === sessionId : showEffortDropdown}
             >
-              <EffortBars label={effortConfig.label} />
+              <EffortBars label={agentRunStarted ? (displayedEffort === 'medium' ? 'MED' : displayedEffort?.toUpperCase() || '') : effortConfig.label} />
             </button>
             {showEffortDropdown && !agentRunStarted && (
               <div className="build-composer-menu absolute bottom-full left-0 mb-2 z-50 min-w-60">
@@ -2655,9 +2678,8 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
           <div className="ml-auto flex min-w-0 items-center gap-1.5">
             {agentRun ? (
-              <span className="min-w-0 truncate" title="Start a new AgentRun chat to change model">
-                {agentRun.model || agentRun.harness}
-              </span>
+              <AgentRunModelButton label={displayedModel || agentRun.harness} options={modelOptions}
+                disabled={disabled} onOpen={() => setModelDialogSession(sessionId)} />
             ) : <div className="relative min-w-0" ref={modelDropdownRef}>
               <button
                 type="button"

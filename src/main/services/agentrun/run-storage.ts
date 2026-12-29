@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Attachment } from '../../../shared/types';
+import type { AgentRunSelector } from './agentrun-client';
 import type { Timeline } from './agentrun-timeline';
 
 export interface PendingSend {
@@ -11,6 +12,8 @@ export interface PendingSend {
   fileIds?: string[];
   effort?: string;
   expiresAt?: number;
+  /** Frozen before the first write. Never recompute the turn on replay. */
+  selector?: AgentRunSelector;
 }
 
 export interface RunJournal {

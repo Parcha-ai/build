@@ -8,6 +8,7 @@
  *   This is the only credential that may answer approvals.
  * - `bearer`: an `ar_key_…` API key, for everything but approvals and live views.
  */
+import { readHarness } from './agentrun-harness';
 import type { AgentRunCapabilitiesSummary } from '../../../shared/types/agentrun';
 
 export type AgentRunCredential = { kind: 'session'; cookie: string } | { kind: 'bearer'; token: string };
@@ -19,6 +20,7 @@ export class AgentRunApiError extends Error {
     message: string,
     readonly retryAfterMs?: number,
     readonly retryable?: boolean,
+    readonly reason?: string,
   ) {
     super(message);
     this.name = 'AgentRunApiError';
@@ -56,7 +58,15 @@ export interface AgentRunRunPending {
   instruction?: string;
 }
 
+export type AgentRunSelector = { expect_mode: 'follow_up'; follow_up_after: string } & (
+  | { model: string; effort?: string; revision?: never }
+  | { revision: string; effort: string; model?: never }
+);
+
 export interface AgentRunRun {
+  completed_turn?: string;
+  place?: { mode: string; box?: string };
+  model_payer?: { now?: string };
   kind?: string;
   revision?: string;
   created_at?: string;
@@ -155,7 +165,7 @@ export function normalizeServerUrl(input: string): string {
 function summarizeCapabilities(raw: Record<string, unknown>): AgentRunCapabilitiesSummary {
   const features = raw.features as {
     timeline?: { sse?: boolean };
-    messages?: { durable_after_message?: boolean; files?: boolean };
+    messages?: { owner_model?: boolean; owner_model_direct?: boolean; durable_after_message?: boolean; files?: boolean };
     message_check?: boolean;
     operator_system?: boolean;
   } | undefined;
@@ -168,6 +178,8 @@ function summarizeCapabilities(raw: Record<string, unknown>): AgentRunCapabiliti
   const defaultPlace = (places.default_place || {}) as Record<string, unknown>;
   return {
     contract: String(raw.contract || ''),
+    ownerModel: features?.messages?.owner_model === true,
+    ownerModelDirect: features?.messages?.owner_model_direct === true,
     timelineSse: features?.timeline?.sse === true,
     messageFiles: features?.messages?.files === true && features.message_check !== true,
     operatorSystem: features?.operator_system === true,
@@ -175,15 +187,7 @@ function summarizeCapabilities(raw: Record<string, unknown>): AgentRunCapabiliti
     backend: String(raw.backend || 'local'),
     serverName: typeof server.name === 'string' ? server.name : undefined,
     serverVersion: typeof server.version === 'string' ? server.version : undefined,
-    harnesses: harnesses.map((h) => ({
-      id: String(h.id),
-      label: String(h.label || h.id),
-      available: h.available !== false,
-      reason: typeof h.reason === 'string' ? h.reason : undefined,
-      steer: h.steer === true,
-      defaultModel: typeof h.default_model === 'string' ? h.default_model : undefined,
-      models: Array.isArray(h.models) ? h.models.map(String) : [],
-    })),
+    harnesses: harnesses.map(readHarness),
     boxes: boxes.map((b) => ({
       id: String(b.id),
       available: b.available === true,
@@ -206,7 +210,7 @@ export function sessionCookieFrom(setCookie: string[]): string | null {
 
 async function checkResponse(response: Response): Promise<void> {
   if (response.ok) return;
-  const body = await response.json().catch(() => undefined) as { error?: { code?: string; message?: string; retry_after_ms?: number; retryable?: boolean } } | undefined;
+  const body = await response.json().catch(() => undefined) as { error?: { code?: string; message?: string; retry_after_ms?: number; retryable?: boolean; details?: { reason?: string } } } | undefined;
   const error = body?.error;
   const retry = response.headers.get('retry-after');
   throw new AgentRunApiError(
@@ -215,6 +219,7 @@ async function checkResponse(response: Response): Promise<void> {
     error?.message || `AgentRun answered ${response.status}`,
     error?.retry_after_ms ?? (retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : undefined),
     typeof error?.retryable === 'boolean' ? error.retryable : undefined,
+    typeof error?.details?.reason === 'string' ? error.details.reason : undefined,
   );
 }
 
@@ -232,6 +237,8 @@ function checkPage(runId: string, page: AgentRunTimelinePage): AgentRunTimelineP
 
 export class AgentRunClient {
   constructor(readonly baseUrl: string, private credential?: AgentRunCredential) {}
+
+  get ownerSession(): boolean { return this.credential?.kind === 'session' && !!this.credential.cookie; }
 
   private origin(): string {
     return new URL(this.baseUrl).origin;
@@ -341,8 +348,8 @@ export class AgentRunClient {
     return this.request('GET', `/runs/${encodeURIComponent(runId)}`, undefined, { signal });
   }
 
-  async sendMessage(runId: string, content: string, idempotencyKey: string, signal?: AbortSignal, fileIds?: string[]): Promise<AgentRunMessageResult> {
-    const body = { content, ...(fileIds?.length ? { file_ids: fileIds } : {}) };
+  async sendMessage(runId: string, content: string, idempotencyKey: string, signal?: AbortSignal, fileIds?: string[], selector?: AgentRunSelector): Promise<AgentRunMessageResult> {
+    const body = { content, ...selector, ...(fileIds?.length ? { file_ids: fileIds } : {}) };
     const reply = await this.request<AgentRunMessageResult>('POST', `/runs/${encodeURIComponent(runId)}/messages`, body, { idempotencyKey, signal });
     if (reply?.run_id !== runId || typeof reply.message_id !== 'string' || !reply.message_id || !['steer', 'answer', 'follow_up'].includes(reply.mode)) {
       throw new AgentRunProtocolError('AgentRun did not confirm the message.');

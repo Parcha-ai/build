@@ -2,13 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { AgentRunSessionConfig, AgentRunSnapshot, Attachment, PermissionRequest } from '../../../shared/types';
-import { AgentRunApiError, AgentRunClient, AgentRunProtocolError, type AgentRunTimelinePage } from './agentrun-client';
+import type { AgentRunCapabilitiesSummary, AgentRunModelChoice, AgentRunModelOptions, AgentRunSessionConfig, AgentRunSnapshot, Attachment, PermissionRequest } from '../../../shared/types';
+import { modelSelector, readModelOptions } from './agentrun-model';
+import { type AgentRunSelector, AgentRunApiError, AgentRunClient, AgentRunProtocolError, type AgentRunTimelinePage } from './agentrun-client';
 import { applyPage, timelineMessages, type Timeline } from './agentrun-timeline';
 import { RunStorage, type RunJournal, type PendingSend } from './run-storage';
 
 interface RunEvents {
   /** Recheck before replaying an unacknowledged first send, including across restarts. */
+  currentCredential?: () => boolean;
   beforeCreate?: () => Promise<void>;
   snapshot: (value: AgentRunSnapshot) => void;
   signedOut: () => void;
@@ -21,6 +23,7 @@ export interface ChatInput {
   effort?: string;
   model?: string;
   permissionMode?: string;
+  choice?: AgentRunModelChoice;
 }
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -70,6 +73,11 @@ export class RunSession {
   private approval?: PermissionRequest;
   private starting = false;
   private loadingHistory = false;
+  private capabilities?: AgentRunCapabilitiesSummary;
+  private modelOptions?: AgentRunModelOptions;
+  private modelRead = 0;
+  private changing = false;
+  private acknowledgement?: { resolve: () => void; reject: (error: Error) => void };
   private stopWhenCreated = false;
 
   constructor(
@@ -106,7 +114,8 @@ export class RunSession {
     const { runId, pending, effort, failure } = this.journal;
     this.events.snapshot({
       sessionId: this.sessionId, runId, effort: effort ?? pending[0]?.effort,
-      messages: this.messages, permission: this.approval,
+      heldModelSend: !!(!this.loadingHistory && this.journal.holdPending && pending[0]?.selector),
+      modelOptions: this.isOwner() ? this.modelOptions : undefined, messages: this.messages, permission: this.approval,
       notice: this.notice ?? (this.loadingHistory ? 'Loading AgentRun history…' : undefined),
       error: this.error ?? failure?.error, failedText: failure?.failedText,
       running: this.running, canSteer: this.canSteer, messageFiles: this.messageFiles,
@@ -128,7 +137,9 @@ export class RunSession {
     }
     // A picker selection is a read, even for a closed chat with an interrupted send.
     if (historyOnly && this.journal.pending.length && !this.journal.holdPending) this.update({ holdPending: true });
-    if (this.journal.holdPending) this.notice = 'An earlier send is pending. Sending another message will retry it first.';
+    if (this.journal.holdPending) this.notice = this.journal.pending[0]?.selector
+      ? 'A previous message with a model or effort change needs a retry.'
+      : 'An earlier send is pending. Sending another message will retry it first.';
     this.publish();
     if (!this.journal.runId && !this.journal.pending.length) return;
     this.connection = new AbortController();
@@ -136,6 +147,7 @@ export class RunSession {
     void this.retry(() => this.client.capabilities(signal), signal).then(capabilities => {
       if (signal.aborted) return;
       this.ready = true;
+      this.capabilities = capabilities;
       this.sse = !!capabilities.timelineSse;
       this.ttlSeconds = capabilities.idempotencyTtlSeconds ?? 86400;
       this.canSteer = capabilities.harnesses.find(h => h.id === this.config.harness)?.steer === true;
@@ -151,6 +163,8 @@ export class RunSession {
 
   /** Detach on sleep, tab close or quit. No remote mutation belongs here. */
   close(): void {
+    this.acknowledgement?.reject(new Error('AgentRun disconnected. Check the timeline before resending.'));
+    this.acknowledgement = undefined;
     this.connection?.abort();
     this.follower?.abort();
     this.connection = undefined;
@@ -173,7 +187,7 @@ export class RunSession {
   }
 
   /** Retry a transport operation, never a whole turn. Only the caller can mint a key. */
-  private async retry<T>(request: () => Promise<T>, signal: AbortSignal, expiresAt?: number): Promise<T> {
+  private async retry<T>(request: () => Promise<T>, signal: AbortSignal, expiresAt?: number, selection = false): Promise<T> {
     let delay = 250;
     for (;;) {
       signal.throwIfAborted();
@@ -184,6 +198,7 @@ export class RunSession {
         return await request();
       } catch (error) {
         signal.throwIfAborted();
+        if (selection && error instanceof AgentRunApiError && ['unavailable', 'agent_not_runnable'].includes(error.code)) throw error;
         if (!retryable(error)) throw error;
         this.notice = 'Reconnecting to AgentRun…';
         this.publish();
@@ -194,7 +209,70 @@ export class RunSession {
     }
   }
 
-  send(input: ChatInput): void {
+  get credentialCurrent(): boolean { return this.events.currentCredential?.() ?? true; }
+
+  private isOwner(): boolean {
+    return this.client.ownerSession && this.credentialCurrent;
+  }
+
+  private async refreshModel(signal: AbortSignal, fresh = false): Promise<AgentRunModelOptions | undefined> {
+    const runId = this.journal.runId;
+    if (!runId || !this.isOwner()) return;
+    const sequence = ++this.modelRead;
+    const caps = fresh ? await this.client.capabilities(signal) : this.capabilities;
+    if (!caps) return;
+    const options = await readModelOptions(this.client, this.config, runId, caps, signal);
+    signal.throwIfAborted();
+    if (!this.isOwner() || sequence !== this.modelRead) return;
+    this.capabilities = caps;
+    this.modelOptions = options;
+    if (options && options.currentEffort !== this.journal.effort) this.update({ effort: options.currentEffort });
+    this.publish();
+    return options;
+  }
+
+  send(input: ChatInput): void | Promise<void> {
+    if (this.changing || this.journal.pending.some(p => p.selector)) throw new Error('A model change is already pending.');
+    if (input.choice) return this.sendSelection(input, input.choice);
+    this.admit(input);
+  }
+
+  retryHeldModelSend(): void {
+    if (!this.journal.holdPending || !this.journal.pending[0]?.selector) throw new Error('No model change is on hold.');
+    if (!this.isOwner() || this.loadingHistory) throw new Error('Wait for owner sign-in and history to load.');
+    this.update({ holdPending: undefined });
+    this.notice = 'Retrying the earlier message…';
+    if (!this.connection) this.open();
+    else {
+      this.publish();
+      this.dispatch(this.connection.signal);
+    }
+  }
+
+  private async sendSelection(input: ChatInput, choice: AgentRunModelChoice): Promise<void> {
+    const signal = this.connection?.signal;
+    if (!this.journal.runId || !signal || !this.ready || !this.isOwner()) throw new Error('Sign in as the owner to change this chat’s model.');
+    if (this.running || this.journal.pending.length) throw new Error('Wait for this turn to finish before changing model or effort.');
+    this.changing = true;
+    try {
+      // Revalidate the route, consent and turn immediately before journaling the write.
+      const completedTurn = choice.completedTurn ?? this.modelOptions?.completedTurn;
+      const options = await this.refreshModel(signal, true);
+      signal.throwIfAborted();
+      const selector = modelSelector(options, { ...choice, completedTurn });
+      const key = input.key || randomUUID();
+      if (this.journal.accepted.includes(key)) return;
+      await new Promise<void>((resolve, reject) => {
+        this.acknowledgement = { resolve, reject };
+        this.admit({ ...input, key }, selector);
+      });
+    } finally {
+      this.acknowledgement = undefined;
+      this.changing = false;
+    }
+  }
+
+  private admit(input: ChatInput, selector?: AgentRunSelector): void {
     const { pending, accepted, runId } = this.journal;
     const key = input.key || randomUUID();
     if (pending.some(item => item.key === key) || accepted.includes(key)) return;
@@ -205,7 +283,7 @@ export class RunSession {
     if (this.approval) throw new Error('Allow or deny the pending AgentRun request before sending a message.');
     const files = input.attachments ?? [];
     if (!input.text.trim() && !files.length) throw new Error('Enter a message or attach a file.');
-    if (input.model && input.model !== this.config.model) throw new Error('Start a new AgentRun chat to change model.');
+    if (input.model && input.model !== (this.modelOptions?.currentModel ?? this.config.model)) throw new Error('Start a new AgentRun chat to change model.');
     if (input.permissionMode && input.permissionMode !== 'default') throw new Error('AgentRun manages approvals on the server.');
     if (input.effort && !['low', 'medium', 'high', 'xhigh', 'max'].includes(input.effort)) {
       throw new Error('AgentRun accepts low, medium, high, xhigh or max effort.');
@@ -218,7 +296,7 @@ export class RunSession {
     }
     if (files.some(file => !['file', 'image'].includes(file.type))) throw new Error('AgentRun only accepts file and image attachments.');
     if (this.timeline?.final && ['failed', 'cancelled'].includes(this.timeline.status)) throw new Error(ended);
-    const send = { key, text: input.text.trim() ? input.text : 'Please review the attached files.', attachments: files, effort: input.effort };
+    const send = { key, text: input.text.trim() ? input.text : 'Please review the attached files.', attachments: files, effort: input.effort, selector };
     this.update({ pending: [...pending, send], failure: undefined, holdPending: undefined });
     this.error = undefined;
     this.notice = 'Sending to AgentRun…';
@@ -232,7 +310,10 @@ export class RunSession {
   private dispatch(signal: AbortSignal): void {
     if (!this.ready || this.sending || !this.journal.pending.length) return;
     this.sending = true;
-    void this.deliver(signal).catch(error => this.report(error, signal)).finally(() => {
+    void this.deliver(signal).catch(error => {
+      if (!signal.aborted) this.acknowledgement?.reject(new Error(messageOf(error)));
+      this.report(error, signal);
+    }).finally(() => {
       if (!signal.aborted) this.sending = false;
     });
   }
@@ -279,6 +360,7 @@ export class RunSession {
       let runId: string;
       let receipt: string | undefined;
       try {
+        if (send.selector && (!existing || !this.isOwner())) throw new Error('Sign in as the owner to change this chat’s model.');
         // Once attempted, replay exactly the original body even if a runner change has disabled files.
         if (existing && send.attachments?.length && !send.expiresAt && !this.messageFiles) throw new Error(noMessageFiles);
         const fileIds = await this.upload(send, signal);
@@ -286,7 +368,10 @@ export class RunSession {
         if (existing) {
           const expiresAt = send.expiresAt ?? Date.now() + this.ttlSeconds * 1000;
           if (!send.expiresAt) this.checkpointSend({ ...send, fileIds, expiresAt });
-          const reply = await this.retry(() => this.client.sendMessage(existing, send.text, send.key, signal, fileIds), signal, expiresAt);
+          const reply = await this.retry(() => {
+            if (send.selector && !this.isOwner()) throw new Error('The AgentRun owner session changed.');
+            return this.client.sendMessage(existing, send.text, send.key, signal, fileIds, send.selector);
+          }, signal, expiresAt, !!send.selector);
           signal.throwIfAborted();
           receipt = reply.message_id;
           this.notice = reply.mode === 'steer' && !this.canSteer
@@ -300,8 +385,16 @@ export class RunSession {
         }
       } catch (error) {
         signal.throwIfAborted();
-        if (needsSignIn(error)) throw error;
-        const reason = error instanceof AgentRunApiError && error.code === 'not_continuable'
+        if (send.selector && (!this.isOwner() || needsSignIn(error))) {
+          // Losing the cookie does not settle a previously attempted message.
+          this.update({ holdPending: true });
+          this.acknowledgement?.reject(new Error(messageOf(error)));
+          throw error;
+        }
+        if (needsSignIn(error) && !send.selector) throw error;
+        const reason = send.selector && error instanceof AgentRunApiError
+          ? [error.message, error.code, error.reason, 'Review and confirm the change again.'].filter(Boolean).join(' ')
+          : error instanceof AgentRunApiError && error.code === 'not_continuable'
           ? error.message + ' Start a new chat from here.' : messageOf(error);
         // A rejected create must not turn the next steer into a new run.
         const rejected = existing ? [send] : this.journal.pending;
@@ -314,6 +407,12 @@ export class RunSession {
           failure: { error: reason, failedText: [this.journal.failure?.failedText, ...rejected.map(item => item.text)].filter(Boolean).join('\n\n') },
         });
         this.publish();
+        if (send.selector) {
+          this.acknowledgement?.reject(new Error(reason));
+          if (error instanceof AgentRunApiError && error.retryAfterMs) await sleep(error.retryAfterMs, undefined, { signal });
+          await this.refreshModel(signal, true).catch(() => undefined);
+          if (!signal.aborted) this.follow();
+        }
         continue;
       }
       this.update({
@@ -321,6 +420,13 @@ export class RunSession {
         receipts: receipt ? [...(this.journal.receipts ?? []), { id: receipt, text: send.text }] : [],
         accepted: [...this.journal.accepted, send.key], pending: this.journal.pending.slice(1),
       });
+      if (send.selector) {
+        this.acknowledgement?.resolve();
+        // Read the committed revision on the next page even if the new turn is still working.
+        this.modelOptions = undefined;
+      } else if (this.modelOptions) {
+        this.modelOptions = { ...this.modelOptions, completed: false, completedTurn: undefined };
+      }
       this.starting = true;
       this.publish();
       // An older poll may still be returning the previous turn's final page.
@@ -442,6 +548,14 @@ export class RunSession {
           this.approval = { sessionId: this.sessionId, requestId, toolInput, toolName: pending.tool || 'tool', message: pending.summary };
         }
       } else this.approval = undefined;
+    }
+    if ((next.final || !this.modelOptions) && this.isOwner() &&
+        (this.capabilities?.ownerModel || this.capabilities?.ownerModelDirect)) {
+      // Optional picker metadata must never strand history or replay an accepted write.
+      await this.refreshModel(signal).catch(error => {
+        if (!signal.aborted) this.error = messageOf(error);
+      });
+      signal.throwIfAborted();
     }
     this.loadingHistory = false;
     if (page.status === 'paused') this.notice = 'AgentRun paused at the spend cap. Raise the cap in the AgentRun console.';
