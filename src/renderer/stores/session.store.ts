@@ -12,6 +12,7 @@ import { isLegacyGeminiCliModel, migrateLegacyGeminiModel } from '../../shared/u
 import { getSessionDisplayName, getRemoteSessionProjectKey } from '../utils/session-display';
 import { useChatDraftStore } from './chat-draft.store';
 import { APP_NAME } from '../../shared/constants/brand';
+import { isSessionArchived } from '../../shared/utils/session-archive';
 
 // Check if running in Electron environment
 const hasElectronAPI = typeof window !== 'undefined' && !!window.electronAPI;
@@ -347,6 +348,10 @@ interface SessionState {
   messages: Record<string, ChatMessage[]>;
   isLoadingMessages: Record<string, boolean>;
   isStreaming: Record<string, boolean>;
+  agentRunStatus: Record<string, {
+    notice?: string; error?: string; failedText?: string; localError?: string;
+    canSteer?: boolean; messageFiles?: boolean;
+  }>;
   sessionActivity: Record<string, 'active' | 'waiting' | 'idle'>; // Activity state per session
   isProcessingQueue: Record<string, boolean>; // True during queue drain window to prevent race
   streamGeneration: Record<string, number>; // Incremented on interrupt/send to detect stale STREAM_END events
@@ -472,6 +477,8 @@ interface SessionState {
    */
   ensureDraftWorktree: (sessionId: string) => Promise<boolean>;
   sendMessage: (sessionId: string, message: string, attachments?: unknown[], opts?: {
+    /** Keep the composer's draft until AgentRun has durably accepted the send. */
+    throwOnAdmissionError?: boolean;
     existingMessageId?: string;
     suppressUserMessage?: boolean;
     fromQueueDrain?: boolean;
@@ -1026,6 +1033,58 @@ function persistModelSelection(sessionId: string, model: string, permissionMode:
 
 function getSessionModel(state: Pick<SessionState, 'selectedModel' | 'sessions'>, sessionId: string): string | undefined {
   return state.selectedModel[sessionId] || state.sessions.find((session) => session.id === sessionId)?.model;
+}
+
+function agentRunConfig(state: SessionState, sessionId: string) {
+  return state.sessions.find((session) => session.id === sessionId)?.agentrunConfig;
+}
+
+function agentRunError(sessionId: string, error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return (state: SessionState) => ({
+    agentRunStatus: {
+      ...state.agentRunStatus,
+      [sessionId]: { ...state.agentRunStatus[sessionId], localError: message },
+    },
+  });
+}
+
+async function submitAgentRunMessage(
+  set: (update: (state: SessionState) => Partial<SessionState>) => void,
+  state: SessionState,
+  sessionId: string,
+  config: NonNullable<Session['agentrunConfig']>,
+  message: string,
+  attachments?: unknown[],
+  opts?: Parameters<SessionState['sendMessage']>[3],
+): Promise<void> {
+  // The server selects steer, answer or follow-up. Never echo, coalesce,
+  // cancel, or enqueue a second copy in the local harness queue.
+  const effort = config.effort ?? (config.runId ? undefined : migrateThinkingMode(state.thinkingMode[sessionId]));
+  const sendId = opts?.existingMessageId || crypto.randomUUID();
+  try {
+    if (state.pendingPermission[sessionId]) throw new Error('Approve or deny the pending request before sending.');
+    if (state.agentRunStatus[sessionId]?.localError) {
+      set((s) => ({
+        agentRunStatus: { ...s.agentRunStatus, [sessionId]: { ...s.agentRunStatus[sessionId], localError: undefined } },
+      }));
+    }
+    const { modifiedText, keysDetected } = await window.electronAPI.secureKeys.interceptAndReplace(sessionId, message);
+    if (keysDetected?.length) {
+      set((s) => ({ securedKeys: { ...s.securedKeys, [sessionId]: keysDetected } }));
+    }
+    await window.electronAPI.claude.sendMessage(
+      sessionId, modifiedText, attachments, 'default', effort, config.model,
+      undefined, undefined, false, false, sendId,
+    );
+    if (!config.runId && modifiedText.trim()) {
+      void window.electronAPI.sessions.autoTitle(sessionId, modifiedText.trim())
+        .catch((error) => console.warn('[AgentRun] Automatic tab naming failed:', error));
+    }
+  } catch (error) {
+    set(agentRunError(sessionId, error));
+    if (opts?.throwOnAdmissionError || opts?.returnAfterAdmission) throw error;
+  }
 }
 
 function persistPermissionMode(sessionId: string, mode: PermissionMode) {
@@ -1828,6 +1887,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   messages: {},
   isLoadingMessages: {},
   isStreaming: {},
+  agentRunStatus: {},
   sessionActivity: {},
   isProcessingQueue: {},
   streamGeneration: {},
@@ -2165,6 +2225,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         messages: clean(state.messages),
         isLoadingMessages: clean(state.isLoadingMessages),
         isStreaming: clean(state.isStreaming),
+        agentRunStatus: clean(state.agentRunStatus),
         sessionActivity: clean(state.sessionActivity),
         isProcessingQueue: clean(state.isProcessingQueue),
         streamEvents: clean(state.streamEvents),
@@ -2615,6 +2676,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   setPermissionMode: (sessionId, mode) => {
     const state = get();
+    if (agentRunConfig(state, sessionId)) {
+      set(agentRunError(sessionId, 'AgentRun manages approvals on the server.'));
+      return;
+    }
     const model = getSessionModel(state, sessionId);
     const normalizedMode = normalizePermissionModeForModel(model, mode);
     const currentMode = normalizePermissionModeForModel(model, state.permissionMode[sessionId]);
@@ -2719,6 +2784,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   cyclePermissionMode: (sessionId) => {
     const state = get();
+    if (agentRunConfig(state, sessionId)) return state.setPermissionMode(sessionId, 'default');
     if (hasActiveOrQueuedTurn(state, sessionId)) {
       console.warn(`[SessionStore] Ignoring permission mode cycle while turn is active or queued for ${sessionId}`);
       return;
@@ -2741,6 +2807,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   setThinkingMode: (sessionId, mode) => {
+    const config = agentRunConfig(get(), sessionId);
+    if (config?.runId || config?.effort) {
+      set(agentRunError(sessionId, 'Start a new AgentRun chat to change effort.'));
+      return;
+    }
     set((state) => ({
       thinkingMode: {
         ...state.thinkingMode,
@@ -2750,6 +2821,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   cycleThinkingMode: (sessionId) => {
+    const config = agentRunConfig(get(), sessionId);
+    if (config?.runId || config?.effort) {
+      set(agentRunError(sessionId, 'Start a new AgentRun chat to change effort.'));
+      return;
+    }
     const effortLevels: EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
     set((state) => {
       const currentMode = state.thinkingMode[sessionId] || 'high';
@@ -2801,6 +2877,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   setSelectedModel: (sessionId, model, trigger = 'model-picker') => {
     const state = get();
+    if (agentRunConfig(state, sessionId)) {
+      if (trigger === 'model-picker') set(agentRunError(sessionId, 'Start a new AgentRun chat to change model.'));
+      return;
+    }
     const previousModel = getSessionModel(state, sessionId);
     const isManualPickerChange = trigger === 'model-picker' && previousModel !== model;
     const hasLocalActiveWork = Boolean(
@@ -2965,6 +3045,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   sendMessage: async (sessionId, message, attachments, opts) => {
     if (!hasElectronAPI) return;
+    const config = agentRunConfig(get(), sessionId);
+    if (config) {
+      return submitAgentRunMessage(set, get(), sessionId, config, message, attachments, opts);
+    }
     // A fresh project chat set to "New worktree" gets its checkout first.
     if (!opts?.fromQueueDrain && !(await get().ensureDraftWorktree(sessionId))) return;
     let state = get();
@@ -3442,6 +3526,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   loadMessages: async (sessionId, options = {}) => {
     if (!hasElectronAPI) return;
+    // AgentRun snapshots include history. Hydrating a second transcript can
+    // resurrect rows removed by a timeline reset or overwrite a newer page.
+    if (agentRunConfig(get(), sessionId)) return;
 
     const perfStart = performance.now();
     const RECENT_MESSAGE_LIMIT = 100;
@@ -4040,6 +4127,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     });
 
     const unsubEnd = window.electronAPI.claude.onStreamEnd(async ({ sessionId, message }) => {
+      if (agentRunConfig(get(), sessionId)) return;
       const currentState = get();
 
       // Guard against stale STREAM_END from a cancelled stream racing in after a
@@ -4364,6 +4452,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     });
 
     const unsubError = window.electronAPI.claude.onStreamError(async ({ sessionId, error }) => {
+      if (agentRunConfig(get(), sessionId)) return;
       const currentState = get();
 
       // Guard against stale errors from a cancelled stream racing in after a
@@ -4657,8 +4746,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           if (fetched.model && !get().selectedModel[fetched.id]) get().setSelectedModel(fetched.id, fetched.model, 'api');
         }
         const current = get();
-        const busy = Boolean(current.isStreaming[delivery.toSessionId] || current.isProcessingQueue[delivery.toSessionId]);
-        await current.sendMessage(delivery.toSessionId, delivery.text, undefined, busy ? { forceQueue: true } : undefined);
+        const remote = agentRunConfig(current, delivery.toSessionId);
+        const busy = !remote && Boolean(current.isStreaming[delivery.toSessionId] || current.isProcessingQueue[delivery.toSessionId]);
+        await current.sendMessage(delivery.toSessionId, delivery.text, undefined, remote
+          ? { existingMessageId: delivery.id, throwOnAdmissionError: true }
+          : busy ? { forceQueue: true } : undefined);
         ack?.(delivery.id, busy ? 'queued' : 'delivered');
       })().catch((error: unknown) => ack?.(delivery.id, 'failed', error instanceof Error ? error.message : String(error)));
     }) || noop;
@@ -4667,6 +4759,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     // When the main process decides it's time to send the next queued message,
     // remove it from the local queue display and send through the normal flow.
     const unsubQueueSendNext = window.electronAPI.claude.onQueueSendNext((sessionId: string, msg: any) => {
+      if (agentRunConfig(get(), sessionId)) {
+        // A queue item from an older Build must retain its id and must not clear a live snapshot.
+        void get().sendMessage(sessionId, msg.text, msg.attachments, { existingMessageId: msg.id });
+        return;
+      }
       const sourceIds = Array.isArray(msg.sourceIds) && msg.sourceIds.length > 0
         ? msg.sourceIds
         : [msg.id];
@@ -4754,6 +4851,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     // Listen for queue:state-changed to keep the renderer in sync with the
     // main-process queue (source of truth).
     const unsubQueueStateChanged = window.electronAPI.claude.onQueueStateChanged((sessionId: string, state: any) => {
+      if (agentRunConfig(get(), sessionId)) return;
       // Steered rows (Codex / Antigravity) reach the timeline via
       // onStreamSegment, after the output that preceded them.
       set((s) => ({
@@ -4786,7 +4884,54 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       }));
     });
 
+    // Subscribe before asking main to publish its saved snapshot. A chat
+    // remains open across tab switches, including while another tab has focus.
+    const unsubAgentRun = window.electronAPI.claude.onAgentRunSnapshot((snapshot) => {
+      const { sessionId, messages, running, runId, effort, notice, error, failedText, permission, canSteer, messageFiles } = snapshot;
+      const config = agentRunConfig(get(), sessionId);
+      if (!config) return;
+      const status = get().agentRunStatus[sessionId];
+      const sameStatus = notice === status?.notice && error === status?.error && failedText === status?.failedText
+        && canSteer === status?.canSteer && messageFiles === status?.messageFiles;
+      set((s) => ({
+        sessions: runId !== config.runId || effort !== config.effort
+          ? s.sessions.map((session) => session.id === sessionId
+            ? { ...session, agentrunConfig: { ...config, runId, effort } }
+            : session)
+          : s.sessions,
+        messages: { ...s.messages, [sessionId]: messages },
+        isStreaming: { ...s.isStreaming, [sessionId]: running },
+        sessionActivity: { ...s.sessionActivity, [sessionId]: running ? 'active' : 'waiting' },
+        agentRunStatus: sameStatus ? s.agentRunStatus : {
+          ...s.agentRunStatus, [sessionId]: { notice, error, failedText, canSteer, messageFiles, localError: status?.localError },
+        },
+        pendingPermission: { ...s.pendingPermission, [sessionId]: permission ?? null },
+      }));
+    });
+    let watched = '';
+    const syncAgentRunChats = (s: SessionState, previous?: SessionState) => {
+      if (previous && s.sessions === previous.sessions && s.activeSessionId === previous.activeSessionId) return;
+      const ids = s.sessions
+        .filter((session) => session.agentrunConfig && (
+          session.id === s.activeSessionId || (session.status === 'running' && !isSessionArchived(session))
+        ))
+        .map((session) => session.id).sort();
+      const key = ids.join(',');
+      if (watched === key) return;
+      watched = key;
+      void window.electronAPI.claude.watchAgentRunChats(ids).catch((error) => {
+        if (watched !== key) return;
+        watched = '';
+        for (const id of ids) set(agentRunError(id, error));
+      });
+    };
+    const unsubWatch = useSessionStore.subscribe(syncAgentRunChats);
+    syncAgentRunChats(get());
+
     return () => {
+      unsubWatch();
+      unsubAgentRun();
+      if (watched) void window.electronAPI.claude.watchAgentRunChats([]).catch(() => undefined);
       unsubChunk();
       unsubThinking();
       unsubSegment();
@@ -4843,9 +4988,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     try {
       await window.electronAPI.claude.respondToPermission(response);
     } catch (err) {
+      if (agentRunConfig(get(), sessionId)) set(agentRunError(sessionId, err));
       console.warn('[Session Store] Permission response failed (process may have exited):', err);
     }
-    setPendingPermission(sessionId, null);
+    // A snapshot may already contain a second approval by the time IPC returns.
+    if (!agentRunConfig(get(), sessionId)) setPendingPermission(sessionId, null);
   },
 
   /**
@@ -4856,7 +5003,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
    * to the blunt cancel+reprompt path).
    */
   approvePermissionAsBackground: async (sessionId: string): Promise<boolean> => {
-    if (!hasElectronAPI) return false;
+    if (!hasElectronAPI || agentRunConfig(get(), sessionId)) return false;
     const { pendingPermission, setPendingPermission } = get();
     const request = pendingPermission[sessionId];
     if (!request || request.toolName !== 'Bash') return false;
@@ -4892,9 +5039,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     try {
       await window.electronAPI.claude.respondToPermission(response);
     } catch (err) {
+      if (agentRunConfig(get(), sessionId)) set(agentRunError(sessionId, err));
       console.warn('[Session Store] Permission deny failed (process may have exited):', err);
     }
-    setPendingPermission(sessionId, null);
+    if (!agentRunConfig(get(), sessionId)) setPendingPermission(sessionId, null);
   },
 
   // Question handling methods
@@ -5074,6 +5222,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   cancelStream: (sessionId) => {
     const state = get();
+    if (agentRunConfig(state, sessionId)) {
+      void window.electronAPI.claude.stopAgentRun(sessionId).catch((error) => set(agentRunError(sessionId, error)));
+      return;
+    }
     suppressQueueDrain(sessionId);
 
     // Cancel current streaming
@@ -5131,6 +5283,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   interruptAndSend: async (sessionId, message, attachments) => {
     const state = get();
+    if (agentRunConfig(state, sessionId)) return state.sendMessage(sessionId, message, attachments);
     const isCurrentlyStreaming = state.isStreaming[sessionId] || false;
     const [backendActive, remoteActive] = await Promise.all([
       window.electronAPI.claude.hasActiveQuery(sessionId).catch(() => false),
@@ -5229,6 +5382,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     if (!hasElectronAPI) return;
 
     const initialState = get();
+    if (agentRunConfig(initialState, sessionId)) {
+      return initialState.sendMessage(sessionId, message, attachments, { existingMessageId: queuedMessageId });
+    }
     const [backendActive, remoteActive] = await Promise.all([
       window.electronAPI.claude.hasActiveQuery(sessionId).catch(() => false),
       window.electronAPI.ssh.hasActiveRemoteProcess(sessionId).catch(() => false),
@@ -5956,6 +6112,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   // Auto-resume methods for Build It mode
   saveAutoResumeState: async (sessionId) => {
     if (!hasElectronAPI) return;
+    if (agentRunConfig(get(), sessionId)) return;
     if (isDevRendererRuntime()) {
       return;
     }
@@ -6004,6 +6161,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       await window.electronAPI.claude.clearAutoResumeState();
 
       const { sessionId, wasStreaming, permissionMode } = resumeState;
+      if (agentRunConfig(get(), sessionId)) return;
 
       // Only auto-resume for Build It mode (bypassPermissions)
       if (permissionMode !== 'bypassPermissions' || !wasStreaming) {

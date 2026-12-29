@@ -4,11 +4,10 @@
  * Two credentials:
  * - `session`: the owner's sign-in cookie from `POST /v2/auth/sign-in`. The server
  *   treats cookie writes as page writes, so every non-GET carries `Origin` set to
- *   the server's own origin and a JSON body (agentrun serve: page.ts `fromPage`).
+ *   the server's own origin and a JSON body (or file bytes on the upload route).
  *   This is the only credential that may answer approvals.
  * - `bearer`: an `ar_key_…` API key, for everything but approvals and live views.
  */
-import { randomUUID } from 'node:crypto';
 import type { AgentRunCapabilitiesSummary } from '../../../shared/types/agentrun';
 
 export type AgentRunCredential = { kind: 'session'; cookie: string } | { kind: 'bearer'; token: string };
@@ -19,9 +18,26 @@ export class AgentRunApiError extends Error {
     readonly code: string,
     message: string,
     readonly retryAfterMs?: number,
+    readonly retryable?: boolean,
   ) {
     super(message);
     this.name = 'AgentRunApiError';
+  }
+}
+
+/** A broken response to a write leaves its outcome unknown. Keep the original key. */
+export class AgentRunProtocolError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AgentRunProtocolError';
+  }
+}
+
+function parseReply<T>(text: string): T {
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new AgentRunProtocolError('AgentRun returned invalid JSON.');
   }
 }
 
@@ -50,6 +66,8 @@ export interface AgentRunRun {
   result?: { text?: string; output?: unknown } | null;
   cost?: { usd?: number | null; basis?: string };
   pending?: AgentRunRunPending | null;
+  /** GET /runs/{id} only. The runner can refuse a message after HTTP acceptance. */
+  refused_messages?: Array<{ message_id: string; reason: string; refused_at: string }>;
   console_url?: string;
 }
 
@@ -57,6 +75,10 @@ export interface AgentRunTimelineRow {
   id: string;
   kind: string;
   seq: number;
+  timestamp?: string;
+  created_at?: string;
+  interrupted?: boolean;
+  refused?: boolean;
   summary?: string | null;
   text?: string | null;
   tool_name?: string | null;
@@ -68,6 +90,25 @@ export interface AgentRunTimelineRow {
   tool_result_text?: string | null;
   parent_tool_use_id?: string;
   usage?: { usd?: number | null; so_far_usd?: number | null };
+}
+
+export interface AgentRunMessageResult {
+  run_id: string;
+  message_id: string;
+  mode: 'steer' | 'answer' | 'follow_up';
+  status: string;
+  state: string;
+  poll_after_ms: number;
+}
+
+export interface AgentRunList {
+  runs: Array<Pick<AgentRunRun, 'run_id' | 'agent_id' | 'status' | 'state' | 'cost'> & {
+    title: string;
+    created_at: string;
+    ended_at: string | null;
+    archived_at: string | null;
+  }>;
+  next_cursor: string | null;
 }
 
 export interface AgentRunTimelinePage {
@@ -97,6 +138,13 @@ export function normalizeServerUrl(input: string): string {
 }
 
 function summarizeCapabilities(raw: Record<string, unknown>): AgentRunCapabilitiesSummary {
+  const features = raw.features as {
+    timeline?: { sse?: boolean };
+    messages?: { durable_after_message?: boolean; files?: boolean };
+    message_check?: boolean;
+    operator_system?: boolean;
+  } | undefined;
+  const limits = raw.limits as { idempotency_ttl_s?: number } | undefined;
   const server = (raw.server || {}) as Record<string, unknown>;
   const places = (raw.places || {}) as Record<string, unknown>;
   const models = (raw.models || {}) as Record<string, unknown>;
@@ -105,6 +153,10 @@ function summarizeCapabilities(raw: Record<string, unknown>): AgentRunCapabiliti
   const defaultPlace = (places.default_place || {}) as Record<string, unknown>;
   return {
     contract: String(raw.contract || ''),
+    timelineSse: features?.timeline?.sse === true,
+    messageFiles: features?.messages?.files === true && features.message_check !== true,
+    operatorSystem: features?.operator_system === true,
+    idempotencyTtlSeconds: features?.messages?.durable_after_message ? 7 * 86_400 : limits?.idempotency_ttl_s,
     backend: String(raw.backend || 'local'),
     serverName: typeof server.name === 'string' ? server.name : undefined,
     serverVersion: typeof server.version === 'string' ? server.version : undefined,
@@ -137,6 +189,32 @@ export function sessionCookieFrom(setCookie: string[]): string | null {
   return null;
 }
 
+async function checkResponse(response: Response): Promise<void> {
+  if (response.ok) return;
+  const body = await response.json().catch(() => undefined) as { error?: { code?: string; message?: string; retry_after_ms?: number; retryable?: boolean } } | undefined;
+  const error = body?.error;
+  const retry = response.headers.get('retry-after');
+  throw new AgentRunApiError(
+    response.status,
+    error?.code || `http_${response.status}`,
+    error?.message || `AgentRun answered ${response.status}`,
+    error?.retry_after_ms ?? (retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : undefined),
+    typeof error?.retryable === 'boolean' ? error.retryable : undefined,
+  );
+}
+
+/** An incomplete page must never advance the caller's saved cursor. */
+function checkPage(runId: string, page: AgentRunTimelinePage): AgentRunTimelinePage {
+  if (page?.run_id !== runId || !Number.isSafeInteger(page.next_after) || page.next_after < 0
+    || !Array.isArray(page.rows) || !page.rows.every(row => typeof row?.id === 'string' && row.id && typeof row.kind === 'string' && Number.isSafeInteger(row.seq))
+    || !Array.isArray(page.drop) || !page.drop.every(id => typeof id === 'string')
+    || typeof page.reset !== 'boolean' || typeof page.has_more !== 'boolean' || typeof page.final !== 'boolean'
+    || typeof page.status !== 'string' || typeof page.state !== 'string') {
+    throw new AgentRunProtocolError('AgentRun returned an invalid timeline page.');
+  }
+  return page;
+}
+
 export class AgentRunClient {
   constructor(readonly baseUrl: string, private credential?: AgentRunCredential) {}
 
@@ -160,34 +238,24 @@ export class AgentRunClient {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
     const extra: Record<string, string> = {};
-    if (body !== undefined) extra['content-type'] = 'application/json';
+    if (body !== undefined) extra['content-type'] = body instanceof Uint8Array ? 'application/octet-stream' : 'application/json';
     if (options?.idempotencyKey) extra['idempotency-key'] = options.idempotencyKey;
     const timeout = AbortSignal.timeout(options?.timeoutMs ?? 30_000);
     const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
     const response = await fetch(url, {
       method,
       headers: this.headers(method, extra),
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body instanceof Uint8Array ? new Uint8Array(body) : JSON.stringify(body),
       signal,
       redirect: 'manual',
     });
-    const text = await response.text();
-    let json: unknown = undefined;
-    try { json = text ? JSON.parse(text) : undefined; } catch { /* not JSON */ }
-    if (!response.ok) {
-      const error = (json as { error?: { code?: string; message?: string; retry_after_ms?: number } } | undefined)?.error;
-      throw new AgentRunApiError(
-        response.status,
-        error?.code || `http_${response.status}`,
-        error?.message || `AgentRun answered ${response.status}${text && !error ? `: ${text.slice(0, 200)}` : ''}`,
-        error?.retry_after_ms,
-      );
-    }
-    return json as T;
+    await checkResponse(response);
+    if (response.status === 204) return undefined as T;
+    return parseReply<T>(await response.text());
   }
 
-  async capabilities(): Promise<AgentRunCapabilitiesSummary> {
-    const raw = await this.request<Record<string, unknown>>('GET', '/capabilities', undefined, { timeoutMs: 15_000 });
+  async capabilities(signal?: AbortSignal): Promise<AgentRunCapabilitiesSummary> {
+    const raw = await this.request<Record<string, unknown>>('GET', '/capabilities', undefined, { timeoutMs: 15_000, signal });
     if (raw?.contract !== 'agentrun.v2/0') throw new Error(`Not an AgentRun server (contract ${String(raw?.contract || 'missing')})`);
     return summarizeCapabilities(raw);
   }
@@ -223,32 +291,108 @@ export class AgentRunClient {
     return this.request('POST', '/agents', { definition, ...(note ? { note } : {}) });
   }
 
-  createRun(agentId: string, body: Record<string, unknown>): Promise<AgentRunRun> {
-    return this.request('POST', `/agents/${encodeURIComponent(agentId)}/runs`, body, { idempotencyKey: randomUUID() });
+  /** The caller owns each key and must persist it before the first attempt. */
+  async createRun(agentId: string, body: Record<string, unknown>, idempotencyKey: string, signal?: AbortSignal): Promise<AgentRunRun> {
+    const run = await this.request<AgentRunRun>('POST', `/agents/${encodeURIComponent(agentId)}/runs`, body, { idempotencyKey, signal });
+    if (typeof run?.run_id !== 'string' || !run.run_id) throw new AgentRunProtocolError('AgentRun returned no run ID.');
+    return run;
+  }
+
+  async uploadFile(path: string, bytes: Uint8Array, contentType: string | undefined, idempotencyKey: string, signal?: AbortSignal): Promise<string> {
+    // The served API takes raw bytes in one request when the path is supplied.
+    const result = await this.request<{ file: { file_id: string; status: string } }>('POST', '/files', bytes, {
+      signal, idempotencyKey, query: { path, content_type: contentType },
+    });
+    if (typeof result?.file?.file_id !== 'string' || !result.file.file_id || result.file.status !== 'ready') {
+      throw new AgentRunProtocolError('AgentRun did not confirm the file upload.');
+    }
+    return result.file.file_id;
+  }
+
+  listRuns(query: { agent?: string; status?: string; label?: string; cursor?: string; limit?: number } = {}, signal?: AbortSignal): Promise<AgentRunList> {
+    return this.request('GET', '/runs', undefined, { query, signal });
   }
 
   getRun(runId: string, signal?: AbortSignal): Promise<AgentRunRun> {
     return this.request('GET', `/runs/${encodeURIComponent(runId)}`, undefined, { signal });
   }
 
-  sendMessage(runId: string, content: string): Promise<{ kind?: string }> {
-    return this.request('POST', `/runs/${encodeURIComponent(runId)}/messages`, { content }, { idempotencyKey: randomUUID() });
+  async sendMessage(runId: string, content: string, idempotencyKey: string, signal?: AbortSignal, fileIds?: string[]): Promise<AgentRunMessageResult> {
+    const body = { content, ...(fileIds?.length ? { file_ids: fileIds } : {}) };
+    const reply = await this.request<AgentRunMessageResult>('POST', `/runs/${encodeURIComponent(runId)}/messages`, body, { idempotencyKey, signal });
+    if (reply?.run_id !== runId || typeof reply.message_id !== 'string' || !reply.message_id || !['steer', 'answer', 'follow_up'].includes(reply.mode)) {
+      throw new AgentRunProtocolError('AgentRun did not confirm the message.');
+    }
+    return reply;
   }
 
-  stop(runId: string): Promise<unknown> {
-    return this.request('POST', `/runs/${encodeURIComponent(runId)}/stop`, {});
+  stop(runId: string, signal?: AbortSignal, idempotencyKey?: string, lastMessageId?: string): Promise<unknown> {
+    return this.request('POST', `/runs/${encodeURIComponent(runId)}/stop`, {}, { signal, idempotencyKey, query: { last_message_id: lastMessageId } });
   }
 
-  answerApproval(runId: string, approvalId: string, decision: 'allow' | 'deny', note?: string): Promise<unknown> {
-    return this.request('POST', `/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`, { decision, ...(note ? { note } : {}) });
+  answerApproval(runId: string, approvalId: string, decision: 'allow' | 'deny', note?: string, signal?: AbortSignal): Promise<unknown> {
+    return this.request('POST', `/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`, { decision, ...(note ? { note } : {}) }, { signal });
   }
 
-  /** Long-poll the timeline: returns as soon as anything changed after `after`, or after `waitMs`. */
-  timeline(runId: string, after: number | undefined, waitMs: number, signal?: AbortSignal): Promise<AgentRunTimelinePage> {
-    return this.request('GET', `/runs/${encodeURIComponent(runId)}/timeline`, undefined, {
+  async timeline(runId: string, after: number | undefined, waitMs: number, signal?: AbortSignal): Promise<AgentRunTimelinePage> {
+    return checkPage(runId, await this.request('GET', `/runs/${encodeURIComponent(runId)}/timeline`, undefined, {
       signal,
       timeoutMs: waitMs + 20_000,
       query: { after, wait_ms: waitMs, calls: 'whole' },
-    });
+    }));
+  }
+
+  /** Read one connection. Only the RunSession knows which cursor was saved before a disconnect. */
+  async *timelineSse(runId: string, after: number | undefined, signal?: AbortSignal): AsyncGenerator<AgentRunTimelinePage> {
+    const headers = this.headers('GET', { accept: 'text/event-stream' });
+    if (after !== undefined) headers['last-event-id'] = String(after);
+    const connection = new AbortController();
+    // The server sends a comment every 15s. A silent socket after sleep needs a fresh connection.
+    const watchdog = setTimeout(() => connection.abort(), 45_000);
+    try {
+      const response = await fetch(`${this.baseUrl}/v2/runs/${encodeURIComponent(runId)}/timeline?calls=whole`, {
+        headers, redirect: 'manual', signal: signal ? AbortSignal.any([signal, connection.signal]) : connection.signal,
+      });
+      await checkResponse(response);
+      if (!response.body || !/^text\/event-stream\b/i.test(response.headers.get('content-type') ?? '')) {
+        throw new AgentRunProtocolError('AgentRun did not return an event stream.');
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8', { fatal: true });
+      let partial = '';
+      let event = '';
+      let data: string[] = [];
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return; // Ignore any partial frame. Resume from the last persisted page.
+        watchdog.refresh();
+        // A calls=whole frame can span many chunks. Scan only newly decoded text.
+        let lines: string[];
+        try {
+          lines = decoder.decode(value, { stream: true }).split('\n');
+        } catch {
+          throw new AgentRunProtocolError('AgentRun returned invalid UTF-8 in the event stream.');
+        }
+        lines[0] = partial + lines[0];
+        partial = lines.pop() ?? '';
+        for (const raw of lines) {
+          signal?.throwIfAborted();
+          const line = raw.replace(/\r$/, '');
+          if (!line) {
+            if (event === 'end') return;
+            if (event === 'rows') yield checkPage(runId, parseReply(data.join('\n')));
+            event = '';
+            data = [];
+          } else if (line.startsWith('event:')) {
+            event = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            data.push(line.slice(5).replace(/^ /, ''));
+          }
+        }
+      }
+    } finally {
+      clearTimeout(watchdog);
+      connection.abort();
+    }
   }
 }

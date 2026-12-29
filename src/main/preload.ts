@@ -26,6 +26,7 @@ import type {
   MarketplacePlugin,
   OpenClawConfig,
   AgentRunServer,
+  AgentRunSnapshot,
   AgentRunCreateSessionInput,
   FocusTask,
   GoogleCalendarEvent,
@@ -293,6 +294,15 @@ const electronAPI = {
 
   // Claude
   claude: {
+    watchAgentRunChats: (sessionIds: string[]): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_WATCH_CHATS, sessionIds),
+    stopAgentRun: (sessionId: string): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_STOP, sessionId),
+    onAgentRunSnapshot: (callback: (snapshot: AgentRunSnapshot) => void) => {
+      const handler = (_: IpcRendererEvent, snapshot: AgentRunSnapshot) => callback(snapshot);
+      ipcRenderer.on(IPC_CHANNELS.AGENTRUN_SNAPSHOT, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.AGENTRUN_SNAPSHOT, handler);
+    },
     sendMessage: (sessionId: string, message: string, attachments?: unknown[], permissionMode?: string, thinkingMode?: string, model?: string, gstackMode?: string, supplementalMessages?: ChatMessage[], fastMode?: boolean, suppressUserMessage?: boolean, userMessageId?: string, cascadeMode?: boolean): Promise<void> =>
       ipcRenderer.invoke(IPC_CHANNELS.CLAUDE_SEND_MESSAGE, sessionId, message, attachments, permissionMode, thinkingMode, model, gstackMode, supplementalMessages, fastMode, suppressUserMessage, userMessageId, cascadeMode),
     noteHarnessSwitch: (sessionId: string, fromModel: string, toModel: string): void =>

@@ -58,7 +58,6 @@ import { codexService } from './codex.service';
 import { designService } from './design.service';
 import { designMcpHttpService } from './design-mcp-http.service';
 import { openclawService } from './openclaw.service';
-import { agentRunService } from './agentrun/agentrun.service';
 import { jobRoomService } from './job-room.service';
 import { getCursorCliService } from './cursor-cli.service';
 import { getCursorService } from './cursor.service';
@@ -4796,7 +4795,6 @@ ${leadContent.slice(0, leadContextLimit)}
   // Handle permission responses from the renderer
   handlePermissionResponse(response: { requestId: string; approved: boolean; modifiedInput?: Record<string, unknown>; alwaysApprove?: boolean }): void {
     console.log('[Claude Service] handlePermissionResponse called:', response.requestId, 'approved:', response.approved, 'alwaysApprove:', response.alwaysApprove);
-    if (agentRunService.handlePermissionResponse(response)) return;
     const pending = this.pendingPermissions.get(response.requestId);
     if (pending) {
       console.log('[Claude Service] Found pending permission, resolving...');
@@ -6668,15 +6666,6 @@ ${bundledPlaybook}`;
       // stale or missing: never resume an old native harness thread across a
       // real harness boundary.
       const pendingHarnessSwitch = this.consumePendingHarnessSwitch(sessionId, selectedModel);
-
-      // Route to AgentRun when this chat's turns run on an AgentRun server
-      if (session.agentrunConfig) {
-        console.log(`[Claude Service] Routing to AgentRun: ${session.agentrunConfig.serverUrl} agent=${session.agentrunConfig.agentId}`);
-        for await (const event of agentRunService.streamAsChat(sessionId, userMessage, session.agentrunConfig)) {
-          yield event as StreamEvent;
-        }
-        return;
-      }
 
       // Route to OpenClaw when session has openclawConfig
       if (session.openclawConfig) {
@@ -10735,7 +10724,6 @@ Begin by creating the task structure now.
     // Also kill any active external harness process for this session.
     codexService.cancel(sessionId);
     openclawService.cancel(sessionId);
-    agentRunService.cancel(sessionId);
     getCursorService().cancel(sessionId);
     getCursorCliService().cancel(sessionId);
     getGeminiService().cancel(sessionId);

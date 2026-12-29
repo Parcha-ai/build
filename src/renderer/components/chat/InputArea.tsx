@@ -5,6 +5,7 @@ import NewChatSettingsRow from './NewChatSettingsRow';
 import { isCaptainSession } from '../../../shared/utils/captain';
 import { annotationChipLabel, annotationOf } from '../../../shared/utils/browser-annotations';
 import { useChatDraftStore } from '../../stores/chat-draft.store';
+import { agentRunPlaceholder } from '../../utils/session-input';
 import { useSessionStore, type PermissionMode, type ThinkingMode, type EffortLevel, migrateThinkingMode, normalizePermissionModeForModel, getSupportedPermissionModes, supportsEffortLevel } from '../../stores/session.store';
 import { getKnownModelPricing } from '../../../shared/config/model-pricing';
 import { useUIStore } from '../../stores/ui.store';
@@ -532,6 +533,12 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   }, []);
 
   // Per-session data selectors — only re-render when THIS session's data changes
+  const agentRun = useSessionStore((s) => s.sessions.find((session) => session.id === sessionId)?.agentrunConfig);
+  const agentRunStatus = useSessionStore((s) => s.agentRunStatus[sessionId]);
+  const awaitingAgentRunApproval = useSessionStore((s) => Boolean(agentRun && s.pendingPermission[sessionId]));
+  const agentRunError = agentRunStatus?.localError || agentRunStatus?.error;
+  const agentRunStarted = Boolean(agentRun?.runId || agentRun?.effort);
+  const admitting = useRef(false);
   const isStreamingState = useSessionStore(useCallback((s) => s.isStreaming[sessionId] || false, [sessionId]));
   const isProcessingQueueState = useSessionStore(useCallback((s) => s.isProcessingQueue[sessionId] || false, [sessionId]));
   const currentMode = useSessionStore(useCallback((s) => normalizePermissionModeForModel(
@@ -539,7 +546,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     s.permissionMode[sessionId],
   ), [sessionId]));
   const contextUsage = useSessionStore(useCallback((s) => s.contextUsage[sessionId] || null, [sessionId]));
-  const currentThinkingMode = useSessionStore(useCallback((s) => s.thinkingMode[sessionId] || 'thinking', [sessionId]));
+  const currentThinkingMode = useSessionStore((s) => agentRun?.effort || s.thinkingMode[sessionId] || (agentRun ? 'high' : 'thinking'));
   const currentHtmlMode = useSessionStore(useCallback((s) => s.htmlRenderMode[sessionId] || 'md', [sessionId]));
   const activeGStackMode = useSessionStore(useCallback((s) => s.gstackMode[sessionId] || null, [sessionId]));
   const cascadeActive = useSessionStore(useCallback((s) => Boolean(s.cascadeMode[sessionId]), [sessionId]));
@@ -1343,12 +1350,12 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
   const handleSubmit = async (planNudgeAction?: 'switch-to-plan' | 'keep-current' | 'suppress') => {
     if (!message.trim() && attachments.length === 0) return;
-    if (disabled) return;
+    if (disabled || awaitingAgentRunApproval) return;
 
     // Intercept /btw — ephemeral side question (not added to history)
     const trimmed = message.trim();
     const cascadeCommand = trimmed.match(/^\/cascade(?:\s+(on|off))?$/i);
-    if (cascadeCommand || /^\/cascade-off$/i.test(trimmed)) {
+    if (!agentRun && (cascadeCommand || /^\/cascade-off$/i.test(trimmed))) {
       const enabled = !/^\/cascade-off$/i.test(trimmed) && cascadeCommand?.[1]?.toLowerCase() !== 'off';
       setCascadeMode(sessionId, enabled);
       setMessage('');
@@ -1356,7 +1363,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       return;
     }
 
-    if (/^\/btw\s+/i.test(trimmed)) {
+    if (!agentRun && /^\/btw\s+/i.test(trimmed)) {
       const question = trimmed.replace(/^\/btw\s+/i, '').trim();
       if (question) {
         rememberSubmittedInput(trimmed, question);
@@ -1388,6 +1395,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
     if (
       !planNudgeAction &&
+      !agentRun &&
       !isSending &&
       !hasQueuedMessages &&
       // A Captain coordinates; plan mode would only stop it from messaging its crew.
@@ -1431,7 +1439,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
         ? annotationComments[0]
         : annotationComments.map((comment, index) => `${index + 1}. ${comment}`).join('\n');
     }
-    if (!fullMessage && otherAttachments.some((attachment) => attachment.type === 'file')) {
+    if (!fullMessage && (agentRun || otherAttachments.some((attachment) => attachment.type === 'file'))) {
       fullMessage = 'Use the attached file(s) as input for the current task.';
     }
     console.log('[InputArea] Submitting with attachments:', otherAttachments.length);
@@ -1444,18 +1452,36 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
     // "New worktree" chats get their checkout before the first turn; on failure
     // the text stays in the composer and the settings row shows why.
-    if (useChatDraftStore.getState().preparing[sessionId]) return;
-    if (!(await useSessionStore.getState().ensureDraftWorktree(sessionId))) return;
+    if (agentRun) {
+      if (admitting.current) return;
+      admitting.current = true;
+      try {
+        await sendMessage(sessionId, fullMessage, attachmentsToSend, { throwOnAdmissionError: true });
+      } catch {
+        return; // The store displays the error. Keep the draft, including files.
+      } finally {
+        admitting.current = false;
+      }
+    } else {
+      if (useChatDraftStore.getState().preparing[sessionId]) return;
+      if (!(await useSessionStore.getState().ensureDraftWorktree(sessionId))) return;
+    }
 
     rememberSubmittedInput(message.trim(), fullMessage);
-    setMessage('');
-    setAttachments([]);
+    if (agentRun) {
+      // The user can begin a new draft while IPC confirms admission.
+      setMessage((current) => current === message ? '' : current);
+      setAttachments((current) => current === attachments ? [] : current);
+    } else {
+      setMessage('');
+      setAttachments([]);
+    }
     if (otherAttachments.some((attachment) => annotationOf(attachment) !== null)) {
       // The browser clears its annotation pins once they're sent.
       window.dispatchEvent(new CustomEvent('grep-annotations-sent', { detail: { sessionId } }));
     }
 
-    await sendMessage(sessionId, fullMessage, attachmentsToSend);
+    if (!agentRun) await sendMessage(sessionId, fullMessage, attachmentsToSend);
   };
   handleSubmitRef.current = handleSubmit;
 
@@ -1553,6 +1579,10 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     // Option+Enter: Create conversation fork and send message to fork
     if (e.key === 'Enter' && e.altKey && !e.shiftKey) {
       e.preventDefault();
+      if (agentRun) {
+        setAttachNotice('AgentRun cannot fork this run. Start a new chat instead.');
+        return;
+      }
 
       const trimmedMessage = message.trim();
       if (!trimmedMessage) return; // Don't fork on empty input
@@ -1627,6 +1657,12 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     }
 
     // Cmd+F: Let system handle (find in editor/page) — don't intercept
+
+    if (agentRun && e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.altKey) {
+      e.preventDefault();
+      void handleSubmit();
+      return;
+    }
 
     // Cmd/Ctrl+Shift+Enter: Fast Stack — stop the active turn, fork its
     // conversation once, and run this prompt immediately in the same chat pane.
@@ -2126,7 +2162,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   ];
 
   const hasActiveHiddenToggle = toolbarActions.some((action) => action.active);
-  const canSubmit = !disabled && (message.trim().length > 0 || attachments.length > 0);
+  const canSubmit = !disabled && !awaitingAgentRunApproval && (message.trim().length > 0 || attachments.length > 0);
 
   return (
     <div className="build-composer-wrap">
@@ -2134,7 +2170,22 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       <ConnectionBanner sessionId={sessionId} />
 
       {/* Message Queue Panel */}
-      <MessageQueuePanel sessionId={sessionId} />
+      {!agentRun && <MessageQueuePanel sessionId={sessionId} />}
+      {agentRun && (awaitingAgentRunApproval || agentRunError || agentRunStatus?.notice) && (
+        <div role={agentRunError ? 'alert' : 'status'} className={`mb-2 break-words text-[12px] ${agentRunError ? 'text-amber' : 'text-fg-3'}`}>
+          {agentRunError || (awaitingAgentRunApproval ? 'Approve or deny the request before sending.' : agentRunStatus?.notice)}
+          {agentRunStatus?.failedText && (
+            <button
+              type="button"
+              className="ml-2 underline"
+              disabled={Boolean(message)}
+              onClick={() => { setMessage(agentRunStatus.failedText || ''); textareaRef.current?.focus(); }}
+            >
+              Restore message
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Fresh project chat: machine · project · Additional settings (New worktree, Branch) */}
       <NewChatSettingsRow sessionId={sessionId} />
@@ -2379,7 +2430,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
               onChange={handleInputChange}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
-              placeholder={disabled ? 'Session inactive' : isVoiceModeActive ? 'Add context or type a message…' : isSending ? `Queue a follow-up — it lands when this turn ends${hasQueuedMessages ? ` (${effectiveQueuedCount} queued)` : ''}` : 'Message Build — / commands, @ files'}
+              placeholder={disabled ? 'Session inactive' : isVoiceModeActive ? 'Add context or type a message…' : agentRun ? agentRunPlaceholder(isSending, agentRunStatus?.canSteer) : isSending ? `Queue a follow-up — it lands when this turn ends${hasQueuedMessages ? ` (${effectiveQueuedCount} queued)` : ''}` : 'Message Build — / commands, @ files'}
               disabled={disabled}
               className={`w-full py-0.5 resize-none focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed min-h-[22px] max-h-[200px] bg-transparent text-[14px] text-fg placeholder:text-fg-5 leading-[22px] caret-accent ${
                 useAudioStore.getState().recordingStates[sessionId]?.isRecording ? 'border-l-2 border-diff-del pl-2' : ''
@@ -2399,13 +2450,17 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
             onClick={() => fileInputRef.current?.click()}
             disabled={disabled}
             className="build-composer-icon-btn"
-            title="Attach files (or drag & drop)"
+            title={agentRunStarted && agentRunStatus?.messageFiles === false
+              ? 'This AgentRun server only accepts files when you start a chat.'
+              : 'Attach files (or drag & drop)'}
             aria-label="Attach files"
           >
             <Plus size={15} strokeWidth={2} />
           </button>
 
-          <div className="relative flex-none" ref={modeMenuRef}>
+          {agentRun ? (
+            <span title="AgentRun manages approvals on the server" aria-label="Server approvals"><Shield size={15} /></span>
+          ) : <div className="relative flex-none" ref={modeMenuRef}>
             {(() => {
               const ModeIcon = PERMISSION_MODE_ICON[currentMode] || Shield;
               return (
@@ -2454,25 +2509,25 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
                 <div className="px-2.5 pb-1 pt-0.5 font-mono text-[10.5px] text-fg-5">⇧Tab cycles modes</div>
               </div>
             )}
-          </div>
+          </div>}
 
           <div className="relative flex-none" ref={effortDropdownRef}>
             <button
               type="button"
               onClick={() => setShowEffortDropdown(!showEffortDropdown)}
-              disabled={disabled}
+              disabled={disabled || agentRunStarted}
               className={`build-composer-icon-btn is-ghost ${effortConfig.color === 'is-accent' ? 'text-accent-text' : ''} ${showEffortDropdown ? '!bg-white/[0.06]' : ''}`}
-              title={`${EFFORT_DISPLAY_NAME[effortConfig.label] || effortConfig.label} — ${effortConfig.description}`}
+              title={agentRunStarted ? `Effort: ${agentRun?.effort || 'server default'}. Start a new chat to change it.` : `${EFFORT_DISPLAY_NAME[effortConfig.label] || effortConfig.label} — ${effortConfig.description}`}
               aria-label={EFFORT_DISPLAY_NAME[effortConfig.label] || effortConfig.label}
               aria-haspopup="menu"
               aria-expanded={showEffortDropdown}
             >
               <EffortBars label={effortConfig.label} />
             </button>
-            {showEffortDropdown && (
+            {showEffortDropdown && !agentRunStarted && (
               <div className="build-composer-menu absolute bottom-full left-0 mb-2 z-50 min-w-60">
                 <div className="build-composer-menu-label">Effort</div>
-                {(['low', 'medium', 'high', 'xhigh', 'max', ...(supportsEffortLevel(currentModel, 'ultra') ? ['ultra'] : [])] as EffortLevel[]).map((level) => {
+                {(['low', 'medium', 'high', 'xhigh', 'max', ...(!agentRun && supportsEffortLevel(currentModel, 'ultra') ? ['ultra'] : [])] as EffortLevel[]).map((level) => {
                   const config = EFFORT_LEVEL_CONFIG[level];
                   const isDisabled = !supportsEffortLevel(currentModel, level);
 
@@ -2529,7 +2584,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
                 role="menu"
                 className="build-composer-menu absolute bottom-full left-0 z-50 mb-2 min-w-60"
               >
-                {toolbarActions.map((action) => (
+                {toolbarActions.filter((action) => !agentRun || ['inspect', 'continue'].includes(action.id)).map((action) => (
                   <button
                     key={action.id}
                     type="button"
@@ -2579,7 +2634,11 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
           </div>
 
           <div className="ml-auto flex min-w-0 items-center gap-1.5">
-            <div className="relative min-w-0" ref={modelDropdownRef}>
+            {agentRun ? (
+              <span className="min-w-0 truncate" title="Start a new AgentRun chat to change model">
+                {agentRun.model || agentRun.harness}
+              </span>
+            ) : <div className="relative min-w-0" ref={modelDropdownRef}>
               <button
                 type="button"
                 onClick={() => setShowModelDropdown(!showModelDropdown)}
@@ -2783,7 +2842,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
                 </FloatingAboveAnchor>
               );
             })()}
-            </div>
+            </div>}
 
             <VoiceComposerControl
               ref={voiceControlRef}
@@ -2799,8 +2858,8 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
               onTranscript={insertDictation}
             />
 
-            {/* Send and stop share one slot; stop wins while a turn is running. */}
-            {isSending ? (
+            {/* AgentRun can accept instructions without interrupting the turn. */}
+            {isSending && (
               <button
                 type="button"
                 onClick={handleStopStreaming}
@@ -2810,7 +2869,8 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
               >
                 <Square size={12} fill="currentColor" strokeWidth={0} />
               </button>
-            ) : (
+            )}
+            {(!isSending || (agentRun && canSubmit)) && (
               <button
                 type="button"
                 onClick={() => { void handleSubmit(); }}

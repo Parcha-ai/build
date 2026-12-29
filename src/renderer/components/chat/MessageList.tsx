@@ -98,6 +98,9 @@ export default function MessageList({
   const activeSessionId = useSessionStore((state) => state.activeSessionId);
   const getAgentColor = useSessionStore((state) => state.getAgentColor);
   const effectiveSessionId = sessionId || activeSessionId || undefined;
+  const isAgentRun = useSessionStore((state) => Boolean(
+    state.sessions.find((session) => session.id === effectiveSessionId)?.agentrunConfig,
+  ));
   const htmlRenderMode = useSessionStore(useCallback((state) => {
     if (!effectiveSessionId) return 'md';
     return state.htmlRenderMode[effectiveSessionId]
@@ -119,6 +122,8 @@ export default function MessageList({
 
   // Sort messages by timestamp, show setup system messages but filter other system messages
   const sortedMessages = React.useMemo(() => {
+    // Timeline sequence is authoritative, even with equal or missing timestamps.
+    if (isAgentRun) return messages;
     return [...messages]
       .filter(msg => {
         // Skip undefined/null messages
@@ -134,7 +139,7 @@ export default function MessageList({
         return msg.role !== 'system';
       })
       .sort(compareVisibleMessages);
-  }, [messages, queuedIds]);
+  }, [messages, queuedIds, isAgentRun]);
 
   // Last assistant message of each agent response -> that response's full text (copy button).
   const responseCopyTargets = React.useMemo(
@@ -309,7 +314,7 @@ export default function MessageList({
             isOldMessage={index < sortedMessages.length - 10}
             isLatestUserMessage={message.role === 'user' && index === lastUserMessageIndex}
             renderHtmlResponse={renderHtmlResponse}
-            onRewind={handleRewind}
+            onRewind={isAgentRun ? undefined : handleRewind}
             responseCopyText={responseCopyTargets.get(message.id)}
           />
         );
