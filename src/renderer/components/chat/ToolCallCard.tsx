@@ -5,6 +5,10 @@ import type { ToolCall } from '../../../shared/types';
 import { isTranscriptVisibleToolCall, normalizeToolCall } from '../../../shared/utils/tool-call-transformer';
 import { extractContentBlockText } from '../../../shared/utils/content-block-text';
 import { useEditorStore } from '../../stores/editor.store';
+import ChatMarkdownMedia from './ChatMarkdownMedia';
+
+// A transcript can be visible in a split pane while another chat has focus.
+export const ToolSessionContext = React.createContext<string | undefined>(undefined);
 
 interface ToolCallCardProps {
   toolCall: ToolCall;
@@ -272,40 +276,27 @@ function formatToolInput(name: string, input: Record<string, unknown>): string {
   }
 }
 
-// Clickable file path component
+async function openToolFile(sessionId: string | undefined, filePath: string, lineNumber?: number) {
+  if (!sessionId) return;
+  if (!filePath.includes('/.claude/plans/')) {
+    return useEditorStore.getState().openFile(filePath, lineNumber, sessionId);
+  }
+
+  const result = await window.electronAPI.fs.readFile(filePath, sessionId);
+  if (result.success && result.content) {
+    const { useUIStore } = await import('../../stores/ui.store');
+    useUIStore.getState().setPlanContent(sessionId, result.content);
+    useUIStore.getState().showPlanPanel(sessionId);
+  }
+}
+
 function ClickableFilePath({ filePath, label, lineNumber }: { filePath: string; label?: string; lineNumber?: number }) {
-  const openFile = useEditorStore((state) => state.openFile);
-  const openPlan = useEditorStore((state) => state.openPlan);
+  const sessionId = React.useContext(ToolSessionContext);
   const fileName = filePath.split('/').pop() || filePath;
 
-  const handleClick = async (e: React.MouseEvent) => {
+  const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    console.log('[ClickableFilePath] Opening file:', filePath, 'lineNumber:', lineNumber);
-
-    // Check if this is a plan file
-    const isPlanFile = filePath.includes('/.claude/plans/');
-    console.log('[ClickableFilePath] Is plan file:', isPlanFile);
-
-    if (isPlanFile) {
-      // Read the plan file and open in Plan panel
-      console.log('[ClickableFilePath] Opening as plan in Plan panel');
-      const { useSessionStore } = await import('../../stores/session.store');
-      const { useUIStore } = await import('../../stores/ui.store');
-      const activeSessionId = useSessionStore.getState().activeSessionId;
-
-      if (activeSessionId && window.electronAPI?.fs?.readFile) {
-        const result = await window.electronAPI.fs.readFile(filePath, activeSessionId);
-        if (result.success && result.content) {
-          useUIStore.getState().setPlanContent(activeSessionId, result.content);
-          useUIStore.getState().showPlanPanel();
-        }
-      }
-    } else if (openFile) {
-      // Regular file - open in editor
-      openFile(filePath, lineNumber);
-    } else {
-      console.error('[ClickableFilePath] openFile is undefined!');
-    }
+    void openToolFile(sessionId, filePath, lineNumber);
   };
 
   return (
@@ -491,35 +482,11 @@ function WriteView({ content, filePath, toolCallId, priority = false }: { conten
 // Render a diff view for Edit tool using Monaco diff editor (lazy loaded)
 function DiffView({ oldString, newString, filePath, toolCallId, priority = false }: { oldString: string; newString: string; filePath: string; toolCallId: string; priority?: boolean }) {
   const language = getLanguageFromPath(filePath);
-  const openFile = useEditorStore((state) => state.openFile);
+  const sessionId = React.useContext(ToolSessionContext);
   const lineCount = Math.max(oldString.split('\n').length, newString.split('\n').length);
   const editorHeight = `${Math.min(priority ? 280 : 220, Math.max(88, lineCount * 22 + 44))}px`;
 
-  const handleDiffClick = async () => {
-    console.log('[DiffView] Opening file from diff click:', filePath);
-
-    // Check if this is a plan file
-    const isPlanFile = filePath.includes('/.claude/plans/');
-
-    if (isPlanFile) {
-      // Open in Plan panel
-      const { useSessionStore } = await import('../../stores/session.store');
-      const { useUIStore } = await import('../../stores/ui.store');
-      const activeSessionId = useSessionStore.getState().activeSessionId;
-
-      if (activeSessionId && window.electronAPI?.fs?.readFile) {
-        const result = await window.electronAPI.fs.readFile(filePath, activeSessionId);
-        if (result.success && result.content) {
-          useUIStore.getState().setPlanContent(activeSessionId, result.content);
-          useUIStore.getState().showPlanPanel();
-        }
-      }
-    } else if (openFile) {
-      openFile(filePath);
-    } else {
-      console.error('[DiffView] openFile is undefined!');
-    }
-  };
+  const handleDiffClick = () => void openToolFile(sessionId, filePath);
 
   return (
     <div className="space-y-2 text-xs">
@@ -575,7 +542,7 @@ function DiffView({ oldString, newString, filePath, toolCallId, priority = false
 // than Claude's old_string/new_string pair. Render that native payload instead
 // of leaving the Edit card in a permanent loading state.
 function UnifiedDiffView({ change, toolCallId, priority = false }: { change: EditChange; toolCallId: string; priority?: boolean }) {
-  const openFile = useEditorStore((state) => state.openFile);
+  const sessionId = React.useContext(ToolSessionContext);
   const lineCount = change.diff?.split('\n').length || 1;
   const editorHeight = `${Math.min(priority ? 300 : 240, Math.max(88, lineCount * 19 + 44))}px`;
   const kindLabel = change.kind === 'add' ? 'Added' : change.kind === 'delete' ? 'Deleted' : 'Updated';
@@ -589,7 +556,7 @@ function UnifiedDiffView({ change, toolCallId, priority = false }: { change: Edi
       {change.diff ? (
         <div
           className="overflow-hidden cursor-pointer shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] hover:shadow-[inset_0_0_0_1px_rgb(var(--accent-rgb)/0.45)] transition-shadow"
-          onClick={() => openFile?.(change.path)}
+          onClick={() => void openToolFile(sessionId, change.path)}
           title="Click to open file in editor"
         >
           <div className="px-3 py-1 text-[11px] uppercase tracking-[0.04em] text-fg-5 border-b border-white/[0.05]">
@@ -628,6 +595,7 @@ function UnifiedDiffView({ change, toolCallId, priority = false }: { change: Edi
 
 // Render expanded content based on tool type
 function ExpandedContent({ toolCall, priority = false }: { toolCall: ToolCall; priority?: boolean }) {
+  const sessionId = React.useContext(ToolSessionContext);
   const { name, input, result } = toolCall;
   const isRunning = toolCall.status === 'running' || toolCall.status === 'pending';
 
@@ -654,14 +622,16 @@ function ExpandedContent({ toolCall, priority = false }: { toolCall: ToolCall; p
       const base64Data = extractBase64Image(result);
       const src = base64Data
         ? `data:${base64Data.type};base64,${base64Data.data}`
-        : result.startsWith('data:') ? result : `file://${filePath}`;
+        : result.startsWith('data:') ? result : undefined;
 
       return (
         <div className="space-y-2 text-xs">
           <div className="font-semibold">
             <ClickableFilePath filePath={filePath} />
           </div>
-          <MediaPreview src={src} type={mediaType} alt={filePath.split('/').pop()} />
+          {src ? <MediaPreview src={src} type={mediaType} alt={filePath.split('/').pop()} /> : (
+            <ChatMarkdownMedia src={filePath} alt={filePath.split('/').pop()} sessionId={sessionId} />
+          )}
         </div>
       );
     }

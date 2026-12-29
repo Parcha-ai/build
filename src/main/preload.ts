@@ -269,8 +269,8 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.GIT_PUSH, sessionId),
     pull: (sessionId: string): Promise<void> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_PULL, sessionId),
-    clone: (url: string, path: string): Promise<void> =>
-      ipcRenderer.invoke(IPC_CHANNELS.GIT_CLONE, url, path),
+    clone: (sessionId: string, url: string, path: string): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_CLONE, sessionId, url, path),
     // Get current branch for SSH sessions (remote git query)
     getRemoteBranch: (sessionId: string): Promise<string | null> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_REMOTE_BRANCH, sessionId),
@@ -839,6 +839,7 @@ const electronAPI = {
       success: boolean;
       hasScript: boolean;
       hasInstructions: boolean;
+      setupContent?: string;
       scriptPath?: string;
       instructionsPath?: string;
       error?: string;
@@ -879,11 +880,11 @@ const electronAPI = {
       type: 'file' | 'folder';
       extension?: string;
     }>> => ipcRenderer.invoke(IPC_CHANNELS.FS_LIST_FILES, sessionId, query),
-    readFile: (filePath: string, sessionId?: string): Promise<{ success: boolean; content?: string; error?: string }> =>
+    readFile: (filePath: string, sessionId: string): Promise<{ success: boolean; content?: string; error?: string }> =>
       ipcRenderer.invoke(IPC_CHANNELS.FS_READ_FILE, filePath, sessionId),
-    openPath: (filePath: string, sessionId?: string): Promise<{ success: boolean; path?: string; error?: string }> =>
+    openPath: (filePath: string, sessionId: string): Promise<{ success: boolean; path?: string; error?: string }> =>
       ipcRenderer.invoke(IPC_CHANNELS.FS_OPEN_PATH, filePath, sessionId),
-    writeFile: (filePath: string, content: string, sessionId?: string): Promise<{ success: boolean; error?: string }> =>
+    writeFile: (filePath: string, content: string, sessionId: string): Promise<{ success: boolean; error?: string }> =>
       ipcRenderer.invoke(IPC_CHANNELS.FS_WRITE_FILE, filePath, content, sessionId),
     searchFiles: (
       sessionId: string,
@@ -998,18 +999,18 @@ const electronAPI = {
 
   // Extensions (commands, skills, agents)
   extensions: {
-    scanCommands: (options?: { sessionId?: string; projectPath?: string } | string) =>
+    scanCommands: (options: { sessionId: string; projectPath?: string }) =>
       ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_SCAN_COMMANDS, options),
-    scanSkills: (options?: { sessionId?: string; projectPath?: string } | string) =>
+    scanSkills: (options: { sessionId: string; projectPath?: string }) =>
       ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_SCAN_SKILLS, options),
-    scanAgents: (options?: { sessionId?: string; projectPath?: string } | string) =>
+    scanAgents: (options: { sessionId: string; projectPath?: string }) =>
       ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_SCAN_AGENTS, options),
-    getCommand: (commandName: string, projectPath?: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_GET_COMMAND, commandName, projectPath),
-    installSkill: (source: string, options?: { global?: boolean; skills?: string[]; projectPath?: string; sessionId?: string }): Promise<{ success: boolean; output: string; error?: string }> =>
+    getCommand: (commandName: string, options: { sessionId: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_GET_COMMAND, commandName, options),
+    installSkill: (source: string, options: { global?: boolean; skills?: string[]; projectPath?: string; sessionId: string }): Promise<{ success: boolean; output: string; error?: string }> =>
       ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_INSTALL_SKILL, source, options),
-    listAvailableSkills: (source: string): Promise<{ success: boolean; skills?: Array<{ name: string; description?: string }>; error?: string }> =>
-      ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_LIST_AVAILABLE_SKILLS, source),
+    listAvailableSkills: (source: string, options: { sessionId: string }): Promise<{ success: boolean; skills?: Array<{ name: string; description?: string }>; error?: string }> =>
+      ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_LIST_AVAILABLE_SKILLS, source, options),
   },
 
   // OpenAI Realtime voice mode. Only ephemeral credentials cross renderer IPC.

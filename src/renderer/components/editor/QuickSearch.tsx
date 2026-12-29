@@ -1,3 +1,4 @@
+import { useWorkspaceNotice } from '../../hooks/useWorkspaceNotice';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   FileText,
@@ -129,6 +130,7 @@ export default function QuickSearch() {
   } = useUIStore();
 
   const [query, setQuery] = useState('');
+  const notice = useWorkspaceNotice('files');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
@@ -398,7 +400,7 @@ export default function QuickSearch() {
   // Load files when opened
   useEffect(() => {
     console.log('[QuickSearch] Effect triggered - isOpen:', isQuickSearchOpen, 'activeSessionId:', activeSessionId);
-    if (isQuickSearchOpen && activeSessionId) {
+    if (isQuickSearchOpen && activeSessionId && !notice) {
       setIsLoading(true);
       console.log('[QuickSearch] Loading files for session:', activeSessionId);
       window.electronAPI.fs.listFiles(activeSessionId)
@@ -418,7 +420,7 @@ export default function QuickSearch() {
       console.warn('[QuickSearch] ⚠️  No active session - file search will be empty. Please create or select a session.');
       setAllFiles([]);
     }
-  }, [isQuickSearchOpen, activeSessionId]);
+  }, [isQuickSearchOpen, activeSessionId, notice]);
 
   // Focus input when opened
   useEffect(() => {
@@ -496,7 +498,7 @@ export default function QuickSearch() {
     }
 
     // Add files
-    if (searchMode === 'files' || searchMode === 'all') {
+    if (!notice && (searchMode === 'files' || searchMode === 'all')) {
       const fileResults = allFiles
         .filter(f => {
           if (f.type !== 'file') return false;
@@ -548,14 +550,14 @@ export default function QuickSearch() {
     // Symbols are loaded via useEffect below
 
     return results;
-  }, [query, searchMode, allFiles, commands, sessions]);
+  }, [query, searchMode, allFiles, commands, sessions, notice]);
 
   // Async symbol search
   useEffect(() => {
     if (searchMode !== 'symbols' || !activeSessionId) return;
 
     const searchQuery = query.replace(/^@/, '').trim();
-    if (searchQuery.length < 2) {
+    if (notice || searchQuery.length < 2) {
       setResults(filteredResults);
       return;
     }
@@ -581,7 +583,7 @@ export default function QuickSearch() {
         setResults(filteredResults);
         setIsLoading(false);
       });
-  }, [query, searchMode, activeSessionId, filteredResults]);
+  }, [query, searchMode, activeSessionId, filteredResults, notice]);
 
   // Update results when filtered results change (non-symbol modes)
   useEffect(() => {
@@ -745,7 +747,7 @@ export default function QuickSearch() {
         >
           {results.length === 0 ? (
             <div className="px-4 py-8 text-center text-fg-4 text-[13px]">
-              {query.trim() ? 'No results found' : (
+              {notice && (searchMode === 'files' || searchMode === 'symbols') ? notice : query.trim() ? 'No results found' : (
                 <div className="space-y-2">
                   <p>Type to search...</p>
                   <div className="flex justify-center gap-4 font-mono text-[10.5px] text-fg-5">

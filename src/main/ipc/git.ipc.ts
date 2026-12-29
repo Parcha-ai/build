@@ -1,6 +1,7 @@
 import { IpcMain, BrowserWindow } from 'electron';
 import { CachedStore } from '../cached-store';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
+import { hostFor } from '../services/hosts/workspace-host';
 import { GitService } from '../services/git.service';
 import { sshService } from '../services/ssh.service';
 import { getSessionStoreName } from '../store-names';
@@ -42,6 +43,20 @@ const getStoredSession = (sessionId: string): Session | undefined => {
   return (sessionStore.get(`sessions.${sessionId}`)
     || sessionStore.get(`discoveredSessions.${sessionId}`)) as Session | undefined;
 };
+
+// Resolve before any cache, watcher, GitService or gh lookup. Never treat a
+// missing record or a failed remote operation as a local checkout.
+function gitWorkspace(sessionId: string) {
+  const session = getStoredSession(sessionId);
+  if (!session || session.id !== sessionId) throw new Error(`Session ${sessionId} not found`);
+  return { session, target: hostFor(session).git() };
+}
+
+function requireLocalGit(sessionId: string): void {
+  if (gitWorkspace(sessionId).target.kind !== 'local') {
+    throw new Error('This Git operation is not available over SSH.');
+  }
+}
 
 // ── Software Factory board: any-state PR lookups ─────────────────────────
 // Keyed by repo target + branch so sibling sessions on one branch share a
@@ -103,18 +118,25 @@ async function resolveRemoteRepository(session: Session): Promise<string | null>
 }
 
 export async function lookupBoardPullRequest(sessionId: string): Promise<BoardPullRequestResult> {
-  const createdAt = getStoredSession(sessionId)?.createdAt;
+  const session = getStoredSession(sessionId);
+  if (!session || session.id !== sessionId) return unavailableBoardResult('no-repo');
+  try {
+    hostFor(session).git();
+  } catch {
+    return unavailableBoardResult('no-repo');
+  }
+  const { createdAt } = session;
   // 1. The PR this chat itself linked. Stored branches go stale: imported Codex
   //    threads keep the branch they started on, several chats share one remote
   //    checkout, and agents switch branches mid-chat (e.g. a chat recorded on
   //    aj/console-provider-icons that shipped #3414 from aj/agent-sync-move).
-  const referenced = await lookupReferencedPullRequest(sessionId).catch(() => null);
+  const referenced = await lookupReferencedPullRequest(session).catch(() => null);
   if (referenced?.pr && !isStalePullRequestForSession(referenced.pr, createdAt)) return referenced;
   // A folder several chats run in is on one branch at a time; that branch (and its PR)
   // isn't evidence about any one of them.
   if (sharesCheckoutWithOtherChats(sessionId)) return unavailableBoardResult('shared-checkout');
   // 2. Fall back to the branch's PR. The cache is per branch; staleness is per chat.
-  const result = await lookupBranchPullRequest(sessionId);
+  const result = await lookupBranchPullRequest(session);
   if (result.pr && isStalePullRequestForSession(result.pr, createdAt)) {
     return { ...result, pr: null };
   }
@@ -122,6 +144,7 @@ export async function lookupBoardPullRequest(sessionId: string): Promise<BoardPu
 }
 
 function checkoutKey(session: Session): string | null {
+  if (session.agentrunConfig) return null;
   const folder = (session.worktreePath || session.repoPath || '').replace(/\/+$/, '');
   if (!folder) return null;
   const machine = session.sshConfig ? `${session.sshConfig.username || ''}@${session.sshConfig.host}:${session.sshConfig.port || 22}` : 'local';
@@ -180,9 +203,8 @@ async function referencedPullRequestNumber(sessionId: string, repository: string
   return number;
 }
 
-async function lookupReferencedPullRequest(sessionId: string): Promise<BoardPullRequestResult | null> {
-  const session = getStoredSession(sessionId);
-  if (!session || session.openclawConfig) return null;
+async function lookupReferencedPullRequest(session: Session): Promise<BoardPullRequestResult | null> {
+  const sessionId = session.id;
   const worktreePath = session.sshConfig ? undefined : (session.worktreePath || session.repoPath);
   const repository = session.sshConfig
     ? await resolveRemoteRepository(session)
@@ -214,11 +236,7 @@ async function lookupReferencedPullRequest(sessionId: string): Promise<BoardPull
   return lookup;
 }
 
-async function lookupBranchPullRequest(sessionId: string): Promise<BoardPullRequestResult> {
-  const session = getStoredSession(sessionId);
-  if (!session) return unavailableBoardResult('no-repo');
-  if (session.openclawConfig) return unavailableBoardResult('no-repo');
-
+async function lookupBranchPullRequest(session: Session): Promise<BoardPullRequestResult> {
   let target: { worktreePath?: string; repository?: string };
   let branch: string | null;
   if (session.sshConfig) {
@@ -283,9 +301,9 @@ export function registerGitHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.GIT_STATUS, async (_, sessionId: string) => {
-    const session = getStoredSession(sessionId);
-    if (session?.sshConfig) {
-      const branch = await sshService.getRemoteBranch(sessionId, session.sshConfig).catch(() => null);
+    const { session, target } = gitWorkspace(sessionId);
+    if (target.kind === 'ssh') {
+      const branch = await sshService.getRemoteBranch(sessionId, target.config).catch(() => null);
       return {
         current: branch || session.branch || null,
         tracking: null,
@@ -305,7 +323,7 @@ export function registerGitHandlers(ipcMain: IpcMain): void {
 
   ipcMain.handle(IPC_CHANNELS.GIT_LOG, async (_, sessionId: string, limit?: number) => {
     // SSH sessions have no local worktree — local git would always fail
-    if (getStoredSession(sessionId)?.sshConfig) return [];
+    if (gitWorkspace(sessionId).target.kind === 'ssh') return [];
     try {
       return await gitService.getLog(sessionId, limit);
     } catch {
@@ -314,7 +332,7 @@ export function registerGitHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.GIT_BRANCHES, async (_, sessionId: string) => {
-    if (getStoredSession(sessionId)?.sshConfig) return [];
+    if (gitWorkspace(sessionId).target.kind === 'ssh') return [];
     try {
       return await gitService.getBranches(sessionId);
     } catch {
@@ -324,11 +342,12 @@ export function registerGitHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.GIT_CHECKOUT, async (_, sessionId: string, branch: string) => {
+    requireLocalGit(sessionId);
     return gitService.checkout(sessionId, branch);
   });
 
   ipcMain.handle(IPC_CHANNELS.GIT_DIFF, async (_, sessionId: string, commitHash?: string) => {
-    if (getStoredSession(sessionId)?.sshConfig) return '';
+    if (gitWorkspace(sessionId).target.kind === 'ssh') return '';
     try {
       return await gitService.getDiff(sessionId, commitHash);
     } catch {
@@ -337,33 +356,37 @@ export function registerGitHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.GIT_COMMIT, async (_, sessionId: string, message: string) => {
+    requireLocalGit(sessionId);
     return gitService.commit(sessionId, message);
   });
 
   ipcMain.handle(IPC_CHANNELS.GIT_PUSH, async (_, sessionId: string) => {
+    requireLocalGit(sessionId);
     return gitService.push(sessionId);
   });
 
   ipcMain.handle(IPC_CHANNELS.GIT_PULL, async (_, sessionId: string) => {
+    requireLocalGit(sessionId);
     return gitService.pull(sessionId);
   });
 
-  ipcMain.handle(IPC_CHANNELS.GIT_CLONE, async (_, url: string, targetPath: string) => {
+  ipcMain.handle(IPC_CHANNELS.GIT_CLONE, async (_, sessionId: string, url: string, targetPath: string) => {
+    requireLocalGit(sessionId);
     return gitService.clone(url, targetPath);
   });
 
   // Get current branch for SSH sessions (runs git rev-parse on the remote)
   ipcMain.handle(IPC_CHANNELS.GIT_REMOTE_BRANCH, async (_, sessionId: string) => {
-    const session = getStoredSession(sessionId);
-    if (!session?.sshConfig) return null;
-    return sshService.getRemoteBranch(sessionId, session.sshConfig);
+    const { target } = gitWorkspace(sessionId);
+    if (target.kind !== 'ssh') return null;
+    return sshService.getRemoteBranch(sessionId, target.config);
   });
 
   // Branch watching handlers
   ipcMain.handle(IPC_CHANNELS.GIT_WATCH_BRANCH, async (_, sessionId: string) => {
-    const session = getStoredSession(sessionId);
-    if (session?.sshConfig) {
-      const branch = await sshService.getRemoteBranch(sessionId, session.sshConfig).catch(() => null);
+    const { target } = gitWorkspace(sessionId);
+    if (target.kind === 'ssh') {
+      const branch = await sshService.getRemoteBranch(sessionId, target.config).catch(() => null);
       return { success: true, branch: branch || undefined };
     }
 
@@ -371,13 +394,12 @@ export function registerGitHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.GIT_UNWATCH_BRANCH, async (_, sessionId: string) => {
-    gitService.unwatchBranch(sessionId);
+    if (gitWorkspace(sessionId).target.kind === 'local') gitService.unwatchBranch(sessionId);
     return { success: true };
   });
 
   ipcMain.handle(IPC_CHANNELS.GIT_PULL_REQUEST_STATUS, async (_, sessionId: string) => {
-    const session = getStoredSession(sessionId);
-    if (!session) return { available: false, status: null } satisfies PullRequestStatusResult;
+    const { session, target } = gitWorkspace(sessionId);
     const cacheKey = `${sessionId}:${session.branch}`;
     const cached = pullRequestStatusCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) return cached.value;
@@ -388,21 +410,21 @@ export function registerGitHandlers(ipcMain: IpcMain): void {
     const lookup = (async (): Promise<PullRequestStatusResult> => {
       try {
         let value: PullRequestStatus | null;
-        if (session.sshConfig) {
+        if (target.kind === 'ssh') {
           value = await withRemotePullRequestLookupSlot(async () => {
-            const remoteWorkdir = session.worktreePath || session.sshConfig!.remoteWorkdir;
+            const remoteWorkdir = session.worktreePath || target.config.remoteWorkdir;
             const lookupSessionId = getRemotePullRequestLookupSessionId(session);
             try {
               return parsePullRequestStatus(await sshService.getRemotePullRequestJson(
                 lookupSessionId,
-                session.sshConfig!,
+                target.config,
                 session.branch,
                 remoteWorkdir,
               ));
             } catch {
               const remoteUrl = await sshService.getRemoteOriginUrl(
                 lookupSessionId,
-                session.sshConfig!,
+                target.config,
                 remoteWorkdir,
               );
               const repository = remoteUrl ? normalizeGitHubRepository(remoteUrl) : null;

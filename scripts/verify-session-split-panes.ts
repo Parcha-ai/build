@@ -21,7 +21,7 @@ assert.match(mainContent, /event\.dataTransfer\.getData\(SESSION_TAB_DRAG_TYPE\)
 assert.match(mainContent, /getBrowserPartitionId\(droppedSession\.id, sessions\) !== activeSessionGroupId/);
 assert.match(mainContent, /setSessionSplitPane\(activeSessionGroupId, droppedSession\.id\)/);
 assert.match(mainContent, /Split right/);
-assert.match(mainContent, /<ChatContainer session=\{activeSession\} \/>/);
+assert.match(mainContent, /<ChatContainer\s+session=\{activeSession\}\s/);
 assert.match(mainContent, /session=\{splitSession\}/);
 assert.match(mainContent, /onClosePane=\{\(\) =>/);
 assert.match(mainContent, /configuredSplitSessionId === activeSession\.id/);

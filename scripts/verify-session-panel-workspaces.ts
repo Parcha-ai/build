@@ -27,7 +27,7 @@ assert.ok(uiStore.includes('persistSessionPanelStates(sessionPanelStates)'));
 
 assert.ok(editorStore.includes('sessionWorkspaces: Record<string, EditorWorkspace>'));
 assert.ok(editorStore.includes('setActiveSession: (sessionId: string | null) => void'));
-assert.ok(editorStore.includes('const activeSessionId = useSessionStore.getState().activeSessionId'));
+assert.ok(editorStore.includes('const activeSessionId = ownerSessionId ?? get().activeSessionId'));
 assert.ok(editorStore.includes('updateEditorWorkspace(state, activeSessionId'));
 assert.ok(editorStore.includes('closeEditorForSession: (sessionId: string) => void'));
 
