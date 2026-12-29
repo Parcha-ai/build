@@ -59,7 +59,6 @@ function WorkspaceNotice({ message }: { message: React.ReactNode }) {
 
 export default function MainContent() {
   const extensionsNotice = useWorkspaceNotice('extensions');
-  const gitNotice = useWorkspaceNotice('git');
 
   const sidePanelMenu = useSidePanelMenu();
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
@@ -72,6 +71,7 @@ export default function MainContent() {
   const isTerminalPanelOpen = useUIStore((s) => s.isTerminalPanelOpen);
   const isBrowserPanelOpen = useUIStore((s) => s.isBrowserPanelOpen);
   const isGitPanelOpen = useUIStore((s) => s.isGitPanelOpen);
+  const gitNotice = useWorkspaceNotice('git', isGitPanelOpen);
   const isExtensionsPanelOpen = useUIStore((s) => s.isExtensionsPanelOpen);
   const isPlanPanelOpen = useUIStore((s) => s.isPlanPanelOpen);
   const isHtmlPanelOpen = useUIStore((s) => s.isHtmlPanelOpen);

@@ -1,4 +1,6 @@
-import { IpcMain, BrowserWindow } from 'electron';
+import { OwnerGit } from '../services/agentrun/owner-git';
+import { agentRunServersService } from '../services/agentrun/agentrun-servers.service';
+import { app, IpcMain, BrowserWindow } from 'electron';
 import { CachedStore } from '../cached-store';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 import { hostFor } from '../services/hosts/workspace-host';
@@ -7,11 +9,12 @@ import { sshService } from '../services/ssh.service';
 import { getSessionStoreName } from '../store-names';
 import { dedupeSessionsByConversation, isStalePullRequestForSession, withoutOwnTranscriptMirrors } from '../../shared/utils/factory-columns';
 import { isCaptainSession } from '../../shared/utils/captain';
-import type { BoardPullRequestResult, PullRequestStatus, PullRequestStatusResult, Session } from '../../shared/types';
+import type { FileChange, GitIdentity, OwnerGitAction, BoardPullRequestResult, PullRequestStatus, PullRequestStatusResult, Session } from '../../shared/types';
 import { latestReferencedPullRequest, normalizeGitHubRepository, parsePullRequestStatus } from '../../shared/utils/pull-request-status';
 import { transcriptService } from '../services/transcript.service';
 import * as fsp from 'fs/promises';
 
+const ownerGit = new OwnerGit(() => app.getPath('userData'));
 const gitService = new GitService();
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const sessionStore = new CachedStore({ name: getSessionStoreName() }) as any;
@@ -49,13 +52,20 @@ const getStoredSession = (sessionId: string): Session | undefined => {
 function gitWorkspace(sessionId: string) {
   const session = getStoredSession(sessionId);
   if (!session || session.id !== sessionId) throw new Error(`Session ${sessionId} not found`);
-  return { session, target: hostFor(session).git() };
+  const host = hostFor(session);
+  return { session, host, target: host.git() };
 }
 
 function requireLocalGit(sessionId: string): void {
-  if (gitWorkspace(sessionId).target.kind !== 'local') {
-    throw new Error('This Git operation is not available over SSH.');
-  }
+  const { target } = gitWorkspace(sessionId);
+  if (target.kind === 'agentrun') throw new Error('This local Git operation is unavailable for AgentRun.');
+  if (target.kind !== 'local') throw new Error('This Git operation is not available over SSH.');
+}
+
+function sandboxGit(sessionId: string) {
+  const { target } = gitWorkspace(sessionId);
+  if (target.kind !== 'agentrun') throw new Error('This Git operation requires an AgentRun sandbox.');
+  return target.git;
 }
 
 // ── Software Factory board: any-state PR lookups ─────────────────────────
@@ -121,7 +131,7 @@ export async function lookupBoardPullRequest(sessionId: string): Promise<BoardPu
   const session = getStoredSession(sessionId);
   if (!session || session.id !== sessionId) return unavailableBoardResult('no-repo');
   try {
-    hostFor(session).git();
+    if (hostFor(session).git().kind === 'agentrun') return unavailableBoardResult('no-repo');
   } catch {
     return unavailableBoardResult('no-repo');
   }
@@ -302,6 +312,7 @@ export function registerGitHandlers(ipcMain: IpcMain): void {
 
   ipcMain.handle(IPC_CHANNELS.GIT_STATUS, async (_, sessionId: string) => {
     const { session, target } = gitWorkspace(sessionId);
+    if (target.kind === 'agentrun') return target.git.getStatus();
     if (target.kind === 'ssh') {
       const branch = await sshService.getRemoteBranch(sessionId, target.config).catch(() => null);
       return {
@@ -322,8 +333,9 @@ export function registerGitHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.GIT_LOG, async (_, sessionId: string, limit?: number) => {
-    // SSH sessions have no local worktree — local git would always fail
-    if (gitWorkspace(sessionId).target.kind === 'ssh') return [];
+    const { target } = gitWorkspace(sessionId);
+    if (target.kind === 'agentrun') return target.git.getLog(limit);
+    if (target.kind === 'ssh') return [];
     try {
       return await gitService.getLog(sessionId, limit);
     } catch {
@@ -332,7 +344,9 @@ export function registerGitHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.GIT_BRANCHES, async (_, sessionId: string) => {
-    if (gitWorkspace(sessionId).target.kind === 'ssh') return [];
+    const { target } = gitWorkspace(sessionId);
+    if (target.kind === 'agentrun') return target.git.getBranches();
+    if (target.kind === 'ssh') return [];
     try {
       return await gitService.getBranches(sessionId);
     } catch {
@@ -341,13 +355,26 @@ export function registerGitHandlers(ipcMain: IpcMain): void {
     }
   });
 
-  ipcMain.handle(IPC_CHANNELS.GIT_CHECKOUT, async (_, sessionId: string, branch: string) => {
-    requireLocalGit(sessionId);
+  ipcMain.handle(IPC_CHANNELS.GIT_CHECKOUT, async (_, sessionId: string, branch: string, remote?: string) => {
+    const { target } = gitWorkspace(sessionId);
+    if (target.kind === 'agentrun') return target.git.checkout(branch, remote);
+    if (target.kind !== 'local') throw new Error('Checkout is not available over SSH.');
     return gitService.checkout(sessionId, branch);
   });
 
-  ipcMain.handle(IPC_CHANNELS.GIT_DIFF, async (_, sessionId: string, commitHash?: string) => {
-    if (gitWorkspace(sessionId).target.kind === 'ssh') return '';
+  ipcMain.handle(IPC_CHANNELS.GIT_CREATE_BRANCH, (_, sessionId: string, branch: string) =>
+    sandboxGit(sessionId).createBranch(branch));
+  ipcMain.handle(IPC_CHANNELS.GIT_STAGE, (_, sessionId: string, paths: string[]) =>
+    sandboxGit(sessionId).stage(paths));
+  ipcMain.handle(IPC_CHANNELS.GIT_UNSTAGE, (_, sessionId: string, paths: string[]) =>
+    sandboxGit(sessionId).unstage(paths));
+  ipcMain.handle(IPC_CHANNELS.GIT_IDENTITY, (_, sessionId: string) =>
+    sandboxGit(sessionId).getIdentity());
+
+  ipcMain.handle(IPC_CHANNELS.GIT_DIFF, async (_, sessionId: string, commitHash?: string, file?: FileChange) => {
+    const { target } = gitWorkspace(sessionId);
+    if (target.kind === 'agentrun') return target.git.getDiff(commitHash, file);
+    if (target.kind === 'ssh') return '';
     try {
       return await gitService.getDiff(sessionId, commitHash);
     } catch {
@@ -355,9 +382,18 @@ export function registerGitHandlers(ipcMain: IpcMain): void {
     }
   });
 
-  ipcMain.handle(IPC_CHANNELS.GIT_COMMIT, async (_, sessionId: string, message: string) => {
-    requireLocalGit(sessionId);
+  ipcMain.handle(IPC_CHANNELS.GIT_COMMIT, async (_, sessionId: string, message: string, identity?: GitIdentity) => {
+    const { target } = gitWorkspace(sessionId);
+    if (target.kind === 'agentrun') return target.git.commit(message, identity);
+    if (target.kind !== 'local') throw new Error('Commit is not available over SSH.');
     return gitService.commit(sessionId, message);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.GIT_OWNER, async (_, sessionId: string, action: OwnerGitAction) => {
+    const { session, host, target } = gitWorkspace(sessionId);
+    const config = session.agentrunConfig;
+    if (target.kind !== 'agentrun' || !config?.runId) throw new Error('This operation requires an AgentRun checkout.');
+    return ownerGit.execute(config, agentRunServersService.client(config.serverId), host, target.git, action);
   });
 
   ipcMain.handle(IPC_CHANNELS.GIT_PUSH, async (_, sessionId: string) => {
@@ -385,6 +421,7 @@ export function registerGitHandlers(ipcMain: IpcMain): void {
   // Branch watching handlers
   ipcMain.handle(IPC_CHANNELS.GIT_WATCH_BRANCH, async (_, sessionId: string) => {
     const { target } = gitWorkspace(sessionId);
+    if (target.kind === 'agentrun') return { success: false, error: 'Sandbox branch watching is unavailable.' };
     if (target.kind === 'ssh') {
       const branch = await sshService.getRemoteBranch(sessionId, target.config).catch(() => null);
       return { success: true, branch: branch || undefined };
@@ -400,6 +437,7 @@ export function registerGitHandlers(ipcMain: IpcMain): void {
 
   ipcMain.handle(IPC_CHANNELS.GIT_PULL_REQUEST_STATUS, async (_, sessionId: string) => {
     const { session, target } = gitWorkspace(sessionId);
+    if (target.kind === 'agentrun') return { available: false, status: null };
     const cacheKey = `${sessionId}:${session.branch}`;
     const cached = pullRequestStatusCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) return cached.value;

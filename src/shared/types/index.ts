@@ -578,7 +578,41 @@ export interface Branch {
   commit: string;
 }
 
+export interface GitReview {
+  repo: string;
+  branch: string;
+  commit: string;
+}
+
+export type OwnerGitAction =
+  | { kind: 'access' | 'review' | 'pull' }
+  | { kind: 'check'; review?: GitReview }
+  | { kind: 'push'; review: GitReview; confirmDefault?: boolean };
+
+export type OwnerGitResult =
+  | { kind: 'access'; enabled: boolean; pending?: GitReview }
+  | { kind: 'review'; review: GitReview }
+  | { kind: 'done'; message: string }
+  | { kind: 'error'; code: string; message: string; pending?: GitReview };
+
+export interface GitIdentity {
+  name: string;
+  email: string;
+}
+
+export interface GitStatus {
+  current: string | null;
+  tracking: string | null;
+  files: FileChange[];
+  ahead: number;
+  behind: number;
+}
+
 export interface FileChange {
+  staged?: boolean;
+  unstaged?: boolean;
+  untracked?: boolean;
+  originalPath?: string;
   path: string;
   status: 'added' | 'modified' | 'deleted' | 'renamed';
   additions: number;

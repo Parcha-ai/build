@@ -9,6 +9,8 @@ export interface PendingSend {
   text: string;
   attachments?: Attachment[];
   fileIds?: string[];
+  /** Freeze the creation body for this idempotency key, including omission. */
+  checkout?: { base_branch: string; history_depth: number } | null;
   effort?: string;
   expiresAt?: number;
 }

@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import React, { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { create } from 'zustand';
 import { withMaterializedSession } from '../../stores/session.store';
 import {
   GitBranch,
@@ -13,74 +14,117 @@ import {
   Upload,
   Download,
 } from 'lucide-react';
-import type { Session, Commit, Branch } from '../../../shared/types';
+import type { Session, Commit, Branch, FileChange, GitIdentity } from '../../../shared/types';
+import { gitCapabilities } from '../../../shared/utils/session-backend';
+import { OwnerGitControls } from './OwnerGitControls';
 
 interface GitExplorerProps {
   session: Session;
 }
 
+// Sleep unmounts the panel. Keep unsent text and explicitly entered identity
+// in this window only, isolated by chat and run. Never persist these values.
+type GitDraft = GitIdentity & { message: string };
+const emptyDraft: GitDraft = { name: '', email: '', message: '' };
+const useGitDrafts = create<Record<string, GitDraft>>(() => ({}));
+
+const field = 'min-w-0 rounded border border-line bg-ink-1 px-2 py-1.5 text-xs text-fg placeholder:text-fg-4';
+const action = 'shrink-0 rounded border border-line px-2 py-1 text-xs text-fg-2 hover:bg-white/5 disabled:opacity-50';
+const iconButton = 'w-7 h-7 flex items-center justify-center text-fg-4 hover:text-fg hover:bg-claude-surface-hover disabled:opacity-50';
+
+// A staged deletion may coexist with an untracked file at the same path.
+function gitFileKey(file: FileChange) {
+  return JSON.stringify([file.path, !!file.untracked]);
+}
+
+export function selectedGitFile(files: FileChange[], selected?: FileChange) {
+  if (!selected) return undefined;
+  // The one remaining row can change kind when the user stages a new file.
+  const samePath = files.filter(item => item.path === selected.path);
+  return samePath.length === 1 ? samePath[0] : samePath.find(item => gitFileKey(item) === gitFileKey(selected));
+}
+
 export default function GitExplorer({ session }: GitExplorerProps) {
   return (
-    <GitPanelErrorBoundary>
+    <GitPanelErrorBoundary key={JSON.stringify([session.id, session.agentrunConfig?.runId])}>
       <GitExplorerContent session={session} />
     </GitPanelErrorBoundary>
   );
 }
 
 function GitExplorerContent({ session }: GitExplorerProps) {
-  const [activeTab, setActiveTab] = useState<'history' | 'branches' | 'changes'>('history');
+  const { id } = session;
+  const can = gitCapabilities(session);
+  const sandbox = !!session.agentrunConfig;
+  const running = sandbox || session.status === 'running';
+  const [activeTab, setActiveTab] = useState<'history' | 'branches' | 'changes'>(can.stage ? 'changes' : 'history');
   const [selectedCommit, setSelectedCommit] = useState<string | null>(null);
-
-  const { data: commits, isLoading: commitsLoading, refetch: refetchCommits } = useQuery({
-    queryKey: ['git-log', session.id],
-    queryFn: () => withMaterializedSession(session.id, () => window.electronAPI.git.getLog(session.id, 100)),
-    enabled: session.status === 'running',
+  const [selection, setSelection] = useState<FileChange>();
+  const draftKey = JSON.stringify([id, session.agentrunConfig?.runId]);
+  const { name, email, message } = useGitDrafts(state => state[draftKey] ?? emptyDraft);
+  const updateDraft = (change: Partial<GitDraft>) => useGitDrafts.setState(state => ({
+    [draftKey]: { ...(state[draftKey] ?? emptyDraft), ...change },
+  }));
+  const [newBranch, setNewBranch] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState('');
+  const client = useQueryClient();
+  const key = ['git', id, session.agentrunConfig?.runId ?? ''];
+  // Only the sandbox state probe should poll. Even a read-only Git command
+  // counts as activity and would keep an idle run alive.
+  const opts = sandbox ? { refetchOnWindowFocus: false, refetchOnReconnect: false, retry: false } : {};
+  const statusQuery = useQuery({
+    ...opts, queryKey: [...key, 'status'],
+    queryFn: () => withMaterializedSession(id, () => window.electronAPI.git.getStatus(id)),
+    enabled: running,
+    refetchInterval: sandbox ? false : 5000,
   });
-
-  const { data: branches, refetch: refetchBranches } = useQuery({
-    queryKey: ['git-branches', session.id],
-    queryFn: () => withMaterializedSession(session.id, () => window.electronAPI.git.getBranches(session.id)),
-    enabled: session.status === 'running',
+  const status = statusQuery.data;
+  const files: FileChange[] = Array.isArray(status?.files) ? status.files : [];
+  const file = selectedGitFile(files, selection);
+  const history = running && can.history && activeTab === 'history';
+  const branches = running && can.branches && activeTab === 'branches';
+  const changes = running && can.changes && activeTab === 'changes';
+  const logQuery = useQuery({
+    ...opts, queryKey: [...key, 'log'],
+    queryFn: () => withMaterializedSession(id, () => window.electronAPI.git.getLog(id, 100)),
+    enabled: history,
   });
-
-  const { data: status, refetch: refetchStatus } = useQuery({
-    queryKey: ['git-status', session.id],
-    queryFn: () => withMaterializedSession(session.id, () => window.electronAPI.git.getStatus(session.id)),
-    enabled: session.status === 'running',
-    refetchInterval: 5000,
+  const branchQuery = useQuery({
+    ...opts, queryKey: [...key, 'branches'],
+    queryFn: () => withMaterializedSession(id, () => window.electronAPI.git.getBranches(id)),
+    enabled: branches,
   });
-
-  const { data: diff } = useQuery({
-    queryKey: ['git-diff', session.id, selectedCommit],
-    queryFn: () => withMaterializedSession(session.id, () => window.electronAPI.git.getDiff(session.id, selectedCommit || undefined)),
-    enabled: session.status === 'running',
+  const identity = useQuery({
+    ...opts, queryKey: [...key, 'identity'],
+    queryFn: () => window.electronAPI.git.getIdentity(id),
+    enabled: changes && can.stage,
   });
-
-  const handleRefresh = () => {
-    refetchCommits();
-    refetchBranches();
-    refetchStatus();
-  };
-
-  const handlePush = async () => {
+  const hash = history ? selectedCommit ?? undefined : undefined;
+  const selectedFile = changes ? file : undefined;
+  const showDiff = !!hash || (changes && (sandbox ? !!selectedFile : !!files.length));
+  const diffQuery = useQuery({
+    ...opts, queryKey: [...key, 'diff', hash, selectedFile],
+    queryFn: () => withMaterializedSession(id, () => window.electronAPI.git.getDiff(id, hash, selectedFile)),
+    enabled: showDiff,
+  });
+  const refresh = () => client.invalidateQueries({ queryKey: key });
+  const perform = async (task: () => Promise<unknown>, onSuccess?: () => void) => {
+    if (busy) return;
+    setBusy(true);
+    setFailure('');
     try {
-      await withMaterializedSession(session.id, () => window.electronAPI.git.push(session.id));
+      await task();
+      onSuccess?.();
     } catch (error) {
-      console.error('[GitExplorer] Push failed:', error);
+      setFailure(error instanceof Error ? error.message : String(error));
+    } finally {
+      await refresh();
+      setBusy(false);
     }
-    handleRefresh();
   };
 
-  const handlePull = async () => {
-    try {
-      await withMaterializedSession(session.id, () => window.electronAPI.git.pull(session.id));
-    } catch (error) {
-      console.error('[GitExplorer] Pull failed:', error);
-    }
-    handleRefresh();
-  };
-
-  if (session.status !== 'running') {
+  if (!running) {
     return (
       <div className="h-full flex items-center justify-center bg-ink-1 text-fg-4 text-[13px]">
         <p>Start the session to view git</p>
@@ -88,99 +132,147 @@ function GitExplorerContent({ session }: GitExplorerProps) {
     );
   }
 
+  const error = statusQuery.error || (history && logQuery.error) || (branches && branchQuery.error)
+    || (changes && identity.error) || (showDiff && diffQuery.error);
+  const diff = showDiff && !diffQuery.error && (
+    diffQuery.isLoading ? <p className="p-2 text-xs text-fg-4">Loading diff…</p>
+      : <DiffPreview key={hash ?? (file && gitFileKey(file))} text={diffQuery.data || ''} />
+  );
+  const validIdentity = !!identity.data || (identity.data === null && !!name.trim() && !!email.trim());
+
   return (
-    <div className="h-full flex flex-col bg-ink-1">
-      {/* Header */}
-      <div className="h-11 flex items-center justify-between px-3 border-b border-line bg-ink-1">
+    <div className="h-full overflow-y-auto bg-ink-1">
+      <div className="h-11 flex items-center justify-between px-3 border-b border-line">
         <div className="flex items-center gap-2 min-w-0">
           <GitBranch size={14} className="text-fg-4 flex-shrink-0" />
-          <span className="font-mono text-[12px] text-fg-2 truncate">{status?.current || session.branch}</span>
-          {(status?.ahead ?? 0) > 0 && (
-            <span className="font-mono text-[11px] text-diff-add">
-              ↑{status?.ahead}
-            </span>
-          )}
-          {(status?.behind ?? 0) > 0 && (
-            <span className="font-mono text-[11px] text-amber">
-              ↓{status?.behind}
-            </span>
-          )}
+          <span className="font-mono text-[12px] text-fg-2 truncate">{status?.current || (sandbox ? 'HEAD' : session.branch)}</span>
+          {(status?.ahead ?? 0) > 0 && <span className="font-mono text-[11px] text-diff-add">↑{status?.ahead}</span>}
+          {(status?.behind ?? 0) > 0 && <span className="font-mono text-[11px] text-amber">↓{status?.behind}</span>}
         </div>
         <div className="flex items-center gap-1">
-          <button
-            onClick={handlePull}
-            className="w-7 h-7 flex items-center justify-center text-fg-4 hover:text-fg hover:bg-claude-surface-hover transition-colors"
-            title="Pull"
-          >
-            <Download size={14} />
-          </button>
-          <button
-            onClick={handlePush}
-            className="w-7 h-7 flex items-center justify-center text-fg-4 hover:text-fg hover:bg-claude-surface-hover transition-colors"
-            title="Push"
-          >
-            <Upload size={14} />
-          </button>
-          <button
-            onClick={handleRefresh}
-            className="w-7 h-7 flex items-center justify-center text-fg-4 hover:text-fg hover:bg-claude-surface-hover transition-colors"
-            title="Refresh"
-          >
-            <RefreshCw size={14} />
+          {can.sync && (
+            <>
+              <button disabled={busy} onClick={() => perform(() => withMaterializedSession(id, () => window.electronAPI.git.pull(id)))} className={iconButton} title="Pull">
+                <Download size={14} />
+              </button>
+              <button disabled={busy} onClick={() => perform(() => withMaterializedSession(id, () => window.electronAPI.git.push(id)))} className={iconButton} title="Push">
+                <Upload size={14} />
+              </button>
+            </>
+          )}
+          <button disabled={busy} onClick={() => { setFailure(''); void refresh(); }} className={iconButton} title="Refresh">
+            <RefreshCw size={14} className={statusQuery.isFetching ? 'animate-spin' : ''} />
           </button>
         </div>
       </div>
+      {can.ownerSync ? (
+        <OwnerGitControls sessionId={id} queryKey={key} busy={busy} setBusy={setBusy} refresh={refresh} />
+      ) : !can.sync && (
+        <p className="px-3 py-2 text-xs text-fg-4 border-b border-line">
+          {sandbox ? 'Pull and push are unavailable. This run has no protected GitHub credential.'
+            : 'Only the current branch is available over SSH.'}
+        </p>
+      )}
+      {(failure || error) && <p role="alert" className="p-3 break-words text-xs text-diff-del-text">{failure || (error && error.message)}</p>}
+      {(can.history || can.branches || can.changes) && (
+        <div className="flex flex-wrap items-center gap-1 px-2 py-1.5 border-b border-line">
+          {can.history && <TabButton active={history} onClick={() => setActiveTab('history')} icon={<GitCommit size={14} />} label="History" />}
+          {can.branches && <TabButton active={branches} onClick={() => setActiveTab('branches')} icon={<GitMerge size={14} />} label="Branches" />}
+          {can.changes && <TabButton active={changes} onClick={() => setActiveTab('changes')} icon={<FileCode size={14} />} label={files.length ? `Changes (${files.length})` : 'Changes'} />}
+        </div>
+      )}
+      {history && (
+        <CommitHistory
+          commits={Array.isArray(logQuery.data) ? logQuery.data : []}
+          isLoading={logQuery.isLoading}
+          selectedCommit={selectedCommit}
+          onSelectCommit={setSelectedCommit}
+          diff={diff}
+        />
+      )}
+      <fieldset disabled={busy} className="min-w-0">
+        {branches && (
+          <>
+            {can.createBranch && (
+              <form className="flex gap-2 p-2" onSubmit={event => {
+                event.preventDefault();
+                void perform(() => window.electronAPI.git.createBranch(id, newBranch.trim()), () => setNewBranch(''));
+              }}>
+                <input aria-label="New branch" className={field + ' flex-1'} placeholder="New branch" required value={newBranch} onChange={event => setNewBranch(event.target.value)} />
+                <button className={action} disabled={!newBranch.trim()}>Create and switch</button>
+              </form>
+            )}
+            <BranchList
+              branches={Array.isArray(branchQuery.data) ? branchQuery.data : []}
+              currentBranch={status?.current}
+              onCheckout={branch => perform(() => window.electronAPI.git.checkout(id, branch.name, branch.remote))}
+            />
+          </>
+        )}
+        {changes && !statusQuery.error && (
+          <div className="p-2">
+            {can.stage && (
+              <form className="flex flex-col gap-2 mb-3" onSubmit={event => {
+                event.preventDefault();
+                void perform(() => window.electronAPI.git.commit(id, message, identity.data ? undefined : { name, email }), () => updateDraft({ message: '' }));
+              }}>
+                {identity.data ? (
+                  <p className="text-xs text-fg-3 break-words">Commit as {identity.data.name} &lt;{identity.data.email}&gt;</p>
+                ) : identity.data === null && (
+                  <>
+                    <p className="text-xs text-fg-3">No Git identity is set. Enter a name and email for this chat only.</p>
+                    <div className="flex flex-wrap gap-2">
+                      <input className={field + ' flex-1'} aria-label="Commit name" placeholder="Name" required value={name}
+                        onChange={event => updateDraft({ name: event.target.value })} />
+                      <input className={field + ' flex-1'} aria-label="Commit email" type="email" placeholder="Email" required value={email}
+                        onChange={event => updateDraft({ email: event.target.value })} />
+                    </div>
+                  </>
+                )}
+                <textarea className={field} aria-label="Commit message" rows={2} placeholder="Commit message" required value={message} onChange={event => updateDraft({ message: event.target.value })} />
+                <button className={action} disabled={!message.trim() || !validIdentity || !!identity.error || !files.some(item => item.staged)}>Commit staged</button>
+              </form>
+            )}
+            {statusQuery.isLoading && <p className="p-2 text-xs text-fg-4">Loading changes…</p>}
+            {status && !files.length && <p className="p-2 text-xs text-fg-4 text-center">No changes</p>}
+            {files.map(item => {
+              const paths = item.originalPath ? [item.originalPath, item.path] : [item.path];
+              const displayPath = paths.map(path => JSON.stringify(path).slice(1, -1)).join(' → ');
+              const selected = item === file;
+              return (
+                <React.Fragment key={gitFileKey(item)}>
+                  <div className="flex items-center gap-1 py-1 text-xs text-fg-2">
+                    <StatusIcon status={item.status} />
+                    {can.stage ? (
+                      <>
+                        <button className="flex items-center gap-1 min-w-0 flex-1 hover:text-fg" title={displayPath} aria-expanded={selected} onClick={() => setSelection(selected ? undefined : item)}>
+                          <ChevronDown size={12} className={selected ? 'shrink-0' : 'shrink-0 -rotate-90'} />
+                          <span className="font-mono truncate whitespace-pre">{displayPath}</span>
+                        </button>
+                        {item.unstaged && <button className={action} onClick={() => perform(() => window.electronAPI.git.stage(id, [item.path]))}>Stage</button>}
+                        {item.staged && <button className={action} onClick={() => perform(() => window.electronAPI.git.unstage(id, paths))}>Unstage</button>}
+                      </>
+                    ) : <span className="font-mono truncate">{displayPath}</span>}
+                  </div>
+                  {selected && diff}
+                </React.Fragment>
+              );
+            })}
+            {!sandbox && diff}
+          </div>
+        )}
+      </fieldset>
+    </div>
+  );
+}
 
-      {/* Tabs */}
-      <div className="flex items-center gap-1 px-3 py-1.5 border-b border-line bg-ink-1">
-        <TabButton
-          active={activeTab === 'history'}
-          onClick={() => setActiveTab('history')}
-          icon={<GitCommit size={14} />}
-          label="History"
-        />
-        <TabButton
-          active={activeTab === 'branches'}
-          onClick={() => setActiveTab('branches')}
-          icon={<GitMerge size={14} />}
-          label="Branches"
-        />
-        <TabButton
-          active={activeTab === 'changes'}
-          onClick={() => setActiveTab('changes')}
-          icon={<FileCode size={14} />}
-          label={`Changes${status?.files?.length ? ` (${status.files.length})` : ''}`}
-        />
-      </div>
-
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto">
-        {activeTab === 'history' && (
-          <CommitHistory
-            commits={Array.isArray(commits) ? commits : []}
-            isLoading={commitsLoading}
-            selectedCommit={selectedCommit}
-            onSelectCommit={setSelectedCommit}
-          />
-        )}
-        {activeTab === 'branches' && (
-          <BranchList
-            branches={Array.isArray(branches) ? branches : []}
-            currentBranch={status?.current}
-            onCheckout={(branch) => {
-              window.electronAPI.git.checkout(session.id, branch)
-                .then(() => handleRefresh())
-                .catch((error) => console.error('[GitExplorer] Checkout failed:', error));
-            }}
-          />
-        )}
-        {activeTab === 'changes' && (
-          <ChangesList
-            files={Array.isArray(status?.files) ? status.files : []}
-            diff={typeof diff === 'string' ? diff : ''}
-          />
-        )}
-      </div>
+function DiffPreview({ text }: { text: string }) {
+  const chunk = 64 * 1024;
+  const [limit, setLimit] = useState(chunk);
+  return (
+    <div className="my-2 text-xs text-fg-3" onClick={event => event.stopPropagation()}>
+      <pre className="overflow-auto max-h-96 p-2 bg-ink-0 font-mono leading-relaxed">{text.slice(0, limit) || 'No diff available.'}</pre>
+      {text.length > limit && <button className={action} onClick={() => setLimit(limit + chunk)}>Show more diff</button>}
     </div>
   );
 }
@@ -216,10 +308,12 @@ function CommitHistory({
   isLoading,
   selectedCommit,
   onSelectCommit,
+  diff,
 }: {
   commits: Commit[];
   isLoading: boolean;
   selectedCommit: string | null;
+  diff: React.ReactNode;
   onSelectCommit: (hash: string | null) => void;
 }) {
   if (isLoading) {
@@ -235,7 +329,7 @@ function CommitHistory({
       {/* Timeline line */}
       <div className="absolute left-4 top-0 bottom-0 w-px bg-line-strong" />
 
-      {commits.map((commit, index) => (
+      {commits.map((commit) => (
         <div
           key={commit.hash}
           onClick={() => onSelectCommit(selectedCommit === commit.hash ? null : commit.hash)}
@@ -261,6 +355,7 @@ function CommitHistory({
               <User size={12} />
               {commit.author}
             </div>
+            {selectedCommit === commit.hash && diff}
           </div>
         </div>
       ))}
@@ -275,7 +370,7 @@ function BranchList({
 }: {
   branches: Branch[];
   currentBranch?: string | null;
-  onCheckout: (branch: string) => void;
+  onCheckout: (branch: Branch) => void;
 }) {
   const localBranches = branches.filter((b) => !b.remote);
   const remoteBranches = branches.filter((b) => b.remote);
@@ -292,7 +387,7 @@ function BranchList({
               key={branch.name}
               branch={branch}
               isCurrent={branch.name === currentBranch}
-              onCheckout={() => onCheckout(branch.name)}
+              onCheckout={() => onCheckout(branch)}
             />
           ))}
         </div>
@@ -305,10 +400,10 @@ function BranchList({
           </h4>
           {remoteBranches.map((branch) => (
             <BranchItem
-              key={branch.name}
+              key={JSON.stringify([branch.remote, branch.name])}
               branch={branch}
               isCurrent={false}
-              onCheckout={() => onCheckout(branch.name)}
+              onCheckout={() => onCheckout(branch)}
             />
           ))}
         </div>
@@ -337,46 +432,13 @@ function BranchItem({
       }`}
     >
       <GitBranch size={14} />
-      <span className="font-mono text-[12px] truncate">{branch.name}</span>
+      <span className="font-mono text-[12px] truncate">{branch.remote && branch.remote + '/'}{branch.name}</span>
       {isCurrent && (
         <span className="ml-auto font-mono text-[9.5px] uppercase text-fg-3 px-1.5 py-0.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)]">
           current
         </span>
       )}
     </button>
-  );
-}
-
-function ChangesList({ files, diff }: { files: any[]; diff: string }) {
-  if (files.length === 0) {
-    return (
-      <div className="p-4 text-fg-4 text-[13px] text-center">
-        No changes
-      </div>
-    );
-  }
-
-  return (
-    <div className="p-2">
-      {files.map((file) => (
-        <div
-          key={file.path}
-          className="h-8 flex items-center gap-2 px-2 hover:bg-claude-surface-hover text-[13px]"
-        >
-          <StatusIcon status={file.status} />
-          <span className="font-mono text-[12px] text-fg-2 truncate">{file.path}</span>
-        </div>
-      ))}
-
-      {diff && (
-        <div className="mt-3 border-t border-line pt-3">
-          <pre className="text-[11.5px] leading-[1.6] font-mono text-fg-3 overflow-x-auto p-3 bg-[#0B0B0B]">
-            {diff.slice(0, 2000)}
-            {diff.length > 2000 && '...'}
-          </pre>
-        </div>
-      )}
-    </div>
   );
 }
 

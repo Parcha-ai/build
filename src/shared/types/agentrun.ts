@@ -26,6 +26,7 @@ export interface AgentRunCapabilitiesSummary {
   /** Follow-up uploads available to a console key or owner session. */
   messageFiles?: boolean;
   operatorSystem?: boolean;
+  ownerGit?: boolean;
   /** Replay window for POST /runs/{id}/messages. */
   idempotencyTtlSeconds?: number;
   backend: 'local' | 'hosted' | string;
@@ -58,6 +59,8 @@ export interface AgentRunServer {
 
 /** Stored on a Session whose turns run on an AgentRun server. */
 export interface AgentRunSessionConfig {
+  baseBranch?: string;
+  historyDepth?: number;
   serverId: string;
   serverUrl: string;
   agentId: string;
@@ -72,6 +75,8 @@ export interface AgentRunSessionConfig {
 }
 
 export interface AgentRunCreateSessionInput {
+  baseBranch?: string;
+  historyDepth?: number;
   serverId: string;
   name: string;
   harness: string;

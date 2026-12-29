@@ -1,3 +1,4 @@
+import { gitCapabilities } from '../../../shared/utils/session-backend';
 import { useWorkspaceNotice } from '../../hooks/useWorkspaceNotice';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { isSessionNotFoundError, useSessionStore } from '../../stores/session.store';
@@ -73,7 +74,10 @@ export default function StatusBar({ center }: { center?: React.ReactNode } = {})
 
   const activeSession = sessions.find((s) => s.id === activeSessionId);
 
-  const gitAvailable = !useWorkspaceNotice('git');
+  // Sandbox Git belongs to the open panel. The status bar must never start
+  // sandbox probes, watchers or Git commands in the background.
+  const gitAvailable = !useWorkspaceNotice('git', false) && !activeSession?.agentrunConfig;
+  const canSwitchBranch = gitAvailable && activeSession && gitCapabilities(activeSession).branches;
 
   // Ahead/behind upstream for local sessions (read-only git status).
   useEffect(() => {
@@ -165,7 +169,7 @@ export default function StatusBar({ center }: { center?: React.ReactNode } = {})
   }, []);
 
   const loadBranches = async () => {
-    if (!activeSessionId) return;
+    if (!activeSessionId || !canSwitchBranch) return;
     setLoadingBranches(true);
     try {
       const branchList = await window.electronAPI.git.getBranches(activeSessionId);
@@ -185,7 +189,7 @@ export default function StatusBar({ center }: { center?: React.ReactNode } = {})
   };
 
   const handleBranchSwitch = async (branchName: string) => {
-    if (!activeSessionId || !activeSession || branchName === activeSession.branch) {
+    if (!canSwitchBranch || !activeSessionId || !activeSession || branchName === activeSession.branch) {
       setShowBranchMenu(false);
       return;
     }
@@ -232,9 +236,9 @@ export default function StatusBar({ center }: { center?: React.ReactNode } = {})
           <div className="relative" ref={menuRef}>
             <button
               onClick={handleBranchClick}
-              disabled={switchingBranch}
+              disabled={!canSwitchBranch || switchingBranch}
               className="flex items-center gap-1.5 text-fg-3 hover:text-fg transition-colors disabled:opacity-50"
-              title="Switch branch"
+              title={canSwitchBranch ? 'Switch branch' : 'Current branch (read only)'}
             >
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className="flex-shrink-0">
                 <circle cx="6" cy="6" r="2.2" />
@@ -245,11 +249,11 @@ export default function StatusBar({ center }: { center?: React.ReactNode } = {})
               <span className="truncate max-w-[240px]">
                 {switchingBranch ? 'switching…' : activeSession.branch}
               </span>
-              <ChevronDown size={10} className={`transition-transform text-fg-5 ${showBranchMenu ? 'rotate-180' : ''}`} />
+              {canSwitchBranch && <ChevronDown size={10} className={`transition-transform text-fg-5 ${showBranchMenu ? 'rotate-180' : ''}`} />}
             </button>
 
             {/* Branch dropdown menu */}
-            {showBranchMenu && (
+            {canSwitchBranch && showBranchMenu && (
               <div className="absolute bottom-full left-0 mb-1 w-64 max-h-64 overflow-y-auto py-1 bg-ink-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1),0_12px_40px_rgba(0,0,0,0.35)] z-50">
                 {loadingBranches ? (
                   <div className="px-3 py-2 text-fg-4">Loading branches...</div>

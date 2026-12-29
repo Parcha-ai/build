@@ -1,4 +1,5 @@
-import { useWorkspaceNotice } from '../../hooks/useWorkspaceNotice';
+import { gitCapabilities } from '../../../shared/utils/session-backend';
+import { useWorkspaceNotice, useWorkspaceTargetId } from '../../hooks/useWorkspaceNotice';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   FileText,
@@ -111,7 +112,25 @@ function getSessionSearchScore(session: Session, searchQuery: string): number {
   return 10;
 }
 
+export function gitSearchCommands(session: Session | undefined, targetId: string | null | undefined, action: () => void): CommandEntry[] {
+  if (!session || session.id !== targetId) return [];
+  const can = gitCapabilities(session);
+  const commands: CommandEntry[] = [];
+  const icon = <GitBranch size={16} className="text-fg-4" />;
+  if (can.changes) {
+    commands.push({ id: 'git-commit', label: 'Git: Commit', description: 'Create a new commit', shortcut: '⌘⏎', category: 'git', icon, action });
+  }
+  if (can.sync) {
+    commands.push(
+      { id: 'git-push', label: 'Git: Push', description: 'Push changes to remote', shortcut: '⌘⇧U', category: 'git', icon, action },
+      { id: 'git-pull', label: 'Git: Pull', description: 'Pull changes from remote', shortcut: '⌘⇧D', category: 'git', icon, action },
+    );
+  }
+  return commands;
+}
+
 export default function QuickSearch() {
+  const workspaceTargetId = useWorkspaceTargetId();
   const { isQuickSearchOpen, closeQuickSearch, openFile } = useEditorStore();
   const { activeSessionId, sessions, permissionMode, thinkingMode, selectedModel, setActiveSession, cyclePermissionMode, setPermissionMode, cycleThinkingMode, setThinkingMode } = useSessionStore();
   const {
@@ -145,8 +164,9 @@ export default function QuickSearch() {
 
   // Define all available commands
   const commands = useMemo((): CommandEntry[] => {
+    const activeSession = sessions.find(session => session.id === activeSessionId);
     const currentModel = activeSessionId
-      ? (selectedModel[activeSessionId] || sessions.find((session) => session.id === activeSessionId)?.model)
+      ? (selectedModel[activeSessionId] || activeSession?.model)
       : undefined;
     const isCodexSession = isCodexModel(currentModel);
     const supportedPermissionModes = getSupportedPermissionModes(currentModel);
@@ -324,46 +344,14 @@ export default function QuickSearch() {
         action: () => activeSessionId && setThinkingMode(activeSessionId, 'max'),
       },
 
-      // Git commands (placeholders for now)
-      {
-        id: 'git-commit',
-        label: 'Git: Commit',
-        description: 'Create a new commit',
-        icon: <GitBranch size={16} className="text-fg-4" />,
-        category: 'git',
-        shortcut: '⌘⏎',
-        action: () => {
-          toggleGitPanel();
-          closeQuickSearch();
-        },
-      },
-      {
-        id: 'git-push',
-        label: 'Git: Push',
-        description: 'Push changes to remote',
-        icon: <GitBranch size={16} className="text-fg-4" />,
-        category: 'git',
-        shortcut: '⌘⇧U',
-        action: () => {
-          toggleGitPanel();
-          closeQuickSearch();
-        },
-      },
-      {
-        id: 'git-pull',
-        label: 'Git: Pull',
-        description: 'Pull changes from remote',
-        icon: <GitBranch size={16} className="text-fg-4" />,
-        category: 'git',
-        shortcut: '⌘⇧D',
-        action: () => {
-          toggleGitPanel();
-          closeQuickSearch();
-        },
-      },
+      ...gitSearchCommands(activeSession, workspaceTargetId, () => {
+        if (!activeSession?.agentrunConfig || !isGitPanelOpen) toggleGitPanel();
+        closeQuickSearch();
+      }),
     ];
   }, [
     activeSessionId,
+    workspaceTargetId,
     sessions,
     permissionMode,
     thinkingMode,

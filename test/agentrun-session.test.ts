@@ -11,7 +11,7 @@ import { AgentRunClient, type AgentRunTimelinePage } from '../src/main/services/
 import { RunSession } from '../src/main/services/agentrun/run-session';
 import { RunStorage } from '../src/main/services/agentrun/run-storage';
 
-const config = { serverId: 's', agentId: 'a', harness: 'codex', model: 'fixed', serverUrl: '', repo: 'org/repo' };
+const defaultConfig = { serverId: 's', agentId: 'a', harness: 'codex', model: 'fixed', serverUrl: '', repo: 'org/repo' };
 function page(cursor: number, extra: Partial<AgentRunTimelinePage> = {}): AgentRunTimelinePage {
   return {
     run_id: 'r', rows: [], drop: [], next_after: cursor, reset: false, unchanged: false, final: false,
@@ -37,11 +37,14 @@ async function until(ready: () => boolean) {
   }
 }
 
-async function fixture(t: TestContext, handle: RequestListener, sse = false, harnessSteer = true, messageFiles = false) {
+async function fixture(t: TestContext, handle: RequestListener, sse = false, harnessSteer = true, messageFiles = false, checkout?: {
+  ownerGit: () => boolean; baseBranch: string; historyDepth: number;
+}) {
+  const config = { ...defaultConfig, baseBranch: checkout?.baseBranch, historyDepth: checkout?.historyDepth };
   const dir = mkdtempSync(join(tmpdir(), 'agentrun-test-'));
   const server = createServer((req, res) => {
     if (req.url === '/v2/capabilities') {
-      res.end(JSON.stringify({ contract: 'agentrun.v2/0', features: { timeline: { sse }, messages: { steer: true, files: messageFiles } },
+      res.end(JSON.stringify({ contract: 'agentrun.v2/0', features: { owner_git: checkout?.ownerGit(), timeline: { sse }, messages: { steer: true, files: messageFiles } },
         harnesses: [{ id: 'pi', steer: true }, { id: config.harness, steer: harnessSteer }], limits: { idempotency_ttl_s: 120 } }));
     } else handle(req, res);
   });
@@ -69,6 +72,33 @@ async function fixture(t: TestContext, handle: RequestListener, sse = false, har
     rmSync(dir, { recursive: true, force: true });
   });
   return { start, snapshots, storage, latest: () => snapshots[snapshots.length - 1] };
+}
+
+for (const supported of [true, false]) {
+  test('creation pins the selected checkout across retries with owner Git ' + supported, async t => {
+    let offered = supported;
+    const checkout = { ownerGit: () => offered, baseBranch: 'release/v2', historyDepth: 50 };
+    const bodies: unknown[] = [];
+    const f = await fixture(t, async (req, res) => {
+      if (req.method === 'GET') return;
+      assert.equal(req.url, '/v2/agents/a/runs');
+      assert.equal(req.headers['idempotency-key'], 'start');
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      bodies.push(JSON.parse(Buffer.concat(chunks).toString()));
+      if (bodies.length > 1) res.end(JSON.stringify({ run_id: 'r' }));
+    }, false, true, false, checkout);
+    f.start().send({ text: 'hello', key: 'start' });
+    await until(() => bodies.length === 1);
+    offered = !offered;
+    f.start();
+    await until(() => f.latest().runId === 'r');
+    assert.deepEqual(bodies[0], {
+      input: { content: 'hello' }, repo: 'org/repo', labels: { source: 'build-desktop' },
+      ...(supported ? { base_branch: checkout.baseBranch, history_depth: checkout.historyDepth } : {}),
+    });
+    assert.deepEqual(bodies[1], bodies[0]);
+  });
 }
 
 for (const sse of [false, true]) {
