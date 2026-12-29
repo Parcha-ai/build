@@ -57,6 +57,7 @@ export interface AgentRunRunPending {
 }
 
 export interface AgentRunRun {
+  idle_paused?: boolean;
   run_id: string;
   agent_id: string;
   status: string;
@@ -232,13 +233,14 @@ export class AgentRunClient {
     return headers;
   }
 
-  async request<T>(method: string, path: string, body?: unknown, options?: { signal?: AbortSignal; timeoutMs?: number; idempotencyKey?: string; query?: Record<string, string | number | undefined> }): Promise<T> {
+  async request<T>(method: string, path: string, body?: unknown, options?: { signal?: AbortSignal; timeoutMs?: number; wakeComputer?: boolean; idempotencyKey?: string; query?: Record<string, string | number | undefined> }): Promise<T> {
     const url = new URL(`${this.baseUrl}/v2${path}`);
     for (const [key, value] of Object.entries(options?.query || {})) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
     const extra: Record<string, string> = {};
     if (body !== undefined) extra['content-type'] = body instanceof Uint8Array ? 'application/octet-stream' : 'application/json';
+    if (options?.wakeComputer) extra['AgentRun-Wake'] = '1';
     if (options?.idempotencyKey) extra['idempotency-key'] = options.idempotencyKey;
     const timeout = AbortSignal.timeout(options?.timeoutMs ?? 30_000);
     const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;

@@ -95,3 +95,11 @@ export interface AgentRunSnapshot {
   failedText?: string;
   permission?: import('./index').PermissionRequest;
 }
+
+/** Safe to send to the renderer. Only an explicit user action can request wake. */
+export interface SandboxState {
+  kind: 'ready' | 'starting' | 'asleep' | 'gone' | 'refused';
+  reason?: string;
+  canWake?: boolean;
+  processesEnded?: boolean;
+}
