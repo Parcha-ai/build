@@ -17,7 +17,7 @@ interface TerminalInstance {
 
 const instances = new Map<string, TerminalInstance>();
 
-export async function startTerminal(sessionId: string): Promise<string> {
+export async function startTerminal(sessionId: string, onExit: (id: string, reason: string) => void): Promise<string> {
   const id = await window.electronAPI.terminal.create(sessionId);
   const terminal = new Terminal({
     theme: {
@@ -53,15 +53,23 @@ export async function startTerminal(sessionId: string): Promise<string> {
   terminal.loadAddon(fitAddon);
   terminal.loadAddon(new WebLinksAddon());
   terminal.loadAddon(new SearchAddon());
-  const unsubscribe = window.electronAPI.terminal.onOutput(id, (data) => terminal.write(data));
-  terminal.onData((data) => window.electronAPI.terminal.sendInput(id, data));
+  const input = terminal.onData((data) => window.electronAPI.terminal.sendInput(id, data));
+  let ended = false;
+  const stopExit = window.electronAPI.terminal.onExit(id, (reason) => {
+    ended = true;
+    input.dispose();
+    terminal.options.disableStdin = true;
+    onExit(id, reason || 'Process exited');
+  });
+  const stopOutput = window.electronAPI.terminal.onOutput(id, (data) => terminal.write(data));
+  const unsubscribe = () => { stopOutput(); stopExit(); };
 
   const host = document.createElement('div');
   host.className = 'h-full w-full';
   const fit = () => {
     if (!host.offsetWidth || !host.offsetHeight) return; // hidden: keep the last size
     fitAddon.fit();
-    window.electronAPI.terminal.resize(id, terminal.cols, terminal.rows);
+    if (!ended) window.electronAPI.terminal.resize(id, terminal.cols, terminal.rows);
   };
   instances.set(id, { host, terminal, fit, unsubscribe });
   return id;

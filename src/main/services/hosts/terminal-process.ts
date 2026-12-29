@@ -17,7 +17,7 @@ export function spawnLocalTerminal(session: Session, id: string, containerId?: s
   return {
     id,
     onData: listener => { child.onData(listener); },
-    onExit: listener => { child.onExit(listener); },
+    onExit: listener => { child.onExit(() => listener()); },
     write: data => child.write(data),
     resize: (cols, rows) => child.resize(cols, rows),
     close: () => child.kill(),
@@ -43,7 +43,7 @@ export async function spawnSshTerminal(sessionId: string, terminalId: string, ss
       channel.stderr.on('data', forward);
       channel.on('error', (err: Error) => listener(`\r\n\x1b[31mSSH Error: ${err.message}\x1b[0m\r\n`));
     },
-    onExit: listener => { channel.on('close', listener); },
+    onExit: listener => { channel.on('close', () => listener()); },
     write: data => { channel.write(data); },
     resize: (cols, rows) => sshService.resizeShell(channel, cols, rows),
     close() {

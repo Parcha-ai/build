@@ -7,22 +7,27 @@ import type { Session } from '../../shared/types';
 interface Terminal {
   sessionId: string;
   process: HostProcess;
-  outputListeners: Set<(data: string) => void>;
+}
+
+interface TerminalEvents {
+  data(text: string): void;
+  exit(reason?: string): void;
 }
 
 export class TerminalService {
   private terminals = new Map<string, Terminal>();
   private store = new CachedStore({ name: getSessionStoreName() });
 
-  async createTerminal(sessionId: string): Promise<string> {
+  async createTerminal(sessionId: string, events?: TerminalEvents): Promise<string> {
     const session = (this.store.get(`sessions.${sessionId}`) ||
       this.store.get(`discoveredSessions.${sessionId}`)) as Session | undefined;
     if (!session || session.id !== sessionId) throw new Error(`Session ${sessionId} not found`);
     const process = await hostFor(session).spawn(uuid());
-    const terminal: Terminal = { sessionId, process, outputListeners: new Set() };
-    this.terminals.set(process.id, terminal);
-    process.onData(data => terminal.outputListeners.forEach(listener => listener(data)));
-    process.onExit(() => this.terminals.delete(process.id));
+    this.terminals.set(process.id, { sessionId, process });
+    process.onData(data => events?.data(data));
+    process.onExit(reason => {
+      if (this.terminals.delete(process.id)) events?.exit(reason);
+    });
     return process.id;
   }
 
@@ -35,18 +40,11 @@ export class TerminalService {
     this.terminals.get(terminalId)?.process.resize(cols, rows);
   }
 
-  onOutput(terminalId: string, callback: (data: string) => void): () => void {
-    const terminal = this.terminals.get(terminalId);
-    if (!terminal) throw new Error(`Terminal ${terminalId} not found`);
-    terminal.outputListeners.add(callback);
-    return () => { terminal.outputListeners.delete(callback); };
-  }
-
   closeTerminal(terminalId: string): void {
     const terminal = this.terminals.get(terminalId);
     if (!terminal) return;
-    terminal.process.close();
     this.terminals.delete(terminalId);
+    terminal.process.close();
   }
 
   closeAllTerminalsForSession(sessionId: string): void {

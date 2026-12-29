@@ -1,19 +1,21 @@
 import { execFile } from 'child_process';
+import type { SandboxState } from '../../../shared/types/agentrun';
+import { computerFor } from '../agentrun/computer-client';
+import { ComputerFiles } from '../agentrun/computer-files';
+import { spawnComputerTerminal } from '../agentrun/computer-terminal';
 import type { Session, SSHConfig } from '../../../shared/types';
-import { sessionBackend, agentRunUnavailableMessage, type SessionBackend, type WorkspaceFeature } from '../../../shared/utils/session-backend';
+import { sessionBackend, agentRunUnavailableMessage, type SessionBackend } from '../../../shared/utils/session-backend';
 import { sshService } from '../ssh.service';
 import { listFilesRecursive, readLocalFile, writeLocalFile, type FileEntry } from './local-files';
 import { spawnLocalTerminal, spawnSshTerminal } from './terminal-process';
 
 type Capability = 'exec' | 'pty' | 'files.read' | 'files.write' | 'git' | 'ports';
-type HostState = { kind: 'ready' } | { kind: 'asleep'; canWake: boolean } | { kind: 'unavailable'; reason: string };
+type HostState = SandboxState;
 
-// Today's PTYs push text. Offset replay and wake belong to the run client,
-// not to a fabricated buffer on the desktop.
 export interface HostProcess {
   readonly id: string;
   onData(listener: (text: string) => void): void;
-  onExit(listener: () => void): void;
+  onExit(listener: (reason?: string) => void): void;
   write(data: string): void;
   resize(cols: number, rows: number): void;
   close(): void;
@@ -93,25 +95,44 @@ class SshHost extends ReadyHost implements WorkspaceHost {
 
 class AgentRunHost implements WorkspaceHost {
   readonly kind = 'agentrun';
-  readonly capabilities: ReadonlySet<Capability> = new Set();
-  constructor(private readonly session: Session) {}
-  private unavailable(feature: WorkspaceFeature): never {
-    throw new Error(agentRunUnavailableMessage(this.session, feature));
+  readonly capabilities: ReadonlySet<Capability>;
+  constructor(private readonly session: Session) {
+    this.capabilities = new Set<Capability>(session.agentrunConfig?.runId ? ['exec', 'pty', 'files.read', 'files.write'] : []);
+  }
+  private get client() {
+    const config = this.session.agentrunConfig;
+    if (!config) throw new Error('Missing AgentRun configuration.');
+    return computerFor(config);
   }
   async state(): Promise<HostState> {
-    return { kind: 'unavailable', reason: agentRunUnavailableMessage(this.session, 'terminal') };
+    if (!this.session.agentrunConfig?.runId) return { kind: 'starting', reason: 'Send a message to start this run.' };
+    return this.client.state();
   }
-  async wake(): Promise<never> { return this.unavailable('terminal'); }
-  async spawn(): Promise<never> { return this.unavailable('terminal'); }
-  async exec(): Promise<never> { return this.unavailable('terminal'); }
+  async wake() { await this.client.wake(); }
+  async spawn(id: string) {
+    const client = this.client;
+    await client.ready('processes');
+    return spawnComputerTerminal(client, id);
+  }
+  async exec(argv: [string, ...string[]]) {
+    const result = await this.client.exec(argv);
+    if (result.timedOut) throw new Error('Sandbox command timed out.');
+    if (result.truncated) throw new Error('Sandbox command output was truncated. Narrow the request.');
+    if (result.exitCode !== 0 && !(argv[0] === 'grep' && result.exitCode === 1)) {
+      throw new Error(result.stderr.trim() || 'Sandbox command failed (' + (result.signal ?? result.exitCode) + ').');
+    }
+    return result.stdout;
+  }
   readonly files: HostFiles = {
-    list: async () => this.unavailable('files'),
-    read: async () => this.unavailable('files'),
-    write: async () => this.unavailable('files'),
+    list: async () => new ComputerFiles(this.client).list(),
+    read: async path => new ComputerFiles(this.client).read(path),
+    write: async (path, content) => new ComputerFiles(this.client).write(path, content),
   };
-  git(): never { return this.unavailable('git'); }
-  require(capability: Capability): never {
-    return this.unavailable(capability.startsWith('files.') ? 'files' : capability === 'git' ? 'git' : 'terminal');
+  git(): never { throw new Error(agentRunUnavailableMessage(this.session, 'git')); }
+  require(capability: Capability): void {
+    if (capability === 'git') this.git();
+    if (capability === 'ports') throw new Error('AgentRun ports are unavailable.');
+    if (!this.capabilities.has(capability)) throw new Error('Send a message to start this run.');
   }
 }
 

@@ -55,6 +55,7 @@ export function TerminalTabs({ sessionId, isFront, onActivate }: {
 /** The selected terminal. Starts the chat's first one when there is none. */
 export default function TerminalContainer({ session }: { session: Session }) {
   const { tabs, activeId } = useTerminalStore((s) => s.bySession[session.id]) || EMPTY_TERMINALS;
+  const exit = useTerminalStore(s => activeId && s.exits[activeId]);
   const starting = useTerminalStore((s) => Boolean(s.starting[session.id]));
   const error = useTerminalStore((s) => s.errors[session.id]);
   const open = useTerminalStore((s) => s.open);
@@ -74,7 +75,16 @@ export default function TerminalContainer({ session }: { session: Session }) {
 
   return (
     <div className="relative h-full w-full bg-ink-term">
-      <div ref={containerRef} className="absolute inset-0 p-2" />
+      <div ref={containerRef} className={`absolute inset-x-0 top-0 p-2 ${exit ? 'bottom-12' : 'bottom-0'}`} />
+      {exit && (
+        <div role="status" className="absolute inset-x-0 bottom-0 flex min-h-12 items-center justify-between gap-2 border-t border-line bg-ink-1 px-3 text-[13px] text-fg-3">
+          <span>{exit}</span>
+          <button type="button" onClick={() => void open(session.id)} disabled={starting}
+            className="shrink-0 rounded-lg border border-line px-3 py-1.5 text-fg-2 hover:bg-white/5">
+            New terminal
+          </button>
+        </div>
+      )}
       {(isEmpty || error) && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-ink-term px-6 text-center text-[13px] text-fg-4">
           {isSettingUp ? 'The terminal opens once this chat is set up.' : starting || !error ? 'Starting terminal…' : (

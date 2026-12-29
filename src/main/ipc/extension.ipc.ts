@@ -21,7 +21,10 @@ function extensionSession(options: ExtensionOptions, capability: 'files.read' | 
   const store = new CachedStore({ name: getSessionStoreName() });
   const session = (store.get(`sessions.${id}`) ?? store.get(`discoveredSessions.${id}`)) as Session | undefined;
   if (!id || !session || session.id !== id) throw new Error('Chat not found. Extension access is disabled.');
-  hostFor(session).require(capability);
+  const host = hostFor(session);
+  // Extension discovery and installation only have local and SSH implementations.
+  if (host.kind === 'agentrun') throw new Error('AgentRun chats do not support desktop extensions.');
+  host.require(capability);
   return session;
 }
 

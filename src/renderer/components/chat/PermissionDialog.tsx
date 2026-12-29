@@ -41,7 +41,8 @@ export default function PermissionDialog({ request, onApprove, onDeny, onBuildIt
     return null;
   };
 
-  const pattern = getAlwaysApprovePattern();
+  const serverApproval = request.requestId.startsWith('agentrun:');
+  const pattern = serverApproval ? null : getAlwaysApprovePattern();
 
   return (
     <div className="bg-ink-1 p-4 shadow-[inset_0_0_0_1px_rgba(240,180,41,0.45)]">
@@ -103,14 +104,14 @@ export default function PermissionDialog({ request, onApprove, onDeny, onBuildIt
           <X size={13} />
           Deny
         </button>
-        <button
+        {!serverApproval && <button
           onClick={onBuildIt}
           className="ml-auto flex h-[30px] items-center gap-1.5 px-3 text-[12.5px] text-accent-text transition-colors hover:bg-[rgb(var(--accent-rgb)/0.13)]"
           title="Switch to autonomous mode - approve all permissions automatically"
         >
           <Zap size={13} />
           Just build it
-        </button>
+        </button>}
       </div>
       {pattern && (
         <div className="mt-2.5 text-[11.5px] text-fg-4">

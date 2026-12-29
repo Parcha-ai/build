@@ -42,7 +42,8 @@ interface FlatItem {
 export default function FileContentSearch() {
   const { isFileSearchOpen, closeFileSearch, openFile } = useEditorStore();
   const { activeSessionId } = useSessionStore();
-  const notice = useWorkspaceNotice('files');
+  const notice = useWorkspaceNotice('files', isFileSearchOpen);
+  const [error, setError] = useState('');
 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<FileResult[]>([]);
@@ -61,7 +62,7 @@ export default function FileContentSearch() {
 
   // Build flat list for keyboard navigation
   const flatItems: FlatItem[] = [];
-  results.forEach((file, fileIndex) => {
+  if (!notice && !error) results.forEach((file, fileIndex) => {
     flatItems.push({
       type: 'file',
       fileIndex,
@@ -96,7 +97,13 @@ export default function FileContentSearch() {
 
   // Debounced search
   useEffect(() => {
-    if (!isFileSearchOpen || !activeSessionId || notice) return;
+    setError('');
+    if (!isFileSearchOpen || !activeSessionId || notice) {
+      setResults([]);
+      setIsSearching(false);
+      return;
+    }
+    let cancelled = false;
 
     if (debounceRef.current) clearTimeout(debounceRef.current);
 
@@ -115,18 +122,21 @@ export default function FileContentSearch() {
           query,
           { caseSensitive, wholeWord, regex: useRegex }
         );
+        if (cancelled) return;
         setResults(searchResults);
         setSelectedIndex(0);
         setCollapsedFiles(new Set());
       } catch (err) {
-        console.error('[FileContentSearch] Search failed:', err);
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : String(err));
         setResults([]);
       } finally {
-        setIsSearching(false);
+        if (!cancelled) setIsSearching(false);
       }
     }, 300);
 
     return () => {
+      cancelled = true;
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [query, caseSensitive, wholeWord, useRegex, isFileSearchOpen, activeSessionId, notice]);
@@ -157,10 +167,10 @@ export default function FileContentSearch() {
     if (item.type === 'file') {
       toggleFileCollapsed(item.filePath);
     } else if (item.type === 'match' && item.lineNumber) {
-      openFile(item.filePath, item.lineNumber);
+      openFile(item.filePath, item.lineNumber, activeSessionId ?? undefined);
       closeFileSearch();
     }
-  }, [openFile, closeFileSearch, toggleFileCollapsed]);
+  }, [openFile, closeFileSearch, toggleFileCollapsed, activeSessionId]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     switch (e.key) {
@@ -290,7 +300,7 @@ export default function FileContentSearch() {
         </div>
 
         {/* Results summary */}
-        {query.trim() && !isSearching && (
+        {!error && !notice && query.trim() && !isSearching && (
           <div className="px-4 py-1.5 text-[11px] text-fg-4 border-b border-line font-mono">
             {totalMatches > 0
               ? `${totalMatches} result${totalMatches !== 1 ? 's' : ''} in ${totalFiles} file${totalFiles !== 1 ? 's' : ''}`
@@ -300,13 +310,13 @@ export default function FileContentSearch() {
 
         {/* Results list */}
         <div ref={resultsRef} className="flex-1 overflow-y-auto">
-          {!query.trim() && (
+          {(notice || error || !query.trim()) && (
             <div className="px-4 py-8 text-center text-fg-4 text-[13px]">
-              {notice || 'Type to search file contents...'}
+              {notice || error || 'Type to search file contents...'}
             </div>
           )}
 
-          {query.trim() && !isSearching && results.length === 0 && (
+          {!error && !notice && query.trim() && !isSearching && results.length === 0 && (
             <div className="px-4 py-8 text-center text-fg-4 text-[13px]">
               No results found
             </div>

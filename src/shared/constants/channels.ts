@@ -53,7 +53,11 @@ export const IPC_CHANNELS = {
   DOCKER_REMOTE_OVERVIEW: 'docker:remote-overview',
 
   // Terminal channels
+  SANDBOX_STATE: 'sandbox:state',
+  SANDBOX_WAKE: 'sandbox:wake',
   TERMINAL_CREATE: 'terminal:create',
+  TERMINAL_LISTEN: 'terminal:listen',
+  TERMINAL_EXIT: 'terminal:exit',
   TERMINAL_INPUT: 'terminal:input',
   TERMINAL_OUTPUT: 'terminal:output',
   TERMINAL_RESIZE: 'terminal:resize',
@@ -77,6 +81,9 @@ export const IPC_CHANNELS = {
   GIT_PULL_REQUEST_BOARD: 'git:pull-request-board',
 
   // Claude channels
+  AGENTRUN_WATCH_CHATS: 'agentrun:watch-chats',
+  AGENTRUN_SNAPSHOT: 'agentrun:snapshot',
+  AGENTRUN_STOP: 'agentrun:stop',
   CLAUDE_SEND_MESSAGE: 'claude:send-message',
   CLAUDE_NOTE_HARNESS_SWITCH: 'claude:note-harness-switch',
   CLAUDE_RESUME_REMOTE_TURN: 'claude:resume-remote-turn',

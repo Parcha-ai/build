@@ -1,6 +1,8 @@
 // node --test -r ts-node/register/transpile-only test/workspace-host.ts
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
+import { createServer } from 'node:http';
+import { AgentRunClient } from '../src/main/services/agentrun/agentrun-client';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +17,10 @@ after(() => rmSync(root, { recursive: true, force: true }));
 const local = { id: 'local', worktreePath: root, repoPath: root, branch: 'test' };
 const server = { serverId: 'a', serverUrl: 'https://box.example', agentId: 'agent', harness: 'pi' };
 const remote = { ...local, id: 'remote', worktreePath: '', repoPath: '', agentrunConfig: server };
+const sandbox = { ...remote, id: 'sandbox', worktreePath: root, agentrunConfig: { ...server, runId: 'fixture' } };
+let api: AgentRunClient;
 const sessions = [
+  sandbox,
   local, remote, { ...remote, id: 'stale', worktreePath: root, repoPath: root },
   { ...local, id: 'docker', containerId: 'box' },
   { ...local, id: 'ssh', sshConfig: { host: 'ssh.example', username: 'user', remoteWorkdir: root } },
@@ -47,6 +52,7 @@ class CachedStore {
 // Load the real handlers, substituting only their external effects. Never start
 // Electron, a shell or git, or let a path supplied by a test touch the disk.
 const fakes: Record<string, unknown> = {
+  'agentrun-servers.service': { agentRunServersService: { credential: () => ({}), client: () => api } },
   electron: { shell: { openPath: record('openPath', '') } },
   'node-pty': { spawn: (file: string) => record('pty.spawn ' + file, { onData: () => undefined, onExit: () => undefined })() },
   'fs/promises': {
@@ -89,7 +95,7 @@ async function loadHandlers() {
   }
 }
 const ready = loadHandlers();
-const denied = /This chat runs on box\.example\./;
+const denied = /This chat runs on box\.example\.|Send a message to start this run/;
 for (const id of ['remote', 'stale']) {
   test(id + ' AgentRun terminal never spawns a shell', async () => {
     const { terminal } = await ready;
@@ -191,14 +197,14 @@ test('SSH resolves a home-relative worktree on the remote machine', async () => 
   assert.deepEqual(calls, ['ssh.exec', 'ssh.read /home/test/repo/src/file.ts']);
 });
 
-test('AgentRun host methods refuse direct use even without an IPC check', async () => {
+test('AgentRun host refuses access before the first run even without an IPC check', async () => {
   await ready;
   const { hostFor } = await import('../src/main/services/hosts/workspace-host');
   const host = hostFor(remote as Session);
   assert.equal(host.kind, 'agentrun');
   assert.equal(host.capabilities.size, 0);
   assert.deepEqual(await host.state(), {
-    kind: 'unavailable', reason: 'This chat runs on box.example. Its terminal is not available yet.',
+    kind: 'starting', reason: 'Send a message to start this run.',
   });
   await assert.rejects(host.wake(), denied);
   await assert.rejects(host.spawn('pty'), denied);
@@ -207,5 +213,91 @@ test('AgentRun host methods refuse direct use even without an IPC check', async 
   await assert.rejects(host.files.read('../x'), denied);
   await assert.rejects(host.files.write('/tmp/x', 'content'), denied);
   assert.throws(() => host.git(), denied);
+  assert.deepEqual(calls, []);
+});
+
+test('live sandbox IPC uses only the run even if the session has a stale desktop path', async t => {
+  const { terminal } = await ready;
+  const methods: string[] = [];
+  const content = Buffer.from('界'.repeat(200000));
+  const writes: Buffer[] = [];
+  let asleep = true;
+  let closed: (() => void) | undefined;
+  const close = new Promise<void>(resolve => { closed = resolve; });
+  const http = createServer(async (req, res) => {
+    assert.equal(req.url, '/v2/runs/fixture/computer/call');
+    assert.equal(req.headers['agentrun-wake'], undefined);
+    let data = '';
+    for await (const chunk of req) data += chunk;
+    const { method, params } = JSON.parse(data);
+    methods.push(method);
+    const ok = (value: unknown) => res.end(JSON.stringify({ ok: true, value }));
+    if (asleep) {
+      assert.equal(method, 'hello');
+      return res.end(JSON.stringify({ ok: false, error: { code: 'refused', message: 'no computer yet' } }));
+    }
+    switch (method) {
+      case 'hello': return ok({ protocol: '0.2', os: 'linux', groups: ['exec', 'processes', 'files'] });
+      case 'files.list':
+        assert.equal(params.path, '/workspace');
+        return ok(params.offset
+          ? { entries: [{ type: 'file', path: '/workspace/repo/a.ts' }], truncated: false }
+          : { entries: [{ type: 'dir', path: '/workspace/repo' }], truncated: true });
+      case 'files.stat':
+        if (params.path.endsWith('/link')) return ok({ type: 'symlink', target: '/tmp' });
+        return ok(params.path.endsWith('.ts') ? { type: 'file', size: content.length, mode: 0o755, mtimeMs: 1 } : { type: 'dir' });
+      case 'files.read': {
+        assert.equal(params.path, '/workspace/repo/a.ts');
+        const bytes = content.subarray(params.offset, params.offset + 512 * 1024);
+        return ok({ data: bytes.toString('base64'), size: content.length, eof: params.offset + bytes.length === content.length });
+      }
+      case 'files.write':
+        assert.match(params.path, /^\/workspace\/repo\/\.build-/);
+        assert.equal(params.offset ?? 0, Buffer.concat(writes).length);
+        writes.push(Buffer.from(params.data, 'base64'));
+        return ok({ size: Buffer.concat(writes).length });
+      case 'files.move':
+        assert.equal(params.to, '/workspace/repo/a.ts');
+        assert.equal(params.overwrite, true);
+        return ok({});
+      case 'exec.run':
+        assert.deepEqual(params.argv.slice(-3), ['--', '$(echo bad)', '.']);
+        assert.equal(params.cwd, '/workspace');
+        return ok({ stdout: Buffer.from('./repo/a.ts:2:text').toString('base64'), stderr: '', exitCode: 0, truncated: false, timedOut: false });
+      case 'process.start':
+        assert.equal(params.cwd, '/workspace');
+        return ok({ id: 'p1', pid: 1 });
+      case 'process.read': return;
+      case 'process.signal': closed?.(); return ok({});
+      default: assert.fail('Unexpected sandbox call ' + method);
+    }
+  });
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  t.after(() => { http.close(); http.closeAllConnections(); });
+  const address = http.address();
+  assert.ok(address && typeof address === 'object');
+  api = new AgentRunClient('http://127.0.0.1:' + address.port);
+  const id = sandbox.id;
+  await assert.rejects(terminal.createTerminal(id), /not started/);
+  await assert.rejects(invoke(C.FS_LIST_FILES, id), /not started/);
+  assert.deepEqual(methods, ['hello', 'hello']);
+  asleep = false;
+  const files = await invoke(C.FS_LIST_FILES, id) as Array<{ path: string }>;
+  assert.deepEqual(files.map(f => f.path), ['/workspace/repo', '/workspace/repo/a.ts']);
+  for (const path of ['../a.ts', '/workspace2/a.ts', 'repo/../a.ts', '/tmp/x', 'link/a.ts', 'repo/link', 'a\\b', 'x\0y']) {
+    for (const result of [await invoke(C.FS_READ_FILE, path, id), await invoke(C.FS_WRITE_FILE, path, 'x', id)]) {
+      assert.equal((result as { success: boolean }).success, false, path);
+    }
+  }
+  assert.ok(!methods.includes('files.read') && !methods.includes('files.write'));
+  assert.deepEqual(await invoke(C.FS_READ_FILE, 'repo/a.ts', id), { success: true, content: content.toString() });
+  assert.deepEqual(await invoke(C.FS_WRITE_FILE, '/workspace/repo/a.ts', content.toString(), id), { success: true });
+  assert.deepEqual(Buffer.concat(writes), content);
+  assert.equal(methods.at(-1), 'files.move');
+  const matches = await invoke(C.FS_SEARCH_FILES, id, '$(echo bad)') as Array<{ relativePath: string }>;
+  assert.equal(matches[0].relativePath, 'repo/a.ts');
+  const tab = await terminal.createTerminal(id);
+  terminal.closeTerminal(tab);
+  await close;
   assert.deepEqual(calls, []);
 });
