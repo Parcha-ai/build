@@ -1,3 +1,4 @@
+import { validateTools } from './client-tools';
 import { createHash } from 'node:crypto';
 import { APP_NAME } from '../../../shared/constants/brand';
 import type { AgentRunCreateSessionInput, AgentRunSessionConfig } from '../../../shared/types/agentrun';
@@ -10,7 +11,7 @@ const DEFAULT_INSTRUCTIONS = [
   'Work carefully, explain what you change, and keep answers concise.',
 ].join(' ');
 
-type Selection = Pick<AgentRunCreateSessionInput, 'serverId' | 'harness' | 'model' | 'box' | 'payer'>;
+type Selection = Pick<AgentRunCreateSessionInput, 'serverId' | 'harness' | 'model' | 'box' | 'payer' | 'clientTools'>;
 const digest = (values: unknown[]) => createHash('sha256').update(JSON.stringify(values)).digest('hex');
 const agentKey = (input: AgentRunCreateSessionInput) => digest([
   input.serverId, normalizeGitHubRepo(input.repo ?? ''), input.harness, input.model, input.box, input.instructions?.trim() || undefined,
@@ -41,6 +42,9 @@ export class AgentRunProjectAgents {
     }
     const harness = server.capabilities?.harnesses.find((h) => h.id === input.harness && h.available);
     if (!harness) throw new Error('This harness is unavailable. Check the AgentRun connection and try again.');
+    if (input.clientTools !== undefined) {
+      validateTools(input.clientTools, this.servers.client(server.id), server.capabilities?.clientToolHarnesses, harness.id);
+    }
     const { model, box } = input;
     if (!model || !harness.readyModels?.includes(model)) throw new Error(`This model is unavailable for ${harness.label}.`);
     if (!box || (box !== 'runner' && !server.capabilities?.boxes.some((b) => b.id === box && b.available))) {
@@ -96,7 +100,7 @@ export class AgentRunProjectAgents {
       if (accepted) this.servers.rememberBilling(server.id, confirmation);
       else if (!this.servers.billingConfirmed(server.id, confirmation)) throw new Error('The AgentRun agent changed. Review billing in New Chat.');
     }
-    return { serverId: server.id, serverUrl: server.url, agentId, harness: harness.id, model, repo, box, payer };
+    return { serverId: server.id, serverUrl: server.url, agentId, harness: harness.id, model, repo, box, payer, ...(input.clientTools ? { clientTools: input.clientTools } : {}) };
   }
 
   private async resolve(serverId: string, key: string, definition: Record<string, unknown>, repo?: string): Promise<string> {

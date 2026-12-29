@@ -1,3 +1,4 @@
+import type { ToolJournal } from './client-tools';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -20,6 +21,8 @@ export interface RunJournal {
   agentId: string;
   serverId: string;
   runId?: string;
+  /** Set atomically with the server's create reply, never by history import. */
+  toolInstallation?: string;
   effort?: string;
   pending: PendingSend[];
   /** A history-only open must not replay interrupted sends, including after sleep. */
@@ -56,11 +59,15 @@ export class RunStorage {
   readJournal(): RunJournal | undefined { return read(this.journal); }
   readTimeline(): Timeline | undefined { return read(this.timeline); }
 
-  saveJournal(value: RunJournal): void {
-    const temp = this.journal + '.tmp';
+  readTools(): ToolJournal | undefined { return read(this.journal + '.tools'); }
+  saveTools(value: ToolJournal): void { this.commit(this.journal + '.tools', value); }
+  saveJournal(value: RunJournal): void { this.commit(this.journal, value); }
+
+  private commit(file: string, value: RunJournal | ToolJournal): void {
+    const temp = file + '.tmp';
     try {
       fs.writeFileSync(temp, JSON.stringify(value), { mode: 0o600, flush: true });
-      fs.renameSync(temp, this.journal);
+      fs.renameSync(temp, file);
     } finally {
       fs.rmSync(temp, { force: true });
     }
@@ -79,6 +86,7 @@ export class RunStorage {
   }
 
   remove(): void {
+    fs.rmSync(this.journal + '.tools', { force: true });
     fs.rmSync(this.journal, { force: true });
     fs.rmSync(this.timeline, { force: true });
   }

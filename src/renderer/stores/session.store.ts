@@ -4973,10 +4973,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           session.id === s.activeSessionId || (session.status === 'running' && !isSessionArchived(session))
         ))
         .map((session) => session.id).sort();
-      const key = ids.join(',');
+      const activeToolChat = s.sessions.find(session =>
+        session.id === s.activeSessionId && session.agentrunConfig?.clientTools?.length)?.id;
+      const key = ids.length ? JSON.stringify([ids, activeToolChat]) : '';
       if (watched === key) return;
       watched = key;
-      void window.electronAPI.claude.watchAgentRunChats(ids).catch((error) => {
+      void window.electronAPI.claude.watchAgentRunChats(ids, activeToolChat).catch((error) => {
         if (watched !== key) return;
         watched = '';
         for (const id of ids) set(agentRunError(id, error));

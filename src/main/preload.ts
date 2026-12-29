@@ -298,8 +298,8 @@ const electronAPI = {
 
   // Claude
   claude: {
-    watchAgentRunChats: (sessionIds: string[]): Promise<void> =>
-      ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_WATCH_CHATS, sessionIds),
+    watchAgentRunChats: (sessionIds: string[], active?: string | null): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_WATCH_CHATS, sessionIds, active),
     stopAgentRun: (sessionId: string): Promise<void> =>
       ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_STOP, sessionId),
     onAgentRunSnapshot: (callback: (snapshot: AgentRunSnapshot) => void) => {

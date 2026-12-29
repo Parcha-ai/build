@@ -342,7 +342,7 @@ export function buildRemoteWorktreeScript(projectPath: string, baseBranch: strin
   ].join(' && ');
 }
 
-async function createChatInProject(opts: CreateChatInProjectOptions): Promise<Session> {
+async function createChatInProject(opts: CreateChatInProjectOptions, sender?: Electron.WebContents): Promise<Session> {
   if (!opts?.projectId) throw new Error('projectId is required');
   const project = workspaceRegistry.getProject(opts.projectId);
   if (!project) throw new Error(`Unknown project: ${opts.projectId}`);
@@ -368,7 +368,8 @@ async function createChatInProject(opts: CreateChatInProjectOptions): Promise<Se
     const chat = await createAgentRunSession({
       serverId: serverIdFor(machine), name, repo: project.repo, harness: opts.harness, model: opts.model,
       box: opts.box, payer: opts.payer, confirmUnknownPayer: opts.confirmUnknownPayer,
-    }, project);
+      clientTools: opts.clientTools,
+    }, project, sender);
     workspaceRegistry.touchProject(project.id, { lastModel: opts.model });
     return chat;
   }
@@ -734,7 +735,7 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain): void {
   // Chats
   ipcMain.handle(WORKSPACE_CHANNELS.CHAT_CREATE_IN_PROJECT, (_e, opts: CreateChatInProjectOptions) =>
     // The renderer can't mint Captains or crew links: those come from captainService only.
-    createChatInProject({ ...opts, role: undefined, captainScope: undefined, captainSessionId: undefined }),
+    createChatInProject({ ...opts, role: undefined, captainScope: undefined, captainSessionId: undefined }, _e.sender),
   );
   ipcMain.handle(WORKSPACE_CHANNELS.CHAT_LIST_BRANCHES, (_e, sessionId: string) => listChatBranches(sessionId));
   ipcMain.handle(WORKSPACE_CHANNELS.CHAT_PREPARE_WORKTREE, (_e, sessionId: string, baseBranch?: string) =>

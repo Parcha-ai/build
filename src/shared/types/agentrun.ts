@@ -3,6 +3,8 @@
  * signs in to over HTTP, and the sessions whose runs execute there.
  */
 
+export type AgentRunClientTool = 'preview_snapshot' | 'captain_status';
+
 export interface AgentRunPayer {
   model: string;
   box: string;
@@ -37,6 +39,7 @@ export interface AgentRunBoxInfo {
 /** What `GET /v2/capabilities` says, trimmed to what Build shows. */
 export interface AgentRunCapabilitiesSummary {
   contract: string;
+  clientToolHarnesses?: string[];
   ownerModel?: boolean;
   ownerModelDirect?: boolean;
   timelineSse?: boolean;
@@ -78,6 +81,7 @@ export interface AgentRunServer {
 
 /** Stored on a Session whose turns run on an AgentRun server. */
 export interface AgentRunSessionConfig {
+  clientTools?: AgentRunClientTool[];
   serverId: string;
   serverUrl: string;
   agentId: string;
@@ -95,6 +99,7 @@ export interface AgentRunSessionConfig {
 }
 
 export interface AgentRunCreateSessionInput {
+  clientTools?: AgentRunClientTool[];
   serverId: string;
   name: string;
   harness: string;

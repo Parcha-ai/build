@@ -138,7 +138,7 @@ test('AgentRun uses one timeline, admits steers immediately, and only stops expl
     assert.deepEqual(draft, { text, files });
     assert.match(state().agentRunStatus.a.localError ?? '', reason);
   }
-  assert.deepEqual(sent, []);
+  assert.equal(sent.length, 0);
   const command = '/remote-skill @example';
   await state().sendMessage('a', command, files);
   assert.deepEqual(sent[0].slice(0, 6), ['a', command, files, 'default', 'medium', 'remote']);

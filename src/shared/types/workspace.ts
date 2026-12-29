@@ -145,6 +145,7 @@ export interface CreateChatInProjectOptions {
   box?: string;
   payer?: string;
   confirmUnknownPayer?: boolean;
+  clientTools?: import('./agentrun').AgentRunClientTool[];
   projectId: string;
   name?: string;
   model?: string;

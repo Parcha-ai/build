@@ -8,7 +8,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { AgentRunCapabilitiesSummary, AgentRunServer } from '../../../shared/types/agentrun';
-import { AgentRunApiError, AgentRunClient, normalizeServerUrl, type AgentRunCredential } from './agentrun-client';
+import { clientToolHarnesses, AgentRunApiError, AgentRunClient, normalizeServerUrl, type AgentRunCredential } from './agentrun-client';
 import { readHarness } from './agentrun-harness';
 import { APP_NAME } from '../../../shared/constants/brand';
 
@@ -27,6 +27,7 @@ export async function readMachineCapabilities(client: AgentRunClient): Promise<A
   const defaults = data(places.default_place);
   const models = data(raw.models);
   return {
+    clientToolHarnesses: clientToolHarnesses(raw),
     contract: raw.contract, backend: asText(raw.backend) || 'local',
     serverName: asText(server.name), serverVersion: asText(server.version),
     harnesses: records(raw.harnesses).filter((h) => asText(h.id)).map(readHarness),
@@ -58,6 +59,7 @@ function loadStore(name: string): KeyValueStore {
 }
 
 export class AgentRunServersService {
+  beforeDisconnect?: (id: string) => Promise<void>;
   private readonly listeners = new Set<() => void>();
 
   subscribe(listener: () => void): () => void {
@@ -190,6 +192,8 @@ export class AgentRunServersService {
     const probe = await this.probe(url);
     this.current(serverId);
     if (this.list().some((server) => server.url === url)) throw new Error('That AgentRun address is already saved.');
+    await this.beforeDisconnect?.(serverId);
+    this.current(serverId);
     const replacement: AgentRunServer = {
       id: randomUUID(), url, label: nextLabel, signedIn: false, connectionState: 'signed-out',
       addedAt: new Date().toISOString(), ...probe,
@@ -230,6 +234,8 @@ export class AgentRunServersService {
     try {
       const cookie = await client.signIn(password);
       this.current(serverId);
+      await this.beforeDisconnect?.(serverId);
+      this.current(serverId);
       this.storeCredential(serverId, { kind: 'session', cookie });
     } catch (error) {
       if (error instanceof AgentRunApiError && error.code === 'rate_limited') {
@@ -247,6 +253,8 @@ export class AgentRunServersService {
     const client = new AgentRunClient(server.url, { kind: 'bearer', token });
     await client.request('GET', '/agents', undefined, { query: { limit: 1 } });
     this.current(serverId);
+    await this.beforeDisconnect?.(serverId);
+    this.current(serverId);
     this.storeCredential(serverId, { kind: 'bearer', token });
     return this.save({ ...this.current(serverId), connectionState: 'connected', authKind: 'apiKey', signedIn: true, lastError: undefined, checkedAt: new Date().toISOString() });
   }
@@ -255,20 +263,23 @@ export class AgentRunServersService {
     const server = this.get(serverId);
     if (!server) return undefined;
     const credential = this.credential(serverId);
+    await this.beforeDisconnect?.(serverId);
     if (credential?.kind === 'session') await new AgentRunClient(server.url, credential).signOut();
     if (this.credential(serverId) !== credential || !this.get(serverId)) return this.get(serverId);
     this.forgetCredential(serverId);
     return this.save({ ...this.current(serverId), signedIn: false, connectionState: 'signed-out', authKind: undefined, lastError: undefined });
   }
 
-  remove(serverId: string): void {
+  remove(serverId: string): Promise<void> | void {
     this.current(serverId);
+    const revoked = this.beforeDisconnect?.(serverId);
     this.forgetCredential(serverId);
     this.servers().delete(`agents.${serverId}`);
     const all = { ...(this.servers().get('servers', {}) as Record<string, AgentRunServer>) };
     delete all[serverId];
     this.servers().set('servers', all);
     this.changed();
+    return revoked;
   }
 
   /** Re-read capabilities and check the held credential still works. */

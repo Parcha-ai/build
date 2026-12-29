@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import type { AgentRunServer } from '../../../shared/types';
+import type { AgentRunClientTool, AgentRunServer } from '../../../shared/types';
 import { useSessionStore } from '../../stores/session.store';
 import { focusComposer, type AgentRunChatTarget, useWorkspaceStore } from '../../stores/workspace.store';
 import { agentRunChatOptions } from '../../utils/agentrun-chat-options';
 import { btnGhost, btnPrimary, DialogShell, inputClass } from './workspace-ui';
 import { AgentRunBilling } from './AgentRunBilling';
+import { AgentRunChatTools } from './AgentRunChatTools';
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
   .replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -19,6 +20,7 @@ export default function AgentRunChatDialog({ machine, project }: AgentRunChatTar
   const [harness, setHarness] = useState('');
   const [model, setModel] = useState('');
   const [requestedBox, setRequestedBox] = useState('');
+  const [tools, setTools] = useState<AgentRunClientTool[]>([]);
   const [acceptedFor, setAcceptedFor] = useState('');
   const [savedFor, setSavedFor] = useState('');
   const [loading, setLoading] = useState(true);
@@ -43,7 +45,8 @@ export default function AgentRunChatDialog({ machine, project }: AgentRunChatTar
   const { harnesses, active, models, selected, box, payer, controls } = agentRunChatOptions(
     server?.capabilities, harness, model || project?.lastModel, project ? undefined : requestedBox,
   );
-  const route = JSON.stringify([server?.id, project?.repo, active?.id, selected, box]);
+  const route = JSON.stringify([server?.id, server?.url, project?.id, project?.repo, active?.id, selected, box]);
+  useEffect(() => { setTools([]); }, [route]);
   const conflict = !payer && active?.payers?.some(p => p.model === selected && p.box === box);
   const confirmUnknownPayer = acceptedFor === route;
   const canStart = !!selected && !conflict && (!!payer || confirmUnknownPayer || savedFor === route);
@@ -69,12 +72,16 @@ export default function AgentRunChatDialog({ machine, project }: AgentRunChatTar
     setCreating(true);
     setError('');
     try {
+      const options = {
+        harness: active.id, model: selected, box, payer, confirmUnknownPayer,
+        ...(tools.length ? { clientTools: tools } : {}),
+      };
       if (project) {
-        await createChat(project.id, { harness: active.id, model: selected, box, payer, confirmUnknownPayer, name: name.trim() || undefined });
+        await createChat(project.id, { ...options, name: name.trim() || undefined });
       } else {
         const session = await window.electronAPI.agentrun.createSession({
           serverId: server.id, name: name.trim() || `${active.label} on ${server.label}`,
-          harness: active.id, model: selected, box, payer, confirmUnknownPayer,
+          ...options,
         });
         useSessionStore.getState().addSession(session);
         await useSessionStore.getState().setActiveSession(session.id);
@@ -128,6 +135,7 @@ export default function AgentRunChatDialog({ machine, project }: AgentRunChatTar
               </select>
             </label>
           )}
+          <AgentRunChatTools server={server} harness={active.id} inProject={!!project} tools={tools} onChange={setTools} />
           <div aria-live="polite" className="col-span-2 border-t border-line pt-3 space-y-1.5">
             <div className="break-words">{server?.url}
               {(project || !boxes.length) && <> · {box === 'runner' ? 'Runner (no shell)' : `${box} sandbox`}</>}

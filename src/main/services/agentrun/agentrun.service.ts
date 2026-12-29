@@ -1,4 +1,4 @@
-import { app, powerMonitor, type IpcMain, type WebContents } from 'electron';
+import { app, BrowserWindow, powerMonitor, type IpcMain, type WebContents } from 'electron';
 import path from 'node:path';
 import type { AgentRunSessionConfig, AgentRunSnapshot, Session } from '../../../shared/types';
 import { IPC_CHANNELS } from '../../../shared/constants/channels';
@@ -9,6 +9,8 @@ import { getSessionStoreName } from '../../store-names';
 import { agentRunServersService } from './agentrun-servers.service';
 import { agentRunProjectAgents } from './agentrun-project-agent';
 import { RunSession, type ChatInput } from './run-session';
+import { bindTools, revokeTools, type ToolHost } from './client-tools';
+import { askToolApproval } from './tool-approval';
 import { RunStorage } from './run-storage';
 import { noteSessionActivity } from '../session-activity.service';
 import { timelineMessages } from './agentrun-timeline';
@@ -23,14 +25,21 @@ function storageFor(id: string): RunStorage {
 class AgentRunService {
   private chats = new Map<string, RunSession>();
   private windows = new Map<WebContents, Set<string>>();
+  private selected = new Map<WebContents, string>();
+  private boundWindows = new Map<string, WebContents>();
   private suspended = false;
   private historyOpens = new Set<string>();
 
   register(ipc: IpcMain): void {
-    ipc.handle(IPC_CHANNELS.AGENTRUN_WATCH_CHATS, ({ sender }, ids: string[]) => {
+    agentRunServersService.beforeDisconnect = id => this.disconnect(id);
+    ipc.handle(IPC_CHANNELS.AGENTRUN_WATCH_CHATS, ({ sender }, ids: string[], active?: string) => {
+      if (active && ids.includes(active)) this.selected.set(sender, active);
+      else this.selected.delete(sender);
       if (!this.windows.has(sender)) {
         sender.once('destroyed', () => {
+          this.selected.delete(sender);
           this.windows.delete(sender);
+          for (const [id, owner] of this.boundWindows) if (owner === sender) this.boundWindows.delete(id);
           this.prune();
         });
       }
@@ -55,6 +64,80 @@ class AgentRunService {
       for (const id of this.watchedIds()) this.watch(id);
     });
     app.on('will-quit', suspend);
+  }
+
+  bindNewTools(session: Session, sender?: WebContents) {
+    const config = session.agentrunConfig;
+    if (!config || !sender || sender.isDestroyed() || BrowserWindow.fromWebContents(sender)?.webContents !== sender) {
+      throw new Error('Open New Chat in a Build window to grant tools.');
+    }
+    storageFor(session.id).saveTools(bindTools(session.id, session.projectId, config, agentRunServersService.client(config.serverId)));
+    this.boundWindows.set(session.id, sender);
+  }
+
+  private session(id: string) {
+    return (sessions.get(`sessions.${id}`) ?? sessions.get(`discoveredSessions.${id}`)) as Session | undefined;
+  }
+
+  taskStatus(id: string) { return this.chats.get(id)?.taskStatus; }
+
+  private toolHost(id: string, run: string, config: AgentRunSessionConfig, currentCredential: () => boolean): ToolHost {
+    const project = this.session(id)?.projectId;
+    const scope = () => {
+      const chat = this.session(id);
+      const live = chat?.agentrunConfig;
+      return !!live && chat?.id === id && chat.projectId === project && currentCredential()
+        && live.runId === run && live.serverId === config.serverId && live.serverUrl === config.serverUrl
+        && live.agentId === config.agentId && live.harness === config.harness
+        && JSON.stringify(live.clientTools) === JSON.stringify(config.clientTools);
+    };
+    let parent: BrowserWindow | undefined;
+    const active = () => scope() && parent && !parent.isDestroyed() && parent.isVisible()
+      && this.selected.get(parent.webContents) === id && this.boundWindows.get(id) === parent.webContents;
+    return {
+      current: scope,
+      prepare: (tool, signal) => {
+        parent = BrowserWindow.getFocusedWindow() ?? undefined;
+        if (!parent || this.selected.get(parent.webContents) !== id) return;
+        // On restart only the selected, focused Build window may take ownership.
+        if (!this.boundWindows.has(id)) this.boundWindows.set(id, parent.webContents);
+        if (!active()) return;
+        const chat = this.session(id);
+        if (!chat) return;
+        // Load Electron's preview and workspace services only for an opted-in call.
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { prepareTool } = require('./tool-readers') as typeof import('./tool-readers');
+        const reader = prepareTool(chat, tool, parent.webContents, signal, task => this.taskStatus(task));
+        if (!reader) return;
+        return {
+          get scope() { return 'scope' in reader ? reader.scope : undefined; },
+          valid: () => !!active() && reader.valid(),
+          read: () => reader.read(),
+          cleanup: () => reader.cleanup(),
+        };
+      },
+      approve: async (tool, deadline, signal, result) => {
+        const chat = this.session(id);
+        if (!chat || !parent || !active()) return false;
+        return askToolApproval(parent, { tool, deadline, result, server: config.serverUrl, chat: chat.name }, signal);
+      },
+    };
+  }
+
+  private async disconnect(server: string) {
+    // Include closed chats. Invalidate locally before the first network await.
+    const client = agentRunServersService.client(server);
+    const ids = new Set<string>();
+    for (const collection of ['sessions', 'discoveredSessions']) {
+      const saved = sessions.get(collection, {}) as Record<string, Session>;
+      for (const row of Object.values(saved)) if (row?.agentrunConfig?.serverId === server) ids.add(row.id);
+    }
+    await Promise.allSettled([...ids].map(async id => {
+      this.chats.get(id)?.close();
+      this.chats.delete(id);
+      this.boundWindows.delete(id);
+      if (this.config(id)?.clientTools) await revokeTools(client, storageFor(id));
+    }));
   }
 
   private watchedIds(): Set<string> {
@@ -104,8 +187,11 @@ class AgentRunService {
     active?.close();
     this.chats.delete(id);
     const client = agentRunServersService.client(config.serverId);
+    const currentCredential = () => agentRunServersService.credential(config.serverId) === credential;
     const chat = new RunSession(id, config, client, storageFor(id), {
-      currentCredential: () => agentRunServersService.credential(config.serverId) === credential,
+      currentCredential,
+      project: () => this.session(id)?.projectId,
+      toolHost: run => this.toolHost(id, run, config, currentCredential),
       beforeCreate: async () => { await agentRunProjectAgents.confirmRoute(config); },
       signedOut: () => {
         if (agentRunServersService.credential(config.serverId) === credential) agentRunServersService.markSignedOut(config.serverId);
@@ -184,11 +270,17 @@ class AgentRunService {
     }
   }
 
-  remove(id: string): void {
+  async remove(id: string): Promise<void> {
+    this.boundWindows.delete(id);
     this.historyOpens.delete(id);
     this.chats.get(id)?.close();
     this.chats.delete(id);
-    storageFor(id).remove();
+    const storage = storageFor(id);
+    const record = storage.readTools();
+    const server = record?.binding.server;
+    const revoke = server && agentRunServersService.get(server) ? revokeTools(agentRunServersService.client(server), storage) : undefined;
+    storage.remove();
+    await revoke;
   }
 }
 

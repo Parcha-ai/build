@@ -98,14 +98,14 @@ export class BrowserService {
     });
 
     // Listen for webview registration from renderer
-    ipcMain.on('browser:register-webview', (_event, data: { sessionId: string; webContentsId: number; partitionName?: string }) => {
+    ipcMain.on('browser:register-webview', (event, data: { sessionId: string; webContentsId: number; partitionName?: string }) => {
       console.log('[Browser Service] === WEBVIEW REGISTRATION ===');
       console.log('[Browser Service] Session ID:', data.sessionId);
       console.log('[Browser Service] webContentsId:', data.webContentsId);
 
       // Verify the webContents exists
       const wc = webContents.fromId(data.webContentsId);
-      if (wc) {
+      if (wc && wc.getType() === 'webview' && wc.hostWebContents === event.sender) {
         console.log('[Browser Service] webContents verified - URL:', wc.getURL?.() || 'unknown');
 
         const hadSessionBrowser = this.hasSessionWebContents(data.sessionId);

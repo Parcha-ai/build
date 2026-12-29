@@ -30,17 +30,19 @@ export function registerAgentRunHandlers(ipcMain: IpcMain): void {
   ipcMain.handle(IPC_CHANNELS.AGENTRUN_SIGN_OUT, (_event, serverId: string) => agentRunServersService.signOut(serverId));
 
   ipcMain.handle(IPC_CHANNELS.AGENTRUN_BILLING_CONFIRMED, (_event, input: AgentRunCreateSessionInput) => agentRunProjectAgents.billingConfirmed(input));
-  ipcMain.handle(IPC_CHANNELS.AGENTRUN_CREATE_SESSION, (_event, input: AgentRunCreateSessionInput) => createAgentRunSession(input));
+  ipcMain.handle(IPC_CHANNELS.AGENTRUN_CREATE_SESSION, (_event, input: AgentRunCreateSessionInput) => createAgentRunSession(input, undefined, _event.sender));
 }
 
-export async function createAgentRunSession(input: AgentRunCreateSessionInput, project?: Project): Promise<Session> {
+export async function createAgentRunSession(input: AgentRunCreateSessionInput, project?: Project, sender?: Electron.WebContents): Promise<Session> {
   const machineId = agentRunMachineId(input.serverId);
   if (project && (machineId !== project.machineId || !normalizeGitHubRepo(project.repo ?? ''))) {
     throw new Error('This project is not a GitHub repository on the selected AgentRun machine.');
   }
+  if (input.clientTools?.includes('captain_status') && !project) throw new Error('Captain status requires a project.');
   const agentrunConfig = await agentRunProjectAgents.config({ ...input, repo: project?.repo ?? input.repo });
   const label = agentRunServersService.get(input.serverId)?.label ?? agentrunConfig.serverUrl;
   const session = newChat(agentrunConfig, input.name.trim() || `${input.harness} on ${label}`, project?.name ?? label, project?.id);
+  if (agentrunConfig.clientTools) agentRunService.bindNewTools(session, sender);
   sessionStore.set(`sessions.${session.id}`, session);
   sessionStore.set(`sdkSessionMappings.${session.id}`, 'new');
   return session;
