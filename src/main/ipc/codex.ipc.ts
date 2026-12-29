@@ -7,7 +7,8 @@ import { codexService } from '../services/codex.service';
 import { getMainWindow } from '../index';
 import { secureKeysService } from '../services/secure-keys.service';
 import { sshService } from '../services/ssh.service';
-import type { SSHConfig } from '../../shared/types';
+import type { Session, SSHConfig } from '../../shared/types';
+import { sessionBackend } from '../../shared/utils/session-backend';
 import { getSessionStoreName } from '../store-names';
 import { CachedStore } from '../cached-store';
 
@@ -76,17 +77,6 @@ export function registerCodexHandlers(ipcMain: IpcMain): void {
 
       console.log('[Codex IPC] Starting Codex run for session:', sessionId);
 
-      // Determine working directory from session
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const sessionsStore = new CachedStore({ name: getSessionStoreName() }) as any;
-      const sessionData =
-        sessionsStore.get(`sessions.${sessionId}`) as { worktreePath?: string; repoPath?: string; sshConfig?: SSHConfig } | undefined
-        || sessionsStore.get(`discoveredSessions.${sessionId}`) as { worktreePath?: string; repoPath?: string; sshConfig?: SSHConfig } | undefined;
-      const workingDir = sessionData?.sshConfig?.remoteWorkdir || sessionData?.worktreePath || sessionData?.repoPath || process.cwd();
-      const { modifiedText } = secureKeysService.interceptAndReplaceKeys(sessionId, prompt);
-      const secureEnvContext = await prepareSecureEnvContext(sessionId, sessionData?.sshConfig);
-      const fullPrompt = secureEnvContext ? `${secureEnvContext}\n\n${modifiedText}` : modifiedText;
-
       const batcher = new CodexChunkBatcher(
         sessionId,
         (content) => mainWindow.webContents.send(IPC_CHANNELS.CODEX_STREAM_CHUNK, { sessionId, content }),
@@ -94,7 +84,19 @@ export function registerCodexHandlers(ipcMain: IpcMain): void {
       );
 
       try {
-        for await (const event of codexService.streamDirect(sessionId, fullPrompt, workingDir, sessionData?.sshConfig)) {
+        const store = new CachedStore({ name: getSessionStoreName() });
+        const session = (store.get(`sessions.${sessionId}`) ?? store.get(`discoveredSessions.${sessionId}`)) as Session | undefined;
+        if (!session || session.id !== sessionId) throw new Error('Chat not found.');
+        if (sessionBackend(session) === 'agentrun') {
+          throw new Error('Direct Codex runs are not available for AgentRun chats.');
+        }
+        const workingDir = session.sshConfig?.remoteWorkdir || session.worktreePath || session.repoPath;
+        if (!workingDir?.trim()) throw new Error('No working directory is configured for this machine.');
+
+        const { modifiedText } = secureKeysService.interceptAndReplaceKeys(sessionId, prompt);
+        const secureEnvContext = await prepareSecureEnvContext(sessionId, session.sshConfig);
+        const fullPrompt = secureEnvContext ? `${secureEnvContext}\n\n${modifiedText}` : modifiedText;
+        for await (const event of codexService.streamDirect(sessionId, fullPrompt, workingDir, session.sshConfig)) {
           switch (event.type) {
             case 'text_start':
               // Nothing to send yet, just marks the start
