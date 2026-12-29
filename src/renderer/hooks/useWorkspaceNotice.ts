@@ -21,7 +21,7 @@ export function useWorkspaceNotice(feature: WorkspaceFeature | 'extensions', ope
   try {
     sandbox = !!target && sessionBackend(target) === 'agentrun';
   } catch { /* The shared guard reports malformed records below. */ }
-  const supported = sandbox && (feature === 'terminal' || feature === 'files');
+  const supported = sandbox && (feature === 'terminal' || feature === 'files' || feature === 'git');
   const status = useSandboxNotice(open && supported && targetId === activeId && targetId ? targetId : undefined);
   if (!target) return 'Select a chat to use its workspace.';
   if (target.id !== activeId) return 'Open this chat from the sidebar to use its workspace.';

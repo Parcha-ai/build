@@ -1,14 +1,15 @@
 // node --test -r ts-node/register/transpile-only test/workspace-host.ts
 import assert from 'node:assert/strict';
-import { after, beforeEach, test } from 'node:test';
-import { createServer } from 'node:http';
+import { after, beforeEach, test, type TestContext } from 'node:test';
+import { createServer, type Server } from 'node:http';
 import { AgentRunClient } from '../src/main/services/agentrun/agentrun-client';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Module from 'node:module';
-import type { Session } from '../src/shared/types';
+import type { Branch, Commit, GitStatus, Session } from '../src/shared/types';
 import { IPC_CHANNELS as C } from '../src/shared/constants/channels';
 import { chatMediaSrc } from '../src/shared/utils/chat-media';
 
@@ -216,6 +217,14 @@ test('AgentRun host refuses access before the first run even without an IPC chec
   assert.deepEqual(calls, []);
 });
 
+async function connectFakeComputer(t: TestContext, http: Server) {
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  t.after(() => { http.close(); http.closeAllConnections(); });
+  const address = http.address();
+  assert.ok(address && typeof address === 'object');
+  api = new AgentRunClient('http://127.0.0.1:' + address.port);
+}
+
 test('live sandbox IPC uses only the run even if the session has a stale desktop path', async t => {
   const { terminal } = await ready;
   const methods: string[] = [];
@@ -272,11 +281,7 @@ test('live sandbox IPC uses only the run even if the session has a stale desktop
       default: assert.fail('Unexpected sandbox call ' + method);
     }
   });
-  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
-  t.after(() => { http.close(); http.closeAllConnections(); });
-  const address = http.address();
-  assert.ok(address && typeof address === 'object');
-  api = new AgentRunClient('http://127.0.0.1:' + address.port);
+  await connectFakeComputer(t, http);
   const id = sandbox.id;
   await assert.rejects(terminal.createTerminal(id), /not started/);
   await assert.rejects(invoke(C.FS_LIST_FILES, id), /not started/);
@@ -300,4 +305,129 @@ test('live sandbox IPC uses only the run even if the session has a stale desktop
   terminal.closeTerminal(tab);
   await close;
   assert.deepEqual(calls, []);
+});
+
+test('Git IPC runs only in the sandbox checkout and never wakes a parked run', async t => {
+  await ready;
+  const checkout = mkdtempSync(join(tmpdir(), 'sandbox-checkout-'));
+  t.after(() => rmSync(checkout, { recursive: true, force: true }));
+  // Only the fake computer is allowed to execute Git. Build's process and
+  // GitService calls remain intercepted by the same traps as the other tests.
+  const git = (args: string[]) => spawnSync('git', args, {
+    cwd: checkout, encoding: 'buffer',
+    env: { PATH: process.env.PATH, HOME: checkout, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+  });
+  assert.equal(git(['init', '-q', '-b', 'main']).status, 0);
+  assert.equal(git(['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'base']).status, 0);
+  const path = ':(glob)*\n--odd\t$(false)';
+  writeFileSync(join(checkout, path), 'new file\n');
+  writeFileSync(join(checkout, 'other'), 'keep unstaged');
+  let asleep = true;
+  const commands: string[][] = [];
+  const http = createServer(async (req, res) => {
+    assert.equal(req.headers['agentrun-wake'], undefined);
+    if (req.url === '/v2/runs/fixture') {
+      return res.end(JSON.stringify({ run_id: 'fixture', idle_paused: true }));
+    }
+    assert.equal(req.url, '/v2/runs/fixture/computer/call');
+    let data = '';
+    for await (const chunk of req) data += chunk;
+    const { method, params } = JSON.parse(data);
+    const ok = (value: unknown) => res.end(JSON.stringify({ ok: true, value }));
+    if (asleep) {
+      assert.equal(method, 'hello');
+      res.writeHead(409);
+      return res.end(JSON.stringify({ error: { code: 'computer_not_live', message: 'parked' } }));
+    }
+    if (method === 'hello') return ok({ protocol: '0.2', os: 'linux', groups: ['exec', 'files'] });
+    if (method === 'files.stat') {
+      assert.equal(params.path, '/workspace/repo');
+      assert.equal(params.follow, false);
+      return ok({ type: 'dir' });
+    }
+    assert.equal(method, 'exec.run');
+    assert.equal(params.cwd, '/workspace/repo');
+    assert.equal(params.argv[0], 'git');
+    assert.ok(params.argv.includes('--git-dir=.git'));
+    commands.push(params.argv);
+    const result = git(params.argv.slice(1));
+    return ok({
+      stdout: result.stdout.toString('base64'), stderr: result.stderr.toString('base64'),
+      exitCode: result.status, signal: result.signal, truncated: false, timedOut: false,
+    });
+  });
+  await connectFakeComputer(t, http);
+  const id = sandbox.id;
+  for (const key of [C.GIT_STATUS, C.GIT_LOG, C.GIT_BRANCHES, C.GIT_DIFF, C.GIT_IDENTITY]) {
+    await assert.rejects(invoke(key, id), /asleep/);
+  }
+  assert.deepEqual(commands, []);
+  asleep = false;
+  const status = () => invoke(C.GIT_STATUS, id) as Promise<GitStatus>;
+  const initial = await status();
+  assert.equal(initial.current, 'main');
+  const file = initial.files.find(f => f.path === path);
+  assert.ok(file?.untracked);
+  assert.match(String(await invoke(C.GIT_DIFF, id, undefined, file)), /\+new file/);
+  await invoke(C.GIT_CREATE_BRANCH, id, 'work/topic');
+  assert.equal((await status()).current, 'work/topic');
+  await invoke(C.GIT_STAGE, id, [path]);
+  assert.deepEqual((await status()).files.filter(f => f.staged).map(f => f.path), [path]);
+  await invoke(C.GIT_UNSTAGE, id, [path]);
+  assert.ok((await status()).files.every(f => !f.staged));
+  await invoke(C.GIT_STAGE, id, [path]);
+  assert.equal(await invoke(C.GIT_IDENTITY, id), null);
+  await assert.rejects(invoke(C.GIT_COMMIT, id, 'no identity'), /identity|email/i);
+  const identity = { name: 'Test Author', email: 'author@example.invalid' };
+  const hash = await invoke(C.GIT_COMMIT, id, "it's a $(false) test", identity);
+  assert.equal(await invoke(C.GIT_IDENTITY, id), null);
+  const [commit] = await invoke(C.GIT_LOG, id, 1) as Commit[];
+  assert.equal(commit.hash, hash);
+  assert.equal(commit.author, identity.name);
+  assert.equal(commit.authorEmail, identity.email);
+  assert.equal(commit.message, "it's a $(false) test");
+  assert.match(String(await invoke(C.GIT_DIFF, id, hash)), /\+new file/);
+  assert.deepEqual((await status()).files.map(f => f.path), ['other']);
+  await invoke(C.GIT_CHECKOUT, id, 'main');
+  assert.equal(git(['remote', 'add', 'origin', '.']).status, 0);
+  assert.equal(git(['update-ref', 'refs/remotes/origin/topic', 'HEAD']).status, 0);
+  await invoke(C.GIT_CHECKOUT, id, 'topic', 'origin');
+  assert.equal((await status()).tracking, 'origin/topic');
+  await invoke(C.GIT_CHECKOUT, id, 'main');
+  assert.ok((await invoke(C.GIT_BRANCHES, id) as Branch[]).some(b => b.name === 'main' && b.current));
+  const count = commands.length;
+  for (const key of [C.GIT_PUSH, C.GIT_PULL, C.GIT_CLONE]) {
+    await assert.rejects(invoke(key, id), /AgentRun/);
+  }
+  await invoke(C.GIT_WATCH_BRANCH, id);
+  await invoke(C.GIT_UNWATCH_BRANCH, id);
+  await invoke(C.GIT_REMOTE_BRANCH, id);
+  assert.deepEqual(await invoke(C.GIT_PULL_REQUEST_STATUS, id), { available: false, status: null });
+  const board = await invoke(C.GIT_PULL_REQUEST_BOARD, [id]) as Record<string, { available: boolean }>;
+  assert.equal(board[id].available, false);
+  assert.equal(commands.length, count);
+  assert.deepEqual(calls, []);
+});
+
+test('Git capabilities and mutations stay scoped to the selected host', async () => {
+  await ready;
+  const { gitCapabilities } = await import('../src/shared/utils/session-backend');
+  assert.equal(gitCapabilities(sandbox as Session).stage, true);
+  assert.equal(gitCapabilities(sandbox as Session).sync, false);
+  assert.equal(gitCapabilities(local as Session).sync, true);
+  assert.ok(Object.values(gitCapabilities(session('ssh') as Session)).every(v => !v));
+  assert.ok(Object.values(gitCapabilities(session('mixed') as Session)).every(v => !v));
+  for (const id of ['ssh', 'local', 'remote', 'mixed', 'missing']) {
+    for (const key of [C.GIT_STAGE, C.GIT_UNSTAGE, C.GIT_CREATE_BRANCH, C.GIT_IDENTITY]) {
+      await assert.rejects(invoke(key, id, ['file']));
+    }
+  }
+  for (const key of [C.GIT_LOG, C.GIT_BRANCHES, C.GIT_DIFF, C.GIT_WATCH_BRANCH, C.GIT_UNWATCH_BRANCH]) {
+    await invoke(key, 'ssh');
+  }
+  assert.deepEqual(calls, ['ssh.branch']);
+  for (const key of [C.GIT_LOG, C.GIT_BRANCHES, C.GIT_DIFF, C.GIT_COMMIT, C.GIT_CHECKOUT, C.GIT_PULL, C.GIT_PUSH]) {
+    await invoke(key, 'local', 'arg');
+  }
+  assert.deepEqual(calls.slice(1), ['git.getLog', 'git.getBranches', 'git.getDiff', 'git.commit', 'git.checkout', 'git.pull', 'git.push']);
 });

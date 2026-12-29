@@ -578,7 +578,24 @@ export interface Branch {
   commit: string;
 }
 
+export interface GitIdentity {
+  name: string;
+  email: string;
+}
+
+export interface GitStatus {
+  current: string | null;
+  tracking: string | null;
+  files: FileChange[];
+  ahead: number;
+  behind: number;
+}
+
 export interface FileChange {
+  staged?: boolean;
+  unstaged?: boolean;
+  untracked?: boolean;
+  originalPath?: string;
   path: string;
   status: 'added' | 'modified' | 'deleted' | 'renamed';
   additions: number;

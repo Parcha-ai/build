@@ -1,10 +1,11 @@
 import { execFile } from 'child_process';
 import type { SandboxState } from '../../../shared/types/agentrun';
 import { computerFor } from '../agentrun/computer-client';
+import { ComputerGit } from '../agentrun/computer-git';
 import { ComputerFiles } from '../agentrun/computer-files';
 import { spawnComputerTerminal } from '../agentrun/computer-terminal';
 import type { Session, SSHConfig } from '../../../shared/types';
-import { sessionBackend, agentRunUnavailableMessage, type SessionBackend } from '../../../shared/utils/session-backend';
+import { sessionBackend, type SessionBackend } from '../../../shared/utils/session-backend';
 import { sshService } from '../ssh.service';
 import { listFilesRecursive, readLocalFile, writeLocalFile, type FileEntry } from './local-files';
 import { spawnLocalTerminal, spawnSshTerminal } from './terminal-process';
@@ -28,7 +29,10 @@ interface HostFiles {
 }
 
 // SSH has branch and PR lookups but no adapter for local GitService mutations.
-type GitTarget = { kind: 'local' } | { kind: 'ssh'; config: SSHConfig };
+type GitTarget =
+  | { kind: 'local' }
+  | { kind: 'ssh'; config: SSHConfig }
+  | { kind: 'agentrun'; git: ComputerGit };
 
 export interface WorkspaceHost {
   readonly kind: SessionBackend;
@@ -97,7 +101,7 @@ class AgentRunHost implements WorkspaceHost {
   readonly kind = 'agentrun';
   readonly capabilities: ReadonlySet<Capability>;
   constructor(private readonly session: Session) {
-    this.capabilities = new Set<Capability>(session.agentrunConfig?.runId ? ['exec', 'pty', 'files.read', 'files.write'] : []);
+    this.capabilities = new Set<Capability>(session.agentrunConfig?.runId ? ['exec', 'pty', 'files.read', 'files.write', 'git'] : []);
   }
   private get client() {
     const config = this.session.agentrunConfig;
@@ -128,9 +132,11 @@ class AgentRunHost implements WorkspaceHost {
     read: async path => new ComputerFiles(this.client).read(path),
     write: async (path, content) => new ComputerFiles(this.client).write(path, content),
   };
-  git(): never { throw new Error(agentRunUnavailableMessage(this.session, 'git')); }
+  git(): GitTarget {
+    this.require('git');
+    return { kind: 'agentrun', git: new ComputerGit(this.client) };
+  }
   require(capability: Capability): void {
-    if (capability === 'git') this.git();
     if (capability === 'ports') throw new Error('AgentRun ports are unavailable.');
     if (!this.capabilities.has(capability)) throw new Error('Send a message to start this run.');
   }

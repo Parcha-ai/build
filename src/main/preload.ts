@@ -5,6 +5,9 @@ import type {
   GitHubRepo,
   GitHubUser,
   Commit,
+  FileChange,
+  GitIdentity,
+  GitStatus,
   Branch,
   ChatMessage,
   AppSettings,
@@ -269,18 +272,26 @@ const electronAPI = {
 
   // Git
   git: {
-    getStatus: (sessionId: string) =>
+    getStatus: (sessionId: string): Promise<GitStatus> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_STATUS, sessionId),
     getLog: (sessionId: string, limit?: number): Promise<Commit[]> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_LOG, sessionId, limit),
     getBranches: (sessionId: string): Promise<Branch[]> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_BRANCHES, sessionId),
-    checkout: (sessionId: string, branch: string): Promise<void> =>
-      ipcRenderer.invoke(IPC_CHANNELS.GIT_CHECKOUT, sessionId, branch),
-    getDiff: (sessionId: string, commitHash?: string): Promise<string> =>
-      ipcRenderer.invoke(IPC_CHANNELS.GIT_DIFF, sessionId, commitHash),
-    commit: (sessionId: string, message: string): Promise<string> =>
-      ipcRenderer.invoke(IPC_CHANNELS.GIT_COMMIT, sessionId, message),
+    checkout: (sessionId: string, branch: string, remote?: string): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_CHECKOUT, sessionId, branch, remote),
+    createBranch: (sessionId: string, branch: string): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_CREATE_BRANCH, sessionId, branch),
+    stage: (sessionId: string, paths: string[]): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_STAGE, sessionId, paths),
+    unstage: (sessionId: string, paths: string[]): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_UNSTAGE, sessionId, paths),
+    getIdentity: (sessionId: string): Promise<GitIdentity | null> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_IDENTITY, sessionId),
+    getDiff: (sessionId: string, commitHash?: string, file?: FileChange): Promise<string> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_DIFF, sessionId, commitHash, file),
+    commit: (sessionId: string, message: string, identity?: GitIdentity): Promise<string> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_COMMIT, sessionId, message, identity),
     push: (sessionId: string): Promise<void> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_PUSH, sessionId),
     pull: (sessionId: string): Promise<void> =>
