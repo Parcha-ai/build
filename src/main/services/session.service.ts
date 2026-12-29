@@ -480,7 +480,8 @@ Only return the title, nothing else.`
     let pruned = 0;
     for (const [sid, s] of Object.entries(sessions)) {
       if (!s || typeof s !== 'object') continue;
-      if (s.isStarred || s.remoteProfileId || s.nativeProjectPinned || s.projectNameManuallySet || s.projectStarredOverride !== undefined) continue;
+      // A run cannot be rediscovered from a local transcript.
+      if (s.agentrunConfig || s.isStarred || s.remoteProfileId || s.nativeProjectPinned || s.projectNameManuallySet || s.projectStarredOverride !== undefined) continue;
       const updated = (s as any).updatedAt;
       const ts = updated ? new Date(updated).getTime() : 0;
       if (ts < cutoff) {
@@ -564,6 +565,7 @@ Only return the title, nothing else.`
       let changed = false;
       const locations = new Map<string, Promise<{ name?: string; pinned?: boolean; projectPath?: string } | undefined>>();
       await Promise.all(candidates.map(async session => {
+        if (session.agentrunConfig) return;
         const cwd = session.sshConfig?.remoteWorkdir || session.worktreePath || session.repoPath;
         if (!cwd) return;
         const location = session.sshConfig ? { host: session.sshConfig.host, username: session.sshConfig.username, port: session.sshConfig.port, cwd } : { host: 'local', cwd };
@@ -792,8 +794,8 @@ Only return the title, nothing else.`
       return discoveredId;
     }
 
-    if (discoveredSession.sshConfig) return discoveredId;
-    sessionMap = new Map([...sessionMap].filter(([, value]) => !value.sshConfig));
+    if (discoveredSession.sshConfig || discoveredSession.agentrunConfig) return discoveredId;
+    sessionMap = new Map([...sessionMap].filter(([, value]) => !value.sshConfig && !value.agentrunConfig));
     const discoveredIds = new Set<string>();
     const add = (id: unknown): void => {
       if (typeof id === 'string' && id.trim()) {
@@ -867,7 +869,7 @@ Only return the title, nothing else.`
     // Filter out stub objects that only have sdkSessionId (from old code paths)
     // Apply sessionNames overrides (AI-generated display names) — same as discoverClaudeSessions does
     return Object.values(sessions)
-      .filter(s => s.name && s.repoPath)
+      .filter(s => s.name && (s.repoPath || s.agentrunConfig))
       .map(s => {
         // Capture the saved Build label before applying chat-title overlays.
         const projectName = preservedProjectName(s);
@@ -1093,6 +1095,8 @@ Only return the title, nothing else.`
       throw new Error(`Session ${sessionId} not found`);
     }
 
+    if (originalSession.agentrunConfig) throw new Error('AgentRun does not support local transcript forks.');
+
     // Find the transcript file for this session
     const claudeProjectsDir = getClaudeProjectsDir();
 
@@ -1260,6 +1264,8 @@ Only return the title, nothing else.`
     if (!parentSession) {
       throw new Error(`Parent session ${parentSessionId} not found`);
     }
+
+    if (parentSession.agentrunConfig) throw new Error('AgentRun does not support local transcript forks.');
 
     // Resolve the SDK session ID for the parent — this is what the SDK knows
     // the session as (may differ from our internal parentSessionId).

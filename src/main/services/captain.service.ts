@@ -334,7 +334,7 @@ class CaptainService {
       .filter((entry) => opts.includeInactive || isCaptainSessionActive(entry, now))
       .sort((a, b) => new Date(b.session.updatedAt).getTime() - new Date(a.session.updatedAt).getTime());
     const prs = new Map<string, BoardPullRequestResult | undefined>();
-    if (opts.withPr !== false) {
+    if (project.path && opts.withPr !== false) {
       const targets = tracked.slice(0, PR_LOOKUP_LIMIT);
       await Promise.all(targets.map(async (entry) => prs.set(entry.id, await this.lookupPr(entry.id))));
     }
@@ -376,7 +376,7 @@ class CaptainService {
   systemPromptFor(session: Session, hasTools: boolean, shellToolsUrl?: string): string | null {
     if (!isCaptainSession(session) || !session.projectId) return null;
     const project = workspaceRegistry.getProject(session.projectId);
-    if (!project) return null;
+    if (!project?.path) return null;
     const machine = workspaceRegistry.getMachine(project.machineId);
     const ctx: CaptainContext = { captain: session, project, scope: captainScopeOf(session) };
     return buildCaptainSystemPrompt({
@@ -453,6 +453,7 @@ class CaptainService {
     const session = this.getSession(sessionId);
     if (!session) throw new Error('Unknown chat');
     const project = (session.projectId && workspaceRegistry.getProject(session.projectId)) || this.projectOfSession(sessionId);
+    if (session.agentrunConfig || project?.repo) throw new Error('AgentRun chats cannot be promoted to Captain.');
     const result = captainConversion(session, project, project ? captainModelFor(project, defaultCaptainModel()) : '');
     if (!result.ok) throw new Error(result.reason);
     const next = { ...session, ...result.patch } as Session;

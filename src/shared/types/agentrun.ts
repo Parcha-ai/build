@@ -3,6 +3,14 @@
  * signs in to over HTTP, and the sessions whose runs execute there.
  */
 
+export interface AgentRunPayer {
+  model: string;
+  box: string;
+  kind: 'api' | 'plan';
+  /** Server-supplied display name only, never a credential. */
+  account: string;
+}
+
 export interface AgentRunHarnessInfo {
   id: string;
   label: string;
@@ -11,6 +19,13 @@ export interface AgentRunHarnessInfo {
   steer: boolean;
   defaultModel?: string;
   models: string[];
+  readyModels?: string[];
+  resume?: string;
+  toolGate?: string;
+  effortLevels?: string[];
+  modelEffortLevels?: Record<string, string[]>;
+  /** Optional explicit per-route evidence. A missing entry must block new chats. */
+  payers?: AgentRunPayer[];
 }
 
 export interface AgentRunBoxInfo {
@@ -30,6 +45,7 @@ export interface AgentRunCapabilitiesSummary {
   defaultPlace?: string;
   defaultModel?: string;
   modelsReady?: boolean;
+  defaultBox?: string;
 }
 
 export type AgentRunAuthKind = 'session' | 'apiKey';
@@ -42,6 +58,8 @@ export interface AgentRunServer {
   authKind?: AgentRunAuthKind;
   /** True while Build holds a credential the server last accepted. */
   signedIn: boolean;
+  /** The last live probe. Older server records have no probe state. */
+  connectionState?: 'connected' | 'signed-out' | 'unreachable' | 'refused';
   capabilities?: AgentRunCapabilitiesSummary;
   /** Whether the server has an owner password (accounts on). */
   passwordSet?: boolean;
@@ -55,6 +73,9 @@ export interface AgentRunSessionConfig {
   serverId: string;
   serverUrl: string;
   agentId: string;
+  /** The route confirmed at creation. Legacy chats may have no evidence. */
+  payer?: string;
+  box?: string;
   harness: string;
   model?: string;
   /** The run that holds this chat's conversation; set by the first turn. */
@@ -69,8 +90,10 @@ export interface AgentRunCreateSessionInput {
   name: string;
   harness: string;
   model?: string;
+  /** The payer shown in the confirmation UI. Main independently checks it again. */
+  payer?: string;
   instructions?: string;
   repo?: string;
-  /** Box id to run in (sandbox place), `runner` for no box; absent takes the server's default place. */
+  /** Box id to run in (sandbox place), `runner` for no box; required on new chats. */
   box?: string;
 }

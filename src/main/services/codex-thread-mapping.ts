@@ -69,7 +69,7 @@ export function placeThread(
   mp: MachineProjects,
   placement: CodexThreadPlacement,
 ): Project | undefined {
-  if (placement.projectless.has(thread.id)) return undefined;
+  if (mp.machine.kind === 'agentrun' || placement.projectless.has(thread.id)) return undefined;
   const assignedKey = placement.projectKeyByThread.get(thread.id);
   if (assignedKey) return mp.byKey.get(assignedKey); // assigned elsewhere (other host) → not ours
   // Unassigned (e.g. threads created by other app-server clients): file by cwd
@@ -81,13 +81,13 @@ export function placeThread(
   if (exact) return exact;
   const repo = codexWorktreeRepoName(cwd);
   if (repo) {
-    const named = mp.projects.filter((p) => basename(p.path) === repo);
+    const named = mp.projects.filter((p) => p.path && basename(p.path) === repo);
     return named.length === 1 ? named[0] : undefined;
   }
   let best: Project | undefined;
   for (const p of mp.projects) {
-    if (p.path === mp.machine.homeDir || p.path === '/') continue;
-    if (cwd.startsWith(`${p.path}/`) && (!best || p.path.length > best.path.length)) best = p;
+    if (!p.path || p.path === mp.machine.homeDir || p.path === '/') continue;
+    if (cwd.startsWith(`${p.path}/`) && (!best?.path || p.path.length > best.path.length)) best = p;
   }
   return best;
 }

@@ -2,27 +2,35 @@
  * Codex-style workspace model: Machines → Projects → Chats.
  * Spec: .notes/codex-sidebar-study.md and the Codex app study (Nov 2026).
  *
- * - A Machine is "This Mac" or a remote host reached over OpenSSH.
+ * - A Machine is "This Mac" or a remote host reached over OpenSSH or AgentRun.
  *   Ids encode their origin, like Codex: 'local', 'ssh-discovered:<alias>'
  *   (from ~/.ssh/config, resolved with `ssh -G`), 'ssh-managed:<uuid>'
- *   (added by hand). NO secrets are stored on a Machine.
- * - A Project is a folder on a machine. Removing a project only removes
+ *   (added by hand), 'agentrun:<serverId>' (self-hosted). NO secrets are stored on a Machine.
+ * - A Project is a folder or an AgentRun GitHub repository. Removing a project only removes
  *   metadata; files and chats are untouched.
  * - A chat (Session) is created inside a project with one click and inherits
  *   the machine + folder.
  */
 
+export type MachineKind = 'local' | 'ssh' | 'agentrun';
 export type MachineSource = 'local' | 'discovered' | 'managed';
 
 export type MachineConnectionState =
   | 'connected'
+  | 'signed-out'
+  | 'unreachable'
+  | 'refused'
   | 'connecting'
   | 'disconnected'
   | 'error'
   | 'unknown';
 
 export interface Machine {
-  id: string;                    // 'local' | 'ssh-discovered:<alias>' | 'ssh-managed:<uuid>'
+  id: string;
+  kind: MachineKind;
+  /** AgentRun only. Sign-in material stays in the server service. */
+  serverId?: string;
+  serverUrl?: string;
   source: MachineSource;
   displayName: string;           // "This Mac", "M"
   /** ~/.ssh/config Host alias. When set, connections use the alias via `ssh -G` resolution. */
@@ -50,10 +58,12 @@ export interface Machine {
   updatedAt: number;
 }
 
-export interface Project {
+export type ProjectLocation = { path: string; repo?: never } | { repo: string; path?: never };
+export type AddProjectInput = { machineId: string; name?: string } & ProjectLocation;
+
+export type Project = ProjectLocation & {
   id: string;                    // uuid
   machineId: string;             // 'local' or a Machine.id
-  path: string;                  // canonical absolute folder path
   name: string;                  // defaults to basename, user-renamable
   pinned?: boolean;
   /** Manual order (lower first); undefined = sort by recency. */
@@ -79,7 +89,7 @@ export interface Project {
   createdAt: number;
   updatedAt: number;
   lastOpenedAt?: number;
-}
+};
 
 export interface MachineStatus {
   machineId: string;
@@ -107,6 +117,9 @@ export interface DiscoveredSshHost {
 }
 
 export interface MachineDraft {
+  /** Omitted by existing SSH forms. */
+  kind?: 'ssh' | 'agentrun';
+  serverUrl?: string;
   displayName: string;
   alias?: string;
   hostname?: string;
@@ -126,6 +139,11 @@ export interface RemoteDirEntry {
 }
 
 export interface CreateChatInProjectOptions {
+  /** Required for an AgentRun project. */
+  harness?: string;
+  /** Confirm the place and the payer shown in AgentRun New Chat. */
+  box?: string;
+  payer?: string;
   projectId: string;
   name?: string;
   model?: string;
@@ -173,7 +191,7 @@ export const WORKSPACE_CHANNELS = {
   MACHINES_SET_PASSPHRASE: 'workspace:machines-set-passphrase', // (id, passphrase, remember: boolean) => void (memory, or safeStorage if remember)
   // Projects
   PROJECTS_PICK_LOCAL: 'workspace:projects-pick-local', // () => Project | null   (native folder dialog, then add)
-  PROJECTS_ADD: 'workspace:projects-add',             // ({ machineId, path, name? }) => Project
+  PROJECTS_ADD: 'workspace:projects-add',             // (AddProjectInput) => Project
   PROJECTS_UPDATE: 'workspace:projects-update',       // (id, patch: { name?, pinned?, order?, runMode?, lastModel? }) => Project
   PROJECTS_REMOVE: 'workspace:projects-remove',       // (id) => void   (hide only)
   PROJECTS_MOVE: 'workspace:projects-move',           // (id, beforeId | null, opts?: { order?: string[]; pinned?: boolean }) => void

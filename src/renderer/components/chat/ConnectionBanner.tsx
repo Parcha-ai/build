@@ -22,19 +22,22 @@ export default function ConnectionBanner({ sessionId }: { sessionId: string | nu
     // Prefer the registry project's machine (chats created in a project carry projectId).
     const project = projectForSession(session, snapshot);
     if (project) return snapshot.machines.find((m) => m.id === project.machineId);
-    const target = session.sshConfig ? session : parent?.sshConfig ? parent : undefined;
+    const target = session.agentrunConfig || session.sshConfig ? session : parent?.agentrunConfig || parent?.sshConfig ? parent : undefined;
     return target ? machineForSession(target, snapshot.machines) : undefined;
   }, [session, parent, snapshot]);
 
   if (!machine || !isRemoteMachine(machine)) return null;
   const state = machineState(snapshot, machine.id);
-  if (state !== 'connecting' && state !== 'error' && state !== 'disconnected') return null;
+  if (state === 'connected' || state === 'unknown') return null;
+  const needsAuth = state === 'signed-out' || state === 'refused';
 
   const statusError = snapshot?.statuses?.[machine.id]?.error || machine.lastError;
   const connecting = state === 'connecting';
   const text = connecting
     ? `Connecting to ${machine.displayName}…`
-    : state === 'error'
+    : state === 'signed-out' ? `Signed out of ${machine.displayName}`
+    : state === 'refused' ? `${machine.displayName} refused access (403)`
+    : state === 'error' || state === 'unreachable'
       ? `Couldn't reach ${machine.displayName}`
       : `Disconnected from ${machine.displayName}`;
 
@@ -60,11 +63,12 @@ export default function ConnectionBanner({ sessionId }: { sessionId: string | nu
         <button
           onClick={() => {
             setError(null);
+            if (needsAuth) { useWorkspaceStore.getState().editConnection(null); return; }
             connectMachine(machine.id).catch((e) => setError(e instanceof Error ? e.message : String(e)));
           }}
           className="h-6 px-2.5 rounded-md text-[12px] text-fg shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)] hover:bg-claude-surface-hover"
         >
-          Reconnect
+          {needsAuth ? 'Open Connections' : 'Reconnect'}
         </button>
       )}
     </div>

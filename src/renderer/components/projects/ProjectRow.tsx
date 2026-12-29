@@ -131,7 +131,7 @@ export default function ProjectRow({
   const defaultCaptainModel = useDefaultCaptainModel();
   const removeProject = useWorkspaceStore((s) => s.removeProject);
   const revealProject = useWorkspaceStore((s) => s.revealProject);
-  const createChatInProject = useWorkspaceStore((s) => s.createChatInProject);
+  const requestChat = useWorkspaceStore((s) => s.requestChat);
   const startCaptain = useWorkspaceStore((s) => s.startCaptain);
   const editConnection = useWorkspaceStore((s) => s.editConnection);
   const unreadMap = useUnreadStore((s) => s.unread);
@@ -157,6 +157,7 @@ export default function ProjectRow({
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const headerRef = useRef<HTMLDivElement>(null);
 
+  const agentRun = !!project.repo || machine?.kind === 'agentrun';
   const remote = isRemoteMachine(machine) || project.machineId !== 'local';
   const machineName = machine?.displayName || (remote ? project.machineId.replace(/^ssh-(discovered|managed):/, '') : 'This Mac');
 
@@ -185,13 +186,13 @@ export default function ProjectRow({
     setCreating(true);
     setError(null);
     try {
-      await createChatInProject(project.id, runMode ? { runMode } : {});
+      await requestChat(project, runMode);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setCreating(false);
     }
-  }, [createChatInProject, creating, project.id]);
+  }, [requestChat, creating, project]);
 
   const newCaptain = useCallback(async () => {
     if (startingCaptain) return;
@@ -297,10 +298,10 @@ export default function ProjectRow({
             </button>
             <button
               type="button"
-              onClick={() => { void openView(); }}
+              onClick={() => { if (agentRun) onToggle(); else void openView(); }}
               onDoubleClick={() => setRenaming(true)}
               className="h-full flex-1 min-w-0 flex items-center gap-2 text-left"
-              title={`Open ${project.name}: Captain + board`}
+              title={agentRun ? project.repo : `Open ${project.name}: Captain + board`}
               data-project-open={project.id}
             >
             <span className={`min-w-0 truncate text-[14px] ${projectViewActive || containsActive ? 'text-fg' : 'text-fg-2'} ${projectViewActive ? 'font-medium' : ''}`}>{project.name}</span>
@@ -328,15 +329,17 @@ export default function ProjectRow({
             >
               <MoreHorizontal size={14} />
             </button>
-            <button
-              onClick={(e) => { e.stopPropagation(); setHoverRect(null); void newCaptain(); }}
-              disabled={project.missing}
-              className="w-6 h-6 flex items-center justify-center rounded-sm hover:bg-[#262626] text-fg-4 hover:text-amber disabled:opacity-40"
-              title={`Start a Captain in ${project.name}: give it a goal and it runs its own agents in worktrees`}
-              data-start-captain={project.id}
-            >
-              {startingCaptain ? <Loader2 size={13} className="animate-spin" /> : <Crown size={13} strokeWidth={1.8} />}
-            </button>
+            {!agentRun && (
+              <button
+                onClick={(e) => { e.stopPropagation(); setHoverRect(null); void newCaptain(); }}
+                disabled={project.missing}
+                className="w-6 h-6 flex items-center justify-center rounded-sm hover:bg-[#262626] text-fg-4 hover:text-amber disabled:opacity-40"
+                title={`Start a Captain in ${project.name}: give it a goal and it runs its own agents in worktrees`}
+                data-start-captain={project.id}
+              >
+                {startingCaptain ? <Loader2 size={13} className="animate-spin" /> : <Crown size={13} strokeWidth={1.8} />}
+              </button>
+            )}
             <button
               onClick={(e) => { e.stopPropagation(); void newChat('local'); }}
               disabled={project.missing}
@@ -364,19 +367,21 @@ export default function ProjectRow({
           >
             {project.pinned ? 'Unpin' : 'Pin'}
           </MenuItem>
-          <MenuItem icon={<Crown size={13} />} onClick={() => { closeMenu(); void openView(); }} disabled={project.missing}>
-            Open project Captain
-          </MenuItem>
-          <MenuItem icon={<Crown size={13} className="text-amber" />} onClick={() => { closeMenu(); void newCaptain(); }} disabled={project.missing}>
-            Start a Captain
-          </MenuItem>
-          <MenuItem
-            icon={<Crown size={13} className="opacity-60" />}
-            hint={formatModelLabel(captainModelFor(project, defaultCaptainModel)) || captainModelFor(project, defaultCaptainModel)}
-            onClick={() => { const anchor = menuAnchor; closeMenu(); setCaptainModelAnchor(anchor); }}
-          >
-            Captain model
-          </MenuItem>
+          {!agentRun && <>
+            <MenuItem icon={<Crown size={13} />} onClick={() => { closeMenu(); void openView(); }} disabled={project.missing}>
+              Open project Captain
+            </MenuItem>
+            <MenuItem icon={<Crown size={13} className="text-amber" />} onClick={() => { closeMenu(); void newCaptain(); }} disabled={project.missing}>
+              Start a Captain
+            </MenuItem>
+            <MenuItem
+              icon={<Crown size={13} className="opacity-60" />}
+              hint={formatModelLabel(captainModelFor(project, defaultCaptainModel)) || captainModelFor(project, defaultCaptainModel)}
+              onClick={() => { const anchor = menuAnchor; closeMenu(); setCaptainModelAnchor(anchor); }}
+            >
+              Captain model
+            </MenuItem>
+          </>}
           <div className="build-composer-menu-divider" />
           <MenuItem icon={<Pencil size={13} />} onClick={() => { closeMenu(); setRenaming(true); }}>Rename</MenuItem>
           {!remote && (
@@ -395,9 +400,9 @@ export default function ProjectRow({
           <MenuItem icon={<SquarePen size={13} />} onClick={() => { closeMenu(); void newChat('local'); }} disabled={project.missing}>
             New chat
           </MenuItem>
-          <MenuItem icon={<GitBranch size={13} />} onClick={() => { closeMenu(); void newChat('worktree'); }} disabled={project.missing}>
+          {!agentRun && <MenuItem icon={<GitBranch size={13} />} onClick={() => { closeMenu(); void newChat('worktree'); }} disabled={project.missing}>
             New chat in worktree
-          </MenuItem>
+          </MenuItem>}
           {remote && (
             <MenuItem icon={<Server size={13} />} onClick={() => { closeMenu(); editConnection(project.machineId); }}>
               Edit connection…
@@ -442,7 +447,7 @@ export default function ProjectRow({
               {connectionLabel(state)}
             </div>
           )}
-          <div className="mt-1.5 font-mono text-[12px] text-fg-5 break-all">{project.path}</div>
+          <div className="mt-1.5 font-mono text-[12px] text-fg-5 break-all">{project.repo ?? project.path}</div>
           {project.missing && <div className="mt-1.5 text-[13px] text-amber">Folder not found</div>}
         </div>,
         document.body,

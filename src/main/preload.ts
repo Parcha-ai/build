@@ -66,6 +66,7 @@ import type { DotState } from '../shared/types/dot';
 import { WORKSPACE_CHANNELS } from '../shared/types/workspace';
 import type {
   WorkspaceSnapshot,
+  AddProjectInput,
   DiscoveredSshHost,
   Machine,
   MachineDraft,
@@ -1492,7 +1493,7 @@ const electronAPI = {
     // Projects
     pickLocalProject: (): Promise<Project | null> =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.PROJECTS_PICK_LOCAL),
-    addProject: (input: { machineId: string; path: string; name?: string }): Promise<Project> =>
+    addProject: (input: AddProjectInput): Promise<Project> =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.PROJECTS_ADD, input),
     updateProject: (
       id: string,

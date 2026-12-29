@@ -24,7 +24,7 @@ export default function SessionTitleMenu({ session, anchor, onClose }: {
   const project = session.projectId
     ? snapshot?.projects.find((p) => p.id === session.projectId)
     : projectForSession(session, snapshot);
-  const blocked = session.parentSessionId
+  const blocked = session.agentrunConfig ? 'Unavailable on AgentRun' : session.parentSessionId
     ? 'Fork tabs can’t'
     : !project ? 'Needs a project' : null;
 

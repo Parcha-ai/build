@@ -1,0 +1,129 @@
+import React, { useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import type { AgentRunServer } from '../../../shared/types';
+import { useSessionStore } from '../../stores/session.store';
+import { focusComposer, type AgentRunChatTarget, useWorkspaceStore } from '../../stores/workspace.store';
+import { agentRunChatOptions } from '../../utils/agentrun-chat-options';
+import { btnGhost, btnPrimary, DialogShell, inputClass } from './workspace-ui';
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
+  .replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+/** Pick a harness and model before binding the chat to the server's agent. */
+export default function AgentRunChatDialog({ machine, project }: AgentRunChatTarget) {
+  const setTarget = useWorkspaceStore((s) => s.setAgentRunChat);
+  const createChat = useWorkspaceStore((s) => s.createChatInProject);
+  const [server, setServer] = useState<AgentRunServer>();
+  const [name, setName] = useState('');
+  const [harness, setHarness] = useState('');
+  const [model, setModel] = useState('');
+  const [requestedBox, setRequestedBox] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!machine.serverId) {
+      setError('This AgentRun connection has no server ID.');
+      setLoading(false);
+      return;
+    }
+    window.electronAPI.agentrun.refreshServer(machine.serverId).then((fresh) => {
+      if (cancelled) return;
+      setServer(fresh);
+    }).catch((e) => { if (!cancelled) setError(message(e)); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [machine.serverId]);
+
+  const { harnesses, active, models, selected, box, payer, controls } = agentRunChatOptions(
+    server?.capabilities, harness, model || project?.lastModel, project ? undefined : requestedBox,
+  );
+  const boxes = server?.capabilities?.boxes.filter((b) => b.available) || [];
+  const problem = server?.lastError || (server && !server.signedIn ? `Sign in to ${machine.displayName} in Connections first.`
+    : server && !active ? 'No harness is available on this server.' : '');
+  const close = () => { if (!creating) setTarget(null); };
+
+  const start = async () => {
+    if (creating || !active || !server || problem || !selected || !payer) return;
+    setCreating(true);
+    setError('');
+    try {
+      if (project) {
+        await createChat(project.id, { harness: active.id, model: selected, box, payer, name: name.trim() || undefined });
+      } else {
+        const session = await window.electronAPI.agentrun.createSession({
+          serverId: server.id, name: name.trim() || `${active.label} on ${server.label}`,
+          harness: active.id, model: selected, box, payer,
+        });
+        useSessionStore.getState().addSession(session);
+        await useSessionStore.getState().setActiveSession(session.id);
+        focusComposer(session.id);
+      }
+      setTarget(null);
+    } catch (err) {
+      setCreating(false);
+      setError(message(err));
+    }
+  };
+
+  return (
+    <DialogShell
+      title="New chat"
+      subtitle={`${machine.displayName} · ${project?.repo || 'AgentRun'}`}
+      onClose={close}
+      footer={<>
+        <button className={btnGhost} disabled={creating} onClick={close}>Cancel</button>
+        {problem || (!server && !loading) ? (
+          <button className={btnPrimary} onClick={() => { close(); useWorkspaceStore.getState().editConnection(null); }}>Open Connections</button>
+        ) : (
+          <button className={btnPrimary} disabled={loading || creating || !active || !selected || !payer} onClick={start}>
+            {creating ? 'Starting…' : 'Start chat'}
+          </button>
+        )}
+      </>}
+    >
+      {loading && <div role="status" className="flex items-center gap-2 text-[13px] text-fg-3"><Loader2 size={13} className="animate-spin" /> Checking server…</div>}
+      {active && (!problem || server?.connectionState === 'signed-out') && (
+        <fieldset className="grid min-w-0 grid-cols-[1fr_2fr] gap-3 text-[12px] text-fg-3" disabled={creating || !!problem}>
+          <label className="col-span-2">Chat name
+            <input autoFocus className={`${inputClass} mt-1`} value={name} onChange={(e) => setName(e.target.value)} placeholder="Optional" />
+          </label>
+          <label className="min-w-0">Harness
+            <select className={`${inputClass} mt-1`} value={active.id} onChange={(e) => { setHarness(e.target.value); setModel(''); setError(''); }}>
+              {harnesses.map((h) => <option key={h.id} value={h.id}>{h.label}</option>)}
+            </select>
+          </label>
+          <label className="min-w-0">Model
+            <select className={`${inputClass} mt-1`} disabled={!models.length} value={selected || ''} onChange={(e) => { setModel(e.target.value); setError(''); }}>
+              {!models.length && <option value="">No ready models</option>}
+              {models.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+          </label>
+          {!project && boxes.length > 0 && (
+            <label className="col-span-2">Runs in
+              <select className={`${inputClass} mt-1`} value={box} onChange={(e) => { setRequestedBox(e.target.value); setError(''); }}>
+                <option value="runner">Runner (no shell)</option>
+                {boxes.map((b) => <option key={b.id} value={b.id}>{b.id} sandbox</option>)}
+              </select>
+            </label>
+          )}
+          <div aria-live="polite" className="col-span-2 border-t border-line pt-3 space-y-1.5">
+            <div className="break-words">{server?.url}
+              {(project || !boxes.length) && <> · {box === 'runner' ? 'Runner (no shell)' : `${box} sandbox`}</>}
+            </div>
+            <div>{controls.join(' · ')}</div>
+            <div className="flex items-baseline gap-2">{payer && 'Payer'}
+              <strong className="font-medium text-fg break-words min-w-0">{payer || 'Unknown payer'}</strong>
+            </div>
+            {!payer && !problem && (
+              <p>{selected ? 'The server must confirm a plan or API account before you can start.' : 'Select a harness with a ready model to start.'}</p>
+            )}
+          </div>
+        </fieldset>
+      )}
+      {(error || problem) && <p role="alert" className="mt-2 text-[12px] text-diff-del-text break-words">{error || problem}</p>}
+    </DialogShell>
+  );
+}

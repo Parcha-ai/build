@@ -9,6 +9,7 @@ import { useTaskStore } from '../../stores/task.store';
 import { getFirstVisibleTabSession, getSidebarChatDisplayName } from '../../utils/session-display';
 import type { Session } from '../../../shared/types';
 import type { Machine, Project, WorkspaceSnapshot } from '../../../shared/types/workspace';
+import { normalizeGitHubRepo } from '../../../shared/utils/agentrun-project';
 import { groupSessionsByProject } from '../../utils/project-grouping';
 import { sidebarActivityMs } from '../../../shared/utils/session-project-map';
 import {
@@ -65,14 +66,19 @@ function legacySnapshot(sessions: Session[]): WorkspaceSnapshot {
   const machines = new Map<string, Machine>();
   const projects: Project[] = [];
   for (const g of groups) {
+    const config = g.sessions[0]?.agentrunConfig;
     if (!machines.has(g.machineId)) {
       machines.set(g.machineId, {
+        kind: g.kind, serverId: config?.serverId, serverUrl: config?.serverUrl,
         id: g.machineId, source: g.machineId === 'local' ? 'local' : 'managed', displayName: g.machineLabel,
         legacyKeys: [g.machineId], createdAt: 0, updatedAt: 0,
       });
     }
+    const repo = normalizeGitHubRepo(config?.repo ?? '');
+    if (g.kind === 'agentrun' && !repo) continue;
     projects.push({
-      id: g.key, machineId: g.machineId, path: g.folderPath || g.projectName, name: g.name,
+      id: g.key, machineId: g.machineId, name: g.name,
+      ...(repo ? { repo } : { path: g.folderPath || g.projectName }),
       source: 'migrated', createdAt: g.lastActivity, updatedAt: g.lastActivity,
     });
   }

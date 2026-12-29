@@ -2222,7 +2222,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     if (!hasElectronAPI) return null;
     try {
       const session = get().sessions.find(s => s.id === sessionId);
-      if (!session) return null;
+      if (!session || session.agentrunConfig) return null;
 
       // For SSH sessions, use the remote branch query
       let currentBranch: string | null = null;

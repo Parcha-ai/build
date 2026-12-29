@@ -1,3 +1,4 @@
+import type { MachineKind } from '../../shared/types/workspace';
 import type { Session } from '../../shared/types';
 import {
   getSessionProjectKey,
@@ -19,7 +20,7 @@ export type { SessionProjectKey } from '../../shared/utils/project-identity';
 export interface ProjectGroup extends SessionProjectKey {
   /** Stable grouping key (also used to persist collapse state). */
   key: string;
-  kind: 'local' | 'ssh';
+  kind: MachineKind;
   /** Display name (projectName, disambiguated as "parent/name" on collisions). */
   name: string;
   sessions: Session[];
@@ -59,7 +60,7 @@ export function groupSessionsByProject(sessions: Session[]): ProjectGroup[] {
       group = {
         ...pk,
         key,
-        kind: pk.machineId === 'local' ? 'local' : 'ssh',
+        kind: session.agentrunConfig ? 'agentrun' : pk.machineId === 'local' ? 'local' : 'ssh',
         name: pk.projectName,
         sessions: [],
         lastActivity: 0,

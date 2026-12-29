@@ -161,6 +161,7 @@ function buildTimeline(messages: ChatMessage[], fallbackAgent: string): Timeline
 }
 
 function machineLabel(session: Session): string {
+  if (session.agentrunConfig) return session.agentrunConfig.serverUrl;
   if (session.sshConfig?.host) return session.sshConfig.host;
   if (session.machineId?.startsWith('ssh-discovered:')) return session.machineId.slice('ssh-discovered:'.length);
   if (session.machineId && session.machineId !== 'local') return 'remote';
@@ -168,6 +169,7 @@ function machineLabel(session: Session): string {
 }
 
 function projectLabel(session: Session): string {
+  if (session.agentrunConfig) return session.agentrunConfig.repo || 'AgentRun';
   const source = session.sshConfig ? (session.worktreePath || session.repoPath) : (session.repoPath || session.worktreePath);
   return (source || '').split('/').filter(Boolean).pop() || 'project';
 }
@@ -305,8 +307,8 @@ function FactoryCardImpl({ session, column, prResult, isStreaming, needsYou, nee
     wasStreaming.current = isStreaming;
   }, [isStreaming, isVisible, hasLiveMessages, sessionId, ensurePreview]);
 
-  const model = selectedModel || session.model;
-  const agentName = HARNESS_LABEL[harnessFromModel(model)] || 'Agent';
+  const model = session.agentrunConfig?.model || selectedModel || session.model;
+  const agentName = session.agentrunConfig?.harness || HARNESS_LABEL[harnessFromModel(model)] || 'Agent';
   const messages = hasLiveMessages ? storeMessages.slice(-24) : (preview?.messages || EMPTY_MESSAGES);
   const timeline = useMemo(() => buildTimeline(messages, agentName), [messages, agentName]);
   const loadingPreview = isVisible && !hasLiveMessages && !preview;

@@ -1,6 +1,9 @@
 /**
  * Workspace IPC: Machines → Projects → Chats. Contract: src/shared/types/workspace.ts.
  */
+import { agentRunServersService } from '../services/agentrun/agentrun-servers.service';
+import { createAgentRunSession } from './agentrun.ipc';
+import { agentRunMachineId } from '../../shared/utils/agentrun-project';
 import { hasStartedSdkSession } from '../../shared/utils/sdk-session';
 import { BrowserWindow, dialog, shell, type IpcMain } from 'electron';
 import Store from 'electron-store';
@@ -13,6 +16,7 @@ import { getSessionStoreName } from '../store-names';
 import type { SavedSSHConfig, Session, SSHConfig, StarredProject } from '../../shared/types';
 import {
   WORKSPACE_CHANNELS,
+  type AddProjectInput,
   type ChatBranchList,
   type CreateChatInProjectOptions,
   type StartCaptainOptions,
@@ -22,11 +26,11 @@ import {
   type Project,
   type RemoteDirEntry,
 } from '../../shared/types/workspace';
+import { assertSshMachine, resolveMachineEndpoint } from '../services/machine-endpoint';
 import { sshService, toSSHConnectError } from '../services/ssh.service';
 import {
   listHostAliases,
   resolveAlias,
-  unsupportedProxyReason,
   expandTilde,
   type ResolvedSshAlias,
 } from '../services/ssh-config.service';
@@ -86,31 +90,24 @@ function quoteRemotePath(p: string): string {
 
 // ─── SSH config from a Machine ─────────────────────────────────────────────
 
-export async function resolveMachineEndpoint(machine: Machine | MachineDraft & { id?: string }): Promise<SSHConfig> {
-  let resolved: ResolvedSshAlias | undefined;
-  if (machine.alias) {
-    resolved = await resolveAlias(machine.alias);
-    const reason = unsupportedProxyReason(resolved);
-    if (reason) throw new Error(reason);
-  }
-  const host = resolved?.hostname || machine.hostname || machine.alias;
-  const username = machine.username || resolved?.username;
-  if (!host) throw new Error(`${machine.displayName}: no hostname configured`);
-  if (!username) throw new Error(`${machine.displayName}: no SSH user configured`);
-  const identityFile = machine.identityFile || resolved?.identityFile;
-  const identityAgent = ('identityAgent' in machine ? machine.identityAgent : undefined) || resolved?.identityAgent;
-  return {
-    host,
-    port: machine.port || resolved?.port || 22,
-    username,
-    remoteWorkdir: '~',
-    ...(identityFile
-      ? { privateKeyPath: expandTilde(identityFile), authMethod: 'key' as const }
-      : { authMethod: 'agent' as const }),
-    ...(identityAgent ? { agentSocket: identityAgent } : {}),
-    ...('id' in machine && machine.id ? { machineId: machine.id } : {}),
-    forwardGitHubCredentials: machine.forwardGitHubCredentials,
-  };
+export { resolveMachineEndpoint } from '../services/machine-endpoint';
+
+function serverIdFor(machine: Machine): string {
+  if (!machine.serverId) throw new Error('This AgentRun machine has no saved server.');
+  return machine.serverId;
+}
+
+function savedMachine(serverId: string): Machine {
+  const machine = workspaceRegistry.getMachine(agentRunMachineId(serverId));
+  if (!machine) throw new Error('AgentRun machine no longer exists.');
+  return machine;
+}
+
+async function refreshAgentRun(machine: Machine): Promise<MachineStatus> {
+  await agentRunServersService.refresh(serverIdFor(machine));
+  const status = workspaceRegistry.snapshot().statuses[machine.id];
+  if (!status) throw new Error('AgentRun machine no longer exists.');
+  return status;
 }
 
 const poolKey = (machineId: string) => `machine:${machineId}`;
@@ -130,6 +127,7 @@ async function runOnMachine(machine: Machine, command: string): Promise<string> 
 }
 
 async function ensureHomeDir(machine: Machine): Promise<string> {
+  assertSshMachine(machine);
   if (machine.homeDir) return machine.homeDir;
   const out = (await runOnMachine(machine, 'printf "%s\\n" "$HOME"')).trim().split('\n').pop() || '';
   if (!out.startsWith('/')) throw new Error(`Could not determine $HOME on ${machine.displayName}`);
@@ -170,6 +168,7 @@ async function probeMachine(machine: Machine, withCli: boolean): Promise<TestRes
 
 /** One-off probe for an unsaved MachineDraft (temporary connection, closed afterwards). */
 async function probeDraft(draft: MachineDraft): Promise<TestResult> {
+  assertSshMachine(draft);
   const key = `machine-test:${uuid()}`;
   const checkedAt = Date.now();
   try {
@@ -360,6 +359,19 @@ async function createChatInProject(opts: CreateChatInProjectOptions): Promise<Se
   const runMode = isCaptain ? 'local' : (opts.runMode ?? project.runMode ?? 'local');
   const model = opts.model || (isCaptain ? undefined : project.lastModel);
 
+  if (machine.kind === 'agentrun') {
+    if (!project.repo || !opts.harness) throw new Error('Choose a repository and an AgentRun harness.');
+    if (isCaptain || opts.captainSessionId || opts.runMode === 'worktree' || opts.baseBranch) {
+      throw new Error('AgentRun projects do not support Captains or worktrees.');
+    }
+    const chat = await createAgentRunSession({
+      serverId: serverIdFor(machine), name, repo: project.repo, harness: opts.harness, model: opts.model,
+      box: opts.box, payer: opts.payer,
+    }, project);
+    workspaceRegistry.touchProject(project.id, { lastModel: opts.model });
+    return chat;
+  }
+  if (!project.path) throw new Error('This project has no folder.');
   let session: Session;
   if (machine.id === LOCAL_MACHINE_ID) {
     const exists = await fsp.stat(project.path).then((s) => s.isDirectory(), () => false);
@@ -423,6 +435,9 @@ function storedChat(sessionId: string): Session {
   if (typeof sessionId !== 'string' || !sessionId) throw new Error('sessionId is required');
   const session = sessionStore().get(`sessions.${sessionId}`) as Session | undefined;
   if (!session) throw new Error('Chat not found');
+  if (session.agentrunConfig || session.machineId?.startsWith('agentrun:')) {
+    throw new Error('AgentRun chats do not support local or SSH branches and worktrees.');
+  }
   return session;
 }
 
@@ -551,6 +566,11 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain): void {
     broadcast: (snapshot) => broadcast(WORKSPACE_CHANNELS.CHANGED, snapshot),
     liveEndpoints: () => sshService.getConnectedEndpoints(),
   });
+  // Mirror existing servers before the first snapshot, including sign-ins
+  // and changes made through the older AgentRun IPC surface.
+  const syncServers = () => workspaceRegistry.syncAgentRunServers(agentRunServersService.list());
+  syncServers();
+  agentRunServersService.subscribe(syncServers);
   configureCodexThreadImport({ resolveEndpoint: resolveMachineEndpoint });
 
   // Backfill at startup and after each session discovery pass (debounced).
@@ -580,16 +600,29 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(WORKSPACE_CHANNELS.MACHINES_ADD, async (_e, draft: MachineDraft) => {
+    if (draft.kind === 'agentrun') {
+      const server = await agentRunServersService.add(draft.serverUrl || '', draft.displayName);
+      return savedMachine(server.id);
+    }
     const machine = workspaceRegistry.addMachine(draft);
     scheduleBackfill(200);
     return machine;
   });
 
-  ipcMain.handle(WORKSPACE_CHANNELS.MACHINES_UPDATE, (_e, id: string, patch: Partial<MachineDraft>) =>
-    workspaceRegistry.updateMachine(id, patch || {}),
-  );
+  ipcMain.handle(WORKSPACE_CHANNELS.MACHINES_UPDATE, async (_e, id: string, patch: Partial<MachineDraft>) => {
+    const machine = workspaceRegistry.getMachine(id);
+    if (machine?.kind === 'agentrun') {
+      const server = await agentRunServersService.update(
+        serverIdFor(machine), patch.serverUrl ?? machine.serverUrl ?? '', patch.displayName ?? machine.displayName,
+      );
+      return savedMachine(server.id);
+    }
+    return workspaceRegistry.updateMachine(id, patch || {});
+  });
 
   ipcMain.handle(WORKSPACE_CHANNELS.MACHINES_REMOVE, (_e, id: string) => {
+    const machine = workspaceRegistry.getMachine(id);
+    if (machine?.kind === 'agentrun') return agentRunServersService.remove(serverIdFor(machine));
     const removed = workspaceRegistry.removeMachine(id);
     sshService.disconnect(poolKey(id));
     if (removed) machineSecrets.forget([removed.id, ...removed.legacyKeys]);
@@ -602,6 +635,7 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain): void {
       }
       const machine = workspaceRegistry.getMachine(idOrDraft);
       if (!machine) throw new Error(`Unknown machine: ${idOrDraft}`);
+      if (machine.kind === 'agentrun') return refreshAgentRun(machine);
       return probeMachine(machine, true);
     }
     if (!idOrDraft || typeof idOrDraft !== 'object') throw new Error('Expected a machine id or draft');
@@ -612,6 +646,7 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain): void {
     if (id === LOCAL_MACHINE_ID) return { machineId: id, state: 'connected', checkedAt: Date.now() };
     const machine = workspaceRegistry.getMachine(id);
     if (!machine) throw new Error(`Unknown machine: ${id}`);
+    if (machine.kind === 'agentrun') return refreshAgentRun(machine);
     sshService.disconnect(poolKey(id)); // Reconnect = fresh connection
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { homeDir: _h, claudeInstalled: _c, codexInstalled: _x, ...status } = await probeMachine(machine, false);
@@ -630,6 +665,7 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain): void {
     (_e, id: string, passphrase: string, remember: boolean) => {
       const machine = workspaceRegistry.getMachine(id);
       if (!machine) throw new Error(`Unknown machine: ${id}`);
+      assertSshMachine(machine);
       if (typeof passphrase !== 'string' || !passphrase) throw new Error('Passphrase is required');
       const keys = [
         machine.id,
@@ -656,11 +692,11 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain): void {
     return workspaceRegistry.addProject({ machineId: LOCAL_MACHINE_ID, path: result.filePaths[0] });
   });
 
-  ipcMain.handle(WORKSPACE_CHANNELS.PROJECTS_ADD, async (_e, input: { machineId: string; path: string; name?: string }) => {
-    if (!input?.machineId || !input?.path) throw new Error('machineId and path are required');
+  ipcMain.handle(WORKSPACE_CHANNELS.PROJECTS_ADD, async (_e, input: AddProjectInput) => {
+    if (!input?.machineId) throw new Error('machineId is required');
     const machine = workspaceRegistry.getMachine(input.machineId);
     // Canonicalise '~' against the real remote $HOME when we can reach it.
-    if (machine && machine.id !== LOCAL_MACHINE_ID && !machine.homeDir && input.path.startsWith('~')) {
+    if (machine?.kind === 'ssh' && !machine.homeDir && input.path?.startsWith('~')) {
       await ensureHomeDir(machine).catch(() => undefined);
     }
     return workspaceRegistry.addProject(input);
@@ -689,7 +725,8 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain): void {
 
   ipcMain.handle(WORKSPACE_CHANNELS.PROJECTS_REVEAL, async (_e, id: string) => {
     const project = workspaceRegistry.getProject(id);
-    if (!project || project.machineId !== LOCAL_MACHINE_ID) return;
+    if (project?.repo) throw new Error('AgentRun repositories cannot be opened in Finder.');
+    if (!project?.path || project.machineId !== LOCAL_MACHINE_ID) return;
     const error = await shell.openPath(project.path);
     if (error) throw new Error(error);
   });

@@ -8,6 +8,7 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 import { ClaudeService } from '../services/claude.service';
+import { agentRunProjectAgents } from '../services/agentrun/agentrun-project-agent';
 import { getMainWindow } from '../index';
 import type { QuestionResponse, Attachment, PlanApprovalResponse, ChatMessage, ToolCall, ContentBlock } from '../../shared/types';
 import {
@@ -572,6 +573,11 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
   ipcMain.handle(
     IPC_CHANNELS.CLAUDE_SEND_MESSAGE,
     async (event, sessionId: string, message: string, attachments?: Attachment[], permissionMode?: string, thinkingMode?: string, model?: string, gstackMode?: string, supplementalMessages?: ChatMessage[], fastMode?: boolean, suppressUserMessage?: boolean, userMessageId?: string, cascadeMode?: boolean) => {
+      // A draft can outlive the route shown in New Chat. Fail before persisting or sending the first turn.
+      const streamSession = await sessionService.getSession(sessionId);
+      const remote = streamSession?.agentrunConfig;
+      if (remote && !remote.runId) await agentRunProjectAgents.confirmRoute(remote);
+
       const mainWindow = getMainWindow();
       if (!mainWindow) return;
 
@@ -608,7 +614,6 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
       // Resolve an installed leading slash workflow once, before choosing a
       // harness. Natural-language intent remains untouched for Auto Router;
       // every harness receives the same installed command or skill definition.
-      const streamSession = await sessionService.getSession(sessionId).catch(() => null);
       const modelMessage = await resolveCrossHarnessWorkflowMessage(sessionId, message, streamSession);
       agentBus.noteTurnStarted(sessionId, message);
 

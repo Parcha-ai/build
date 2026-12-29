@@ -3,7 +3,7 @@
  * stamped with machineId/projectId; this registry never owns or deletes them.
  *
  * Persistence: CachedStore 'claudette-projects' (metadata only, NO secrets).
- * Identity: a Project is keyed by [machineId, canonical path].
+ * Identity: a Project is keyed by [machineId, canonical path or GitHub repo].
  *   - local paths: fs.realpath (so /tmp vs /private/tmp, symlinks collapse)
  *   - remote paths: '~' expanded with machine.homeDir (learned on connect)
  *
@@ -15,8 +15,11 @@ import { promises as fsp } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { v4 as uuid } from 'uuid';
+import type { AgentRunServer } from '../../shared/types/agentrun';
+import { agentRunMachineId, normalizeGitHubRepo } from '../../shared/utils/agentrun-project';
 import type { SavedSSHConfig, Session, StarredProject } from '../../shared/types';
 import type {
+  AddProjectInput,
   DiscoveredSshHost,
   Machine,
   MachineConnectionState,
@@ -141,10 +144,15 @@ export class WorkspaceRegistry {
     this.importedStarredKeys = [...((store.get('importedStarredKeys', []) as string[]) || [])];
     this.importedExternalKeys = [...((store.get('importedExternalKeys', []) as string[]) || [])];
     this.mergedProjectIds = { ...((store.get('mergedProjectIds', {}) as Record<string, string>) || {}) };
+    // Records written before machine kinds existed were local or SSH.
+    for (const machine of Object.values(this.machines)) {
+      machine.kind ??= machine.id === LOCAL_MACHINE_ID ? 'local' : 'ssh';
+    }
     if (!this.machines[LOCAL_MACHINE_ID]) {
       const t = this.now();
       this.machines[LOCAL_MACHINE_ID] = {
         id: LOCAL_MACHINE_ID,
+        kind: 'local',
         source: 'local',
         displayName: 'This Mac',
         legacyKeys: ['local'],
@@ -212,6 +220,7 @@ export class WorkspaceRegistry {
   /** Machine id for a session: stamped id, else 'local', else via legacy 'ssh:user@host'. */
   machineIdForSession(session: Session): string | undefined {
     this.load();
+    if (session.agentrunConfig) return agentRunMachineId(session.agentrunConfig.serverId);
     if (session.machineId && this.machines[session.machineId]) return session.machineId;
     const ssh = session.sshConfig;
     if (!ssh) return LOCAL_MACHINE_ID;
@@ -222,6 +231,9 @@ export class WorkspaceRegistry {
   private statusFor(machine: Machine): MachineStatus {
     const checkedAt = this.now();
     if (machine.id === LOCAL_MACHINE_ID) return { machineId: machine.id, state: 'connected', checkedAt };
+    if (machine.kind === 'agentrun') {
+      return this.statuses.get(machine.id) ?? { machineId: machine.id, state: 'unknown', checkedAt };
+    }
     const keys = new Set(machine.legacyKeys.map(lc));
     const live = (this.deps.liveEndpoints?.() || []).some(
       (e) => e.machineId === machine.id || keys.has(lc(legacyMachineKey(e.username, e.host))),
@@ -268,6 +280,7 @@ export class WorkspaceRegistry {
    * Remote: '~' expanded with machine.homeDir when known; POSIX-normalised.
    */
   async canonicalizePath(machine: Machine, rawPath: string): Promise<{ path: string; missing?: boolean }> {
+    if (machine.kind === 'agentrun') throw new Error('AgentRun projects use a GitHub repository, not a folder.');
     let p = normalizePath(rawPath.trim());
     if (!p) throw new Error('Project path is empty');
     if (machine.id === LOCAL_MACHINE_ID) {
@@ -293,6 +306,42 @@ export class WorkspaceRegistry {
   }
 
   // ─── machines ─────────────────────────────────────────────────────────────
+
+  /**
+   * Mirror only public metadata from the canonical server store. A stable ID
+   * makes this both the one-time import and reconciliation after a crash.
+   * Neither credentials nor capability documents enter the workspace store.
+   */
+  syncAgentRunServers(servers: AgentRunServer[]): void {
+    this.load();
+    const ids = new Set(servers.map((server) => agentRunMachineId(server.id)));
+    for (const machine of Object.values(this.machines)) {
+      if (machine.kind === 'agentrun' && !ids.has(machine.id)) this.removeMachine(machine.id);
+    }
+    let dirty = false;
+    let statusChanged = false;
+    for (const server of servers) {
+      const id = agentRunMachineId(server.id);
+      const existing = this.machines[id];
+      if (!existing || existing.serverUrl !== server.url || existing.displayName !== server.label) {
+        this.machines[id] = {
+          id, kind: 'agentrun', source: 'managed', serverId: server.id, serverUrl: server.url,
+          displayName: server.label, legacyKeys: [],
+          createdAt: existing?.createdAt ?? Date.parse(server.addedAt), updatedAt: this.now(),
+        };
+        dirty = true;
+      }
+      const state = server.connectionState ?? (server.lastError ? 'unreachable' : server.signedIn ? 'connected' : 'signed-out');
+      const checkedAt = Date.parse(server.checkedAt || server.addedAt);
+      const previous = this.statuses.get(id);
+      if (previous?.state !== state || previous.checkedAt !== checkedAt || previous.error !== server.lastError) {
+        this.statuses.set(id, { machineId: id, state, checkedAt, error: server.lastError });
+        statusChanged = true;
+      }
+    }
+    if (dirty) this.changed();
+    else if (statusChanged) this.deps.broadcast?.(this.snapshot());
+  }
 
   private isRemoved(...keys: string[]): boolean {
     return keys.some((k) => this.removedMachineKeys.includes(lc(k)));
@@ -340,6 +389,7 @@ export class WorkspaceRegistry {
       if (!machine) {
         machine = {
           id,
+          kind: 'ssh',
           source: 'discovered',
           displayName: r.alias,
           alias: r.alias,
@@ -359,7 +409,7 @@ export class WorkspaceRegistry {
       }
       // A managed machine for the same user@host (e.g. from backfill) becomes this one.
       for (const other of Object.values(this.machines)) {
-        if (other.id === id || other.source !== 'managed') continue;
+        if (other.id === id || other.kind !== 'ssh' || other.source !== 'managed') continue;
         if (!other.legacyKeys.some((k) => keys.map(lc).includes(lc(k)))) continue;
         this.mergeMachineInto(other, machine);
       }
@@ -377,7 +427,7 @@ export class WorkspaceRegistry {
     into.forwardGitHubCredentials = into.forwardGitHubCredentials ?? from.forwardGitHubCredentials;
     into.color = into.color ?? from.color;
     for (const project of Object.values(this.projects)) {
-      if (project.machineId !== from.id) continue;
+      if (project.machineId !== from.id || !project.path) continue;
       const dup = this.findProject(into.id, project.path);
       if (dup) this.mergeProjects(project, dup);
       else project.machineId = into.id;
@@ -388,6 +438,7 @@ export class WorkspaceRegistry {
 
   addMachine(draft: MachineDraft): Machine {
     this.load();
+    if (draft.kind === 'agentrun') throw new Error('Use the AgentRun server service to add this machine.');
     const displayName = draft.displayName?.trim();
     const hostname = draft.hostname?.trim() || undefined;
     const alias = draft.alias?.trim() || undefined;
@@ -403,6 +454,7 @@ export class WorkspaceRegistry {
     this.unRemove(...keys);
     const machine: Machine = {
       id,
+      kind: 'ssh',
       source: 'managed',
       displayName,
       alias,
@@ -426,6 +478,7 @@ export class WorkspaceRegistry {
     this.load();
     const machine = this.machines[id];
     if (!machine) throw new Error(`Unknown machine: ${id}`);
+    if (machine.kind === 'agentrun' || patch.kind === 'agentrun') throw new Error('Use the AgentRun server service to edit this machine.');
     if (id === LOCAL_MACHINE_ID) {
       if (patch.displayName?.trim()) machine.displayName = patch.displayName.trim();
       if (patch.color !== undefined) machine.color = patch.color;
@@ -463,7 +516,9 @@ export class WorkspaceRegistry {
     if (id === LOCAL_MACHINE_ID) throw new Error('This Mac cannot be removed');
     const machine = this.machines[id];
     if (!machine) return undefined;
-    this.removedMachineKeys = Array.from(new Set([...this.removedMachineKeys, lc(id), ...machine.legacyKeys.map(lc)]));
+    if (machine.kind === 'ssh') {
+      this.removedMachineKeys = Array.from(new Set([...this.removedMachineKeys, lc(id), ...machine.legacyKeys.map(lc)]));
+    }
     for (const project of Object.values(this.projects)) {
       if (project.machineId === id) {
         project.hidden = true;
@@ -506,13 +561,14 @@ export class WorkspaceRegistry {
     return this.exclusive(async () => {
       this.load();
       const machine = this.machines[machineId];
+      if (machine?.kind === 'agentrun') throw new Error('AgentRun machines have no SSH home directory.');
       const home = normalizePath(homeDir.trim());
       if (!machine || !home.startsWith('/')) return;
       const changedHome = machine.homeDir !== home;
       machine.homeDir = home;
       let touched = changedHome;
       for (const project of Object.values(this.projects)) {
-        if (project.machineId !== machineId || !project.path.startsWith('~')) continue;
+        if (project.machineId !== machineId || !project.path?.startsWith('~')) continue;
         const { path: canonical } = await this.canonicalizePath(machine, project.path);
         const dup = Object.values(this.projects).find(
           (p) => p.id !== project.id && p.machineId === machineId && p.path === canonical,
@@ -542,18 +598,28 @@ export class WorkspaceRegistry {
     this.mergedProjectIds[from.id] = into.id;
   }
 
-  addProject(input: { machineId: string; path: string; name?: string }): Promise<Project> {
+  addProject(input: AddProjectInput): Promise<Project> {
     return this.exclusive(async () => {
       this.load();
       const machine = this.machines[input.machineId];
       if (!machine) throw new Error(`Unknown machine: ${input.machineId}`);
-      const { path: canonical, missing } = await this.canonicalizePath(machine, input.path);
+      let location: { repo: string } | { path: string; missing?: boolean };
+      if (machine.kind === 'agentrun') {
+        const repo = normalizeGitHubRepo(input.repo || '');
+        if (!repo || input.path !== undefined) throw new Error('Enter a GitHub repository as owner/name.');
+        location = { repo };
+      } else {
+        if (!input.path || input.repo !== undefined) throw new Error('A project folder is required.');
+        location = await this.canonicalizePath(machine, input.path);
+      }
       const t = this.now();
-      const existing = this.findProject(machine.id, canonical);
+      const existing = 'repo' in location
+        ? Object.values(this.projects).find((p) => p.machineId === machine.id && p.repo === location.repo)
+        : this.findProject(machine.id, location.path);
       if (existing) {
         // Explicit user action: un-hide.
         existing.hidden = undefined;
-        existing.missing = missing || undefined;
+        existing.missing = 'path' in location ? location.missing : undefined;
         if (input.name?.trim()) existing.name = input.name.trim();
         existing.lastOpenedAt = t;
         existing.updatedAt = t;
@@ -565,11 +631,10 @@ export class WorkspaceRegistry {
       const project: Project = {
         id: uuid(),
         machineId: machine.id,
-        path: canonical,
-        name: input.name?.trim() || path.posix.basename(canonical) || canonical,
+        ...location,
+        name: input.name?.trim() || ('repo' in location ? location.repo : path.posix.basename(location.path) || location.path),
         ...(orders.length ? { order: Math.min(...orders) - 1 } : {}),
         source: 'user',
-        ...(missing ? { missing: true } : {}),
         createdAt: t,
         updatedAt: t,
         lastOpenedAt: t,
@@ -697,7 +762,7 @@ export class WorkspaceRegistry {
     }
     for (const session of input.sessions) {
       const ssh = session?.sshConfig;
-      if (!ssh) continue;
+      if (!ssh || session.agentrunConfig) continue;
       if (session.machineId && this.machines[session.machineId]) continue;
       addEndpoint({
         host: ssh.host,
@@ -725,6 +790,7 @@ export class WorkspaceRegistry {
         } else {
           this.machines[id] = {
             id,
+            kind: 'ssh',
             source: 'discovered',
             displayName: alias.alias,
             alias: alias.alias,
@@ -745,6 +811,7 @@ export class WorkspaceRegistry {
         const id = `ssh-managed:${uuid()}`;
         this.machines[id] = {
           id,
+          kind: 'ssh',
           source: 'managed',
           displayName: ep.host,
           hostname: ep.host,
@@ -764,7 +831,7 @@ export class WorkspaceRegistry {
 
     // 2. Infer remote $HOME from absolute session paths (/home/<user>, /Users/<user>, /root).
     for (const machine of Object.values(this.machines)) {
-      if (machine.id === LOCAL_MACHINE_ID || machine.homeDir || !machine.username) continue;
+      if (machine.kind !== 'ssh' || machine.homeDir || !machine.username) continue;
       const candidates =
         machine.username === 'root' ? ['/root'] : [`/home/${machine.username}`, `/Users/${machine.username}`];
       for (const session of input.sessions) {
@@ -781,7 +848,7 @@ export class WorkspaceRegistry {
     // Fold any '~' projects created before homeDir was known.
     for (const project of Object.values(this.projects)) {
       const machine = this.machines[project.machineId];
-      if (!machine?.homeDir || !project.path.startsWith('~')) continue;
+      if (!machine?.homeDir || !project.path?.startsWith('~')) continue;
       const { path: canonical } = await this.canonicalizePath(machine, project.path);
       const dup = Object.values(this.projects).find(
         (p) => p.id !== project.id && p.machineId === machine.id && p.path === canonical,
@@ -811,6 +878,25 @@ export class WorkspaceRegistry {
 
     for (const session of input.sessions) {
       if (!session || session.openclawConfig) continue;
+      if (session.agentrunConfig) {
+        const machineId = agentRunMachineId(session.agentrunConfig.serverId);
+        const repo = normalizeGitHubRepo(session.agentrunConfig.repo || '');
+        if (!repo || !this.machines[machineId]) continue;
+        const existing = Object.values(this.projects).find((p) => p.machineId === machineId && p.repo === repo);
+        if (!existing) {
+          const id = uuid();
+          this.projects[id] = {
+            id, machineId, repo, name: repo, source: 'migrated',
+            createdAt: t, updatedAt: t, lastOpenedAt: sessionTime(session),
+          };
+          result.projectsAdded.push(id);
+          dirty = true;
+        } else if (!existing.hidden && (existing.lastOpenedAt || 0) < sessionTime(session)) {
+          existing.lastOpenedAt = sessionTime(session);
+          dirty = true;
+        }
+        continue;
+      }
       if (session.projectId) {
         const stamped = this.getProject(session.projectId);
         if (stamped) {
@@ -959,7 +1045,7 @@ export class WorkspaceRegistry {
   machineForExternal(ext: ExternalProject): Machine | undefined {
     const host = ext.host;
     if (host.kind === 'local') return this.machines[LOCAL_MACHINE_ID];
-    const remotes = Object.values(this.machines).filter((m) => m.id !== LOCAL_MACHINE_ID && !this.isRemoved(m.id));
+    const remotes = Object.values(this.machines).filter((m) => m.kind === 'ssh' && !this.isRemoved(m.id));
     if (host.kind === 'ssh') {
       const alias = lc(host.alias);
       const h = lc(host.host);
