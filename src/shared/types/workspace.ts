@@ -144,6 +144,7 @@ export interface CreateChatInProjectOptions {
   /** Confirm the place and the payer shown in AgentRun New Chat. */
   box?: string;
   payer?: string;
+  confirmUnknownPayer?: boolean;
   projectId: string;
   name?: string;
   model?: string;

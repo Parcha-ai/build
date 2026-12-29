@@ -87,7 +87,7 @@ export default function NewChatSettingsRow({ sessionId }: { sessionId: string })
         </span>
         {config.repo && <span className="truncate">{config.repo}</span>}
         <span className="truncate">{config.harness} · {config.model}</span>
-        <span className="break-words text-fg">{config.payer || 'Unknown payer. Open New Chat to review billing.'}</span>
+        <span className="break-words text-fg">{config.payer || 'Payer not reported'}</span>
       </div>
     );
   }

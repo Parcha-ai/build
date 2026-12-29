@@ -53,11 +53,11 @@ async function fixture(t: TestContext, handle: RequestListener, sse = false, har
   const snapshots: AgentRunSnapshot[] = [];
   const storage = new RunStorage(dir, 'chat');
   let chat: RunSession;
-  function start(runId?: string) {
+  function start(runId?: string, beforeCreate?: () => Promise<void>) {
     chat?.close();
     chat = new RunSession('chat', { ...config, serverUrl: url, runId, cursor: 9999 },
       new AgentRunClient(url), new RunStorage(dir, 'chat'), {
-        snapshot: value => snapshots.push(value), signedOut: () => assert.fail('Unexpected sign-out'),
+        beforeCreate, snapshot: value => snapshots.push(value), signedOut: () => assert.fail('Unexpected sign-out'),
       });
     chat.open();
     return chat;
@@ -398,4 +398,17 @@ test('a failed Stop during creation does not strand an admitted follow-up', asyn
   await until(() => f.storage.readJournal()?.accepted.length === 2);
   assert.deepEqual(writes, ['/v2/agents/a/runs', '/v2/runs/r/stop', '/v2/runs/r/messages']);
   assert.match(f.latest().error || '', /Stop was not confirmed/);
+});
+
+
+test('a queued first send checks billing again on recovery before creating a run', async t => {
+  let attempts = 0;
+  const f = await fixture(t, (_req, res) => { attempts++; res.end('{}'); });
+  const chat = f.start();
+  chat.send({ text: 'test draft' });
+  chat.close();
+  f.start(undefined, async () => { throw new Error('The payer changed.'); });
+  await until(() => f.latest().error === 'The payer changed.');
+  assert.equal(f.latest().failedText, 'test draft');
+  assert.equal(attempts, 0);
 });

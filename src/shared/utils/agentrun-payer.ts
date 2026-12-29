@@ -15,7 +15,6 @@ export function agentRunPayer(harness: AgentRunHarnessInfo, model: string | unde
   const route = routes[0];
   if (!route.account?.trim() || /^(unknown|unavailable|none|n\/a)$/i.test(route.account.trim())) return undefined;
   if (route.kind === 'api') return `${route.account} API account`;
-  // Self-hosted plan coding is restricted to the two supported ChatGPT harnesses.
-  if (route.kind === 'plan' && ['pi', 'codex'].includes(harness.id)) return `${route.account} plan`;
+  if (route.kind === 'plan') return `${route.account} plan`;
   return undefined;
 }

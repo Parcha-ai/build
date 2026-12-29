@@ -1364,6 +1364,7 @@ const electronAPI = {
     signIn: (data: { serverId: string; password: string }): Promise<AgentRunServer> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_SIGN_IN, data),
     useApiKey: (data: { serverId: string; apiKey: string }): Promise<AgentRunServer> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_USE_API_KEY, data),
     signOut: (serverId: string): Promise<AgentRunServer | undefined> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_SIGN_OUT, serverId),
+    billingConfirmed: (input: AgentRunCreateSessionInput): Promise<boolean> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_BILLING_CONFIRMED, input),
     createSession: (input: AgentRunCreateSessionInput): Promise<Session> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_CREATE_SESSION, input),
   },
 

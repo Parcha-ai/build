@@ -367,7 +367,7 @@ async function createChatInProject(opts: CreateChatInProjectOptions): Promise<Se
     }
     const chat = await createAgentRunSession({
       serverId: serverIdFor(machine), name, repo: project.repo, harness: opts.harness, model: opts.model,
-      box: opts.box, payer: opts.payer,
+      box: opts.box, payer: opts.payer, confirmUnknownPayer: opts.confirmUnknownPayer,
     }, project);
     workspaceRegistry.touchProject(project.id, { lastModel: opts.model });
     return chat;

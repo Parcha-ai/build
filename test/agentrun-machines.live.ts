@@ -42,13 +42,13 @@ async function check() {
     assert.ok(harnesses?.length);
     const inputs = harnesses.map((h) => ({
       serverId: id, repo: 'example/repo', name: 'Test', harness: h.id, box: 'runner',
-      model: h.readyModels?.[0] ?? h.defaultModel, payer: 'Test API account',
+      model: h.readyModels?.[0] ?? h.defaultModel,
     }));
     for (const input of inputs) {
-      await assert.rejects(agents.config(input), /did not confirm who pays|model is unavailable/);
+      await assert.rejects(agents.config(input), /billing warning|model is unavailable/);
     }
     const before = await client.request<{ agents: unknown[] }>('GET', '/agents');
-    assert.equal(before.agents.length, 0, 'unmodified beta.83 has no per-route payer; no writes allowed');
+    assert.equal(before.agents.length, 0, 'no writes before confirmation');
 
     // Only augment the local --faux capabilities. OSS exposes no per-route payer
     // and its faux default may be absent from the ready list. Every write below
@@ -61,19 +61,20 @@ async function check() {
         const model = inputs.find((input) => input.harness === h.id)?.model;
         if (!model) continue;
         h.models = h.ready_models = [model];
-        h.payers = [{ model, box: 'runner', kind: 'api', account: 'Test' }];
       }
       return Response.json(raw);
     };
     for (const input of inputs) {
-      const config = await agents.config(input);
+      await assert.rejects(agents.config(input), /billing warning/);
+      const config = await agents.config({ ...input, confirmUnknownPayer: true });
+      await agents.confirmRoute(config);
       const again = await agents.config({ ...input, name: 'Second' });
       assert.equal(config.agentId, again.agentId);
       const body = { input: { content: 'Test' }, repo: config.repo, labels: { source: 'build-desktop' } };
-      await assert.rejects(client.createRun(config.agentId, { ...body, repo: 'other/repo' }), /bound to example\/repo/);
-      const run = await client.createRun(config.agentId, body);
+      await assert.rejects(client.createRun(config.agentId, { ...body, repo: 'other/repo' }, randomUUID()), /bound to example\/repo/);
+      const run = await client.createRun(config.agentId, body, randomUUID());
       assert.ok(run.run_id);
-      console.log(`${input.harness}: fixture payer confirmed, agent reused, wrong repo refused, bound repo accepted`);
+      console.log(`${input.harness}: unknown payer acknowledged, agent reused, wrong repo refused, bound repo accepted`);
     }
     const { triggers } = await client.request<{ triggers: { enabled: boolean }[] }>('GET', '/triggers');
     assert.equal(triggers.length, harnesses.length);

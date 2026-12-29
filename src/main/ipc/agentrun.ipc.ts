@@ -22,6 +22,7 @@ export function registerAgentRunHandlers(ipcMain: IpcMain): void {
   ipcMain.handle(IPC_CHANNELS.AGENTRUN_USE_API_KEY, (_event, data: { serverId: string; apiKey: string }) => agentRunServersService.useApiKey(data.serverId, data.apiKey));
   ipcMain.handle(IPC_CHANNELS.AGENTRUN_SIGN_OUT, (_event, serverId: string) => agentRunServersService.signOut(serverId));
 
+  ipcMain.handle(IPC_CHANNELS.AGENTRUN_BILLING_CONFIRMED, (_event, input: AgentRunCreateSessionInput) => agentRunProjectAgents.billingConfirmed(input));
   ipcMain.handle(IPC_CHANNELS.AGENTRUN_CREATE_SESSION, (_event, input: AgentRunCreateSessionInput) => createAgentRunSession(input));
 }
 

@@ -9,6 +9,7 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
 import { ClaudeService } from '../services/claude.service';
+import { checkAgentRunCommand } from '../../shared/utils/agentrun-chat';
 import { agentRunProjectAgents } from '../services/agentrun/agentrun-project-agent';
 import { getMainWindow } from '../index';
 import type { QuestionResponse, Attachment, PlanApprovalResponse, ChatMessage, ToolCall, ContentBlock } from '../../shared/types';
@@ -580,6 +581,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
       // Before the local turn lock, automatic routing, optimistic transcript writes and queue drain.
       const remote = agentRunService.config(sessionId);
       if (remote) {
+        checkAgentRunCommand(message);
         // A draft can outlive the route shown in New Chat.
         if (!remote.runId) await agentRunProjectAgents.confirmRoute(remote);
         return agentRunService.send(sessionId, remote, {

@@ -10,18 +10,34 @@ const DEFAULT_INSTRUCTIONS = [
   'Work carefully, explain what you change, and keep answers concise.',
 ].join(' ');
 
+type Selection = Pick<AgentRunCreateSessionInput, 'serverId' | 'harness' | 'model' | 'box' | 'payer'>;
+const digest = (values: unknown[]) => createHash('sha256').update(JSON.stringify(values)).digest('hex');
+const agentKey = (input: AgentRunCreateSessionInput) => digest([
+  input.serverId, normalizeGitHubRepo(input.repo ?? ''), input.harness, input.model, input.box, input.instructions?.trim() || undefined,
+]);
+const billingKey = (input: Selection, agentId: string) =>
+  digest([input.serverId, agentId, input.harness, input.model, input.box]);
+
 /** One agent per machine, GitHub repository, harness and model. Chats start independent runs. */
 export class AgentRunProjectAgents {
   private readonly pending = new Map<string, Promise<string>>();
 
   constructor(private readonly servers: AgentRunServersService) {}
 
-  async confirmRoute(input: Pick<AgentRunCreateSessionInput, 'serverId' | 'harness' | 'model' | 'box' | 'payer'>) {
+  billingConfirmed(input: AgentRunCreateSessionInput): boolean {
+    const saved = this.servers.agent(input.serverId, agentKey(input));
+    return !!saved?.bound && this.servers.billingConfirmed(input.serverId, billingKey(input, saved.id));
+  }
+
+  async confirmRoute(input: Selection & { agentId?: string; serverUrl?: string }) {
     // IPC inputs and stored capabilities may both be stale. Recheck the live route before any write.
     const server = await this.servers.refresh(input.serverId);
     const credential = this.servers.credential(server.id);
     if (!credential || server.connectionState !== 'connected') {
       throw new Error(server.lastError || `Sign in to ${server.label} first`);
+    }
+    if ('agentId' in input && (!input.agentId || input.serverUrl !== server.url)) {
+      throw new Error('The AgentRun connection changed. Review billing in New Chat.');
     }
     const harness = server.capabilities?.harnesses.find((h) => h.id === input.harness && h.available);
     if (!harness) throw new Error('This harness is unavailable. Check the AgentRun connection and try again.');
@@ -31,8 +47,14 @@ export class AgentRunProjectAgents {
       throw new Error('This AgentRun sandbox is unavailable.');
     }
     const payer = agentRunPayer(harness, model, box);
-    if (!payer) throw new Error('The server did not confirm who pays for this model and sandbox.');
     if (input.payer !== payer) throw new Error('The payer changed. Review the account in New Chat before starting.');
+    if (!payer && harness.payers?.some(p => p.model === model && p.box === box)) {
+      throw new Error('The server reported conflicting or unsupported payer information. Check the account before starting.');
+    }
+    // A first send (including a restored draft) must match the actual server-issued agent ID.
+    if (!payer && input.agentId && !this.servers.billingConfirmed(server.id, billingKey(input, input.agentId))) {
+      throw new Error('Review the billing warning in New Chat before starting.');
+    }
     return { server, harness, model, box, payer };
   }
 
@@ -40,15 +62,17 @@ export class AgentRunProjectAgents {
     const repo = normalizeGitHubRepo(input.repo ?? '');
     if (input.repo?.trim() && !repo) throw new Error('Enter a GitHub repository as owner/name.');
     const { server, harness, model, box, payer } = await this.confirmRoute(input);
+    const accepted = input.confirmUnknownPayer === true;
+    if (!payer && !accepted && !this.billingConfirmed(input)) {
+      throw new Error('Confirm the billing warning before starting this chat.');
+    }
     const credential = this.servers.credential(server.id);
     if (!credential) throw new Error(`Sign in to ${server.label} first`);
 
     // The older Settings API also permitted custom instructions and a specific execution place.
     // Never silently reuse those settings for a regular project chat.
     const instructions = input.instructions?.trim() || DEFAULT_INSTRUCTIONS;
-    const key = createHash('sha256').update(JSON.stringify([
-      server.id, repo, harness.id, model, box, input.instructions?.trim() || undefined,
-    ])).digest('hex');
+    const key = agentKey(input);
     let pending = this.pending.get(key);
     if (!pending) {
       const definition = {
@@ -66,6 +90,11 @@ export class AgentRunProjectAgents {
     const agentId = await pending;
     if (!this.servers.get(server.id) || this.servers.credential(server.id) !== credential) {
       throw new Error('The AgentRun connection changed. Open a new chat to try again.');
+    }
+    if (!payer) {
+      const confirmation = billingKey(input, agentId);
+      if (accepted) this.servers.rememberBilling(server.id, confirmation);
+      else if (!this.servers.billingConfirmed(server.id, confirmation)) throw new Error('The AgentRun agent changed. Review billing in New Chat.');
     }
     return { serverId: server.id, serverUrl: server.url, agentId, harness: harness.id, model, repo, box, payer };
   }

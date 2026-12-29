@@ -24,6 +24,8 @@ async function check() {
   mkdirSync(dir, {recursive:true});
   const button = name => page.getByRole('button', {name, exact:true});
   if (await button('Continue to AgentRun Build').isVisible()) await button('Continue to AgentRun Build').click();
+  const leftoverDialog = page.getByRole('dialog').filter({hasText:'New chat'});
+  if (await leftoverDialog.isVisible()) await leftoverDialog.getByRole('button',{name:'Cancel'}).click();
   const snapshot = () => page.evaluate(() => window.electronAPI.workspace.snapshot());
   const open = async () => {
     await page.evaluate(() => window.__GREP_TEST__.useUIStore.getState().openSettings('connections'));
@@ -76,6 +78,7 @@ async function check() {
   let triggers = 0;
   let changedPayer = false;
   let runRequests = 0;
+  let remoteText;
   const fixture = createServer((req, res) => {
     res.setHeader('Content-Type','application/json');
     const send = data => res.end(JSON.stringify(data));
@@ -95,7 +98,20 @@ async function check() {
     if (req.method === 'GET' && req.url.startsWith('/v2/agents')) return send({agents:[]});
     if (req.method === 'POST' && req.url === '/v2/agents') return send({agent_id:'fixture-'+(++agentCount)});
     if (req.method === 'POST' && req.url === '/v2/triggers') return send({id:'binding-'+(++triggers)});
-    if (req.method === 'POST' && req.url.includes('/runs')) runRequests++;
+    if (req.method === 'POST' && req.url.includes('/runs')) {
+      runRequests++;
+      let raw = '';
+      req.on('data', chunk => { raw += chunk; });
+      req.on('end', () => {
+        remoteText = JSON.parse(raw).input?.content;
+        send({run_id:'test-run'});
+      });
+      return;
+    }
+    if (req.url.startsWith('/v2/runs/test-run/timeline')) return send({
+      run_id:'test-run', rows:[{id:'r',kind:'final_answer',seq:1,text:'Remote slash received'}], drop:[],
+      reset:true,next_after:1,unchanged:false,has_more:false,final:true,status:'completed',state:'idle',
+    });
     res.statusCode = 404;
     send({});
   });
@@ -148,19 +164,23 @@ async function check() {
       await page.getByTitle('Start new chat in example/widget').click();
       await button('Start chat').waitFor();
       assert.deepEqual(await dialog.getByLabel('Harness').locator('option').allTextContents(),['Codex','Pi']);
-      assert.deepEqual(await dialog.getByLabel('Model').locator('option').allTextContents(),['small','large']);
+      assert.deepEqual(await dialog.getByRole('combobox',{name:/^Model/}).locator('option').allTextContents(),['small','large']);
       if (!n) {
         await dialog.getByText('Unknown payer').waitFor();
         assert.ok(await button('Start chat').isDisabled());
         await dialog.getByText(/Queued input/).waitFor();
+        await dialog.getByText('This server does not say who pays. Its own provider account or plan may be charged.').waitFor();
         await capture(dialog,'unknown-payer');
+        await dialog.getByRole('checkbox').check();
+        assert.ok(await button('Start chat').isEnabled());
         await dialog.getByLabel('Harness').selectOption('pi');
         await dialog.getByText('ChatGPT Plus plan').waitFor();
         await dialog.getByText(/Live steering/).waitFor();
         assert.ok(await button('Start chat').isEnabled());
         await dialog.getByLabel('Harness').selectOption('codex');
+        assert.ok(await button('Start chat').isDisabled());
       }
-      await dialog.getByLabel('Model').selectOption('large');
+      await dialog.getByRole('combobox',{name:/^Model/}).selectOption('large');
       await dialog.getByText('OpenRouter API account').waitFor();
       if (!n) await capture(dialog,'new-chat');
       await button('Start chat').click();
@@ -188,7 +208,47 @@ async function check() {
     },project.id);
     assert.match(rejected,/payer changed/i);
     assert.equal(runRequests,0);
-    console.log('Unknown payer and changed payer blocked. Plan and API account displayed.');
+    console.log('Changed payer blocked. Plan and API account displayed.');
+    for (let n=0;n<2;n++) {
+      await page.locator('[data-project-open="'+project.id+'"]').hover();
+      await page.getByTitle('Start new chat in example/widget').click();
+      await dialog.getByRole('combobox',{name:/^Model/}).selectOption('small');
+      if (n) await dialog.getByText('Confirmed for this server, agent and model.').waitFor();
+      else {
+        assert.ok(await button('Start chat').isDisabled());
+        await dialog.getByRole('checkbox').check();
+      }
+      await button('Start chat').click();
+      await dialog.waitFor({state:'hidden'});
+    }
+    assert.equal(agentCount,2);
+    assert.equal(triggers,2);
+    const panel = page.locator('[data-voice-capture-region="side-panel"]');
+    for (const [title,pattern] of [['Terminal',/terminal is not available/],['Editor (Files)',/files are not available/],['Git',/Git integration is not available/]]) {
+      await page.getByTitle('Toggle '+title,{exact:true}).click();
+      await panel.getByRole('status').filter({hasText:pattern}).waitFor();
+      assert.equal(await panel.locator('.xterm,.monaco-editor').count(),0);
+      await button('Close side panel').click();
+      await panel.waitFor({state:'hidden'});
+      console.log(title, 'shows the remote workspace notice');
+    }
+    const input = page.getByPlaceholder('Message AgentRun…');
+    await input.fill('/btw private test question');
+    await input.press('Enter');
+    await page.getByRole('alert').filter({hasText:'/btw is not supported'}).waitFor();
+    assert.equal(await input.inputValue(),'/btw private test question');
+    assert.equal(runRequests,0);
+    const rejectedBtw = await page.evaluate(async () => {
+      const active = window.__GREP_TEST__.useSessionStore.getState().activeSessionId;
+      return window.electronAPI.claude.askBtw(active,'Test').then(() => '', e => e.message);
+    });
+    assert.match(rejectedBtw,/btw is not supported/);
+    await input.fill('/review example');
+    await input.press('Enter');
+    await page.getByText('Remote slash received',{exact:true}).first().waitFor();
+    assert.equal(remoteText,'/review example');
+    assert.equal(runRequests,1);
+    console.log('Consent reused. /btw refused. /review forwarded literally and reply rendered.');
     await open();
     await row.getByText('Remove',{exact:true}).click();
     await button('Remove machine').click();

@@ -168,7 +168,7 @@ test('concurrent chats and restarts share an agent, isolated by server, repo, ha
   assert.notEqual((await agents.config({ ...input, serverId: other.id })).agentId, first.agentId);
 });
 
-test('only explicit payer evidence for the ready harness, model and box can start a chat', async (t) => {
+test('a reported payer must match the ready harness, model and box through admission', async (t) => {
   const { service, fetch, offer, created } = fixture();
   t.mock.method(globalThis, 'fetch', fetch);
   const { id, capabilities } = await service.add('one.test');
@@ -191,13 +191,13 @@ test('only explicit payer evidence for the ready harness, model and box can star
   await assert.rejects(agents.config({ ...input, box: 'not-ready' }), /sandbox is unavailable/);
   await assert.rejects(agents.config({ ...input, payer: undefined }), /payer changed/);
   offer.payers = [];
-  await assert.rejects(agents.config(input), /did not confirm who pays/);
+  await assert.rejects(agents.config(input), /payer changed/);
   offer.payers = [{ model: 'a', box: 'docker', kind: 'api', account: 'Unknown' }];
-  await assert.rejects(agents.config(input), /did not confirm who pays/);
+  await assert.rejects(agents.config(input), /payer changed/);
   offer.payers = [{ model: 'a', box: 'docker', kind: 'plan', account: 'ChatGPT Plus' }];
   await assert.rejects(agents.config(input), /payer changed/);
   offer.payers.push({ model: 'a', box: 'docker', kind: 'api', account: 'Test' });
-  await assert.rejects(agents.config(input), /did not confirm who pays/);
+  await assert.rejects(agents.config(input), /payer changed/);
   assert.equal(created.length, 0);
   offer.payers.pop();
   const config = await agents.config({ ...input, payer: 'ChatGPT Plus plan' });
@@ -206,4 +206,40 @@ test('only explicit payer evidence for the ready harness, model and box can star
   offer.payers = [{ model: 'a', box: 'docker', kind: 'api', account: 'Test' }];
   await assert.rejects(agents.confirmRoute(config), /payer changed/);
   assert.equal(created.length, 1);
+});
+
+
+test('unknown payer needs consent scoped to the server, agent, model and place across restarts', async t => {
+  const { service, deps, offer, created, fetch } = fixture();
+  t.mock.method(globalThis, 'fetch', fetch);
+  offer.payers = [];
+  const { id } = await service.add('one.test');
+  await service.useApiKey(id, 'test-only');
+  const input = { name: 'Test', serverId: id, harness: 'codex', repo: 'test/repo', model: 'a', box: 'docker' };
+  const agents = new AgentRunProjectAgents(service);
+  await assert.rejects(agents.config(input), /Confirm the billing warning/);
+  assert.equal(created.length, 0);
+  const config = await agents.config({ ...input, confirmUnknownPayer: true });
+  assert.equal(config.payer, undefined);
+  const restarted = new AgentRunProjectAgents(new AgentRunServersService(deps));
+  assert.equal(restarted.billingConfirmed(input), true);
+  assert.deepEqual(await restarted.config(input), config);
+  await restarted.confirmRoute(config);
+  await assert.rejects(restarted.confirmRoute({ ...config, agentId: 'other' }), /billing warning/);
+  const other = await service.add('two.test');
+  await service.useApiKey(other.id, 'test-only');
+  for (const change of [{ serverId: other.id }, { model: 'b' }, { repo: 'org/other' }, { harness: 'pi' }, { box: 'runner' }]) {
+    assert.equal(restarted.billingConfirmed({ ...input, ...change }), false);
+    await assert.rejects(restarted.config({ ...input, ...change }), /Confirm the billing warning/);
+  }
+  assert.equal(created.length, 1);
+  const account = { model: 'a', box: 'docker', kind: 'api', account: 'Test' };
+  offer.payers = [account, account];
+  await assert.rejects(restarted.config({ ...input, confirmUnknownPayer: true }), /conflicting/);
+  offer.payers = [account];
+  await assert.rejects(restarted.confirmRoute(config), /payer changed/);
+  const reported = await restarted.config({ ...input, payer: 'Test API account' });
+  offer.payers = [];
+  await assert.rejects(restarted.confirmRoute(reported), /payer changed/);
+  await assert.rejects(restarted.config({ ...input, payer: reported.payer, confirmUnknownPayer: true }), /payer changed/);
 });

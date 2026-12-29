@@ -239,6 +239,16 @@ export class AgentRunServersService {
     this.servers().set(`agents.${serverId}.${key}`, { id, bound });
   }
 
+  // Kept under the server's agent cache so replacing/removing the server clears consent.
+  billingConfirmed(serverId: string, key: string): boolean {
+    return this.servers().get(`agents.${serverId}.billing.${key}`) === true;
+  }
+
+  rememberBilling(serverId: string, key: string): void {
+    this.current(serverId);
+    this.servers().set(`agents.${serverId}.billing.${key}`, true);
+  }
+
   async signIn(serverId: string, password: string): Promise<AgentRunServer> {
     const server = this.current(serverId);
     const client = new AgentRunClient(server.url);

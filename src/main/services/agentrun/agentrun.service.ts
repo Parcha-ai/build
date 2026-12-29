@@ -7,6 +7,7 @@ import { secureKeysService } from '../secure-keys.service';
 import { CachedStore } from '../../cached-store';
 import { getSessionStoreName } from '../../store-names';
 import { agentRunServersService } from './agentrun-servers.service';
+import { agentRunProjectAgents } from './agentrun-project-agent';
 import { RunSession, type ChatInput } from './run-session';
 import { RunStorage } from './run-storage';
 import { noteSessionActivity } from '../session-activity.service';
@@ -88,12 +89,13 @@ class AgentRunService {
 
   private owner(id: string, config: AgentRunSessionConfig): RunSession {
     if (!agentRunServersService.credential(config.serverId)) {
-      throw new Error('Sign in under Settings → AgentRun to resume this chat.');
+      throw new Error('Sign in under Settings → Connections to resume this chat.');
     }
     const active = this.chats.get(id);
     if (active) return active;
     const client = agentRunServersService.client(config.serverId);
     const chat = new RunSession(id, config, client, storageFor(id), {
+      beforeCreate: async () => { await agentRunProjectAgents.confirmRoute(config); },
       signedOut: () => {
         agentRunServersService.markSignedOut(config.serverId);
         this.chats.delete(id);

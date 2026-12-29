@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { createElement } from 'react';
+import { createContext, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AgentRunClient, type AgentRunTimelinePage } from '../src/main/services/agentrun/agentrun-client';
 import { RunSession } from '../src/main/services/agentrun/run-session';
@@ -46,7 +46,7 @@ test('AgentRun shows progress on an empty timeline and through 31 quiet reads un
   const mocks = new Map<string, unknown>([
     ['../../stores/session.store', { useSessionStore: (select: (s: typeof state) => unknown) => select(state) }],
     ['./MessageBubble', ({ message }: { message: ChatMessage }) => message.role],
-    ['./ToolCallCard', {}], ['./ChatMarkdownLink', {}], ['./HtmlArtifactLink', {}],
+    ['./ToolCallCard', { ToolSessionContext: createContext('') }], ['./ChatMarkdownLink', {}], ['./HtmlArtifactLink', {}],
   ]);
   for (const [name, exports] of mocks) {
     const file = require.resolve('../src/renderer/components/chat/' + name);

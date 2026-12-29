@@ -24,7 +24,7 @@ export interface AgentRunHarnessInfo {
   toolGate?: string;
   effortLevels?: string[];
   modelEffortLevels?: Record<string, string[]>;
-  /** Optional explicit per-route evidence. A missing entry must block new chats. */
+  /** Optional explicit per-route evidence. Absent evidence requires explicit confirmation. */
   payers?: AgentRunPayer[];
 }
 
@@ -99,6 +99,8 @@ export interface AgentRunCreateSessionInput {
   model?: string;
   /** The payer shown in the confirmation UI. Main independently checks it again. */
   payer?: string;
+  /** True only when the user accepts the unreported billing warning in New Chat. */
+  confirmUnknownPayer?: boolean;
   instructions?: string;
   repo?: string;
   /** Box id to run in (sandbox place), `runner` for no box; required on new chats. */

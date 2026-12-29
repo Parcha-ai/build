@@ -18,6 +18,8 @@ export default function AgentRunChatDialog({ machine, project }: AgentRunChatTar
   const [harness, setHarness] = useState('');
   const [model, setModel] = useState('');
   const [requestedBox, setRequestedBox] = useState('');
+  const [acceptedFor, setAcceptedFor] = useState('');
+  const [savedFor, setSavedFor] = useState('');
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
@@ -40,22 +42,38 @@ export default function AgentRunChatDialog({ machine, project }: AgentRunChatTar
   const { harnesses, active, models, selected, box, payer, controls } = agentRunChatOptions(
     server?.capabilities, harness, model || project?.lastModel, project ? undefined : requestedBox,
   );
+  const route = JSON.stringify([server?.id, project?.repo, active?.id, selected, box]);
+  const conflict = !payer && active?.payers?.some(p => p.model === selected && p.box === box);
+  const confirmUnknownPayer = acceptedFor === route;
+  const canStart = !!selected && !conflict && (!!payer || confirmUnknownPayer || savedFor === route);
+  useEffect(() => {
+    let cancelled = false;
+    setAcceptedFor('');
+    setSavedFor('');
+    if (server && active && selected && !payer && !conflict) {
+      window.electronAPI.agentrun.billingConfirmed({
+        serverId: server.id, repo: project?.repo, harness: active.id, model: selected, box, name: '',
+      }).then(saved => { if (!cancelled && saved) setSavedFor(route); })
+        .catch(() => { /* Without a saved decision the user must confirm again. */ });
+    }
+    return () => { cancelled = true; };
+  }, [server, active, selected, payer, conflict, project?.repo, box, route]);
   const boxes = server?.capabilities?.boxes.filter((b) => b.available) || [];
   const problem = server?.lastError || (server && !server.signedIn ? `Sign in to ${machine.displayName} in Connections first.`
     : server && !active ? 'No harness is available on this server.' : '');
   const close = () => { if (!creating) setTarget(null); };
 
   const start = async () => {
-    if (creating || !active || !server || problem || !selected || !payer) return;
+    if (creating || !active || !server || problem || !canStart) return;
     setCreating(true);
     setError('');
     try {
       if (project) {
-        await createChat(project.id, { harness: active.id, model: selected, box, payer, name: name.trim() || undefined });
+        await createChat(project.id, { harness: active.id, model: selected, box, payer, confirmUnknownPayer, name: name.trim() || undefined });
       } else {
         const session = await window.electronAPI.agentrun.createSession({
           serverId: server.id, name: name.trim() || `${active.label} on ${server.label}`,
-          harness: active.id, model: selected, box, payer,
+          harness: active.id, model: selected, box, payer, confirmUnknownPayer,
         });
         useSessionStore.getState().addSession(session);
         await useSessionStore.getState().setActiveSession(session.id);
@@ -78,7 +96,7 @@ export default function AgentRunChatDialog({ machine, project }: AgentRunChatTar
         {problem || (!server && !loading) ? (
           <button className={btnPrimary} onClick={() => { close(); useWorkspaceStore.getState().editConnection(null); }}>Open Connections</button>
         ) : (
-          <button className={btnPrimary} disabled={loading || creating || !active || !selected || !payer} onClick={start}>
+          <button className={btnPrimary} disabled={loading || creating || !active || !canStart} onClick={start}>
             {creating ? 'Starting…' : 'Start chat'}
           </button>
         )}
@@ -118,7 +136,17 @@ export default function AgentRunChatDialog({ machine, project }: AgentRunChatTar
               <strong className="font-medium text-fg break-words min-w-0">{payer || 'Unknown payer'}</strong>
             </div>
             {!payer && !problem && (
-              <p>{selected ? 'The server must confirm a plan or API account before you can start.' : 'Select a harness with a ready model to start.'}</p>
+              !selected ? <p>Select a harness with a ready model to start.</p>
+                : conflict ? <p role="alert">The server reported conflicting or unsupported payer information.</p>
+                : <>
+                  <p>This server does not say who pays. Its own provider account or plan may be charged.</p>
+                  {savedFor === route ? <p>Confirmed for this server, agent and model.</p> :
+                    <label className="flex items-center gap-2 text-fg">
+                      <input type="checkbox" checked={confirmUnknownPayer}
+                        onChange={e => setAcceptedFor(e.target.checked ? route : '')} />
+                      I accept possible charges for this server, agent and model.
+                    </label>}
+                </>
             )}
           </div>
         </fieldset>

@@ -8,6 +8,8 @@ import { applyPage, timelineMessages, type Timeline } from './agentrun-timeline'
 import { RunStorage, type RunJournal, type PendingSend } from './run-storage';
 
 interface RunEvents {
+  /** Recheck before replaying an unacknowledged first send, including across restarts. */
+  beforeCreate?: () => Promise<void>;
   snapshot: (value: AgentRunSnapshot) => void;
   signedOut: () => void;
 }
@@ -153,7 +155,7 @@ export class RunSession {
     if (needsSignIn(error)) {
       this.close();
       this.events.signedOut();
-      this.error = 'Sign in again in Settings → AgentRun to reconnect this chat.';
+      this.error = 'Sign in again in Settings → Connections to reconnect this chat.';
     } else {
       this.error = messageOf(error);
     }
@@ -249,7 +251,11 @@ export class RunSession {
       ...(send.effort ? { effort: send.effort } : {}),
       ...(fileIds.length ? { file_ids: fileIds } : {}),
     };
-    const run = await this.retry(() => this.client.createRun(this.config.agentId, body, send.key, signal), signal);
+    const run = await this.retry(async () => {
+      await this.events.beforeCreate?.();
+      signal.throwIfAborted();
+      return this.client.createRun(this.config.agentId, body, send.key, signal);
+    }, signal);
     return run.run_id;
   }
 
