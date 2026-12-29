@@ -1,3 +1,4 @@
+import { workspaceUnavailableMessage } from '../../shared/utils/session-backend';
 import { create } from 'zustand';
 import { normalizeEffortForModel } from '../../shared/utils/model-effort';
 import type { Session, ChatMessage, ToolCall, ContentBlock, PermissionRequest, PermissionResponse, QuestionRequest, QuestionResponse, SetupProgressEvent, CompactionStatus, PlanApprovalRequest, PlanApprovalResponse, GStackMode, Harness, TaskTier } from '../../shared/types';
@@ -2222,7 +2223,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     if (!hasElectronAPI) return null;
     try {
       const session = get().sessions.find(s => s.id === sessionId);
-      if (!session) return null;
+      if (!session || workspaceUnavailableMessage(session, 'git')) return null;
 
       // For SSH sessions, use the remote branch query
       let currentBranch: string | null = null;

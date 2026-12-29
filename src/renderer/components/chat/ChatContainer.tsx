@@ -1,3 +1,4 @@
+import { workspaceUnavailableMessage } from '../../../shared/utils/session-backend';
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { MainTopBarLeading, useTopBarControls, dragStyle, TOPBAR_HEIGHT_CLASS } from '../layout/topbar';
 import { useSessionStore, withMaterializedSession, type BackgroundTask } from '../../stores/session.store';
@@ -255,10 +256,9 @@ export default function ChatContainer({ session, onClosePane, headerTabs, hoistH
   const handleViewOutput = useCallback((taskId: string) => {
     const task = sessionBackgroundTasks.find(t => t.id === taskId);
     if (task?.outputFile) {
-      // Open in editor
-      window.electronAPI?.app.openPath(task.outputFile);
+      void window.electronAPI?.fs.openPath(task.outputFile, session.id);
     }
-  }, [sessionBackgroundTasks]);
+  }, [sessionBackgroundTasks, session.id]);
 
   // Extract tasks from TaskCreate/TaskUpdate/TaskList tool calls (new SDK Tasks system)
   // Also supports legacy TodoWrite for backwards compatibility
@@ -704,7 +704,7 @@ export default function ChatContainer({ session, onClosePane, headerTabs, hoistH
         <div className="flex-1" />
 
         <div className="titlebar-no-drag flex min-w-0 items-center gap-2.5" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-          <SessionGitInfo sessionId={session.id} />
+          {!workspaceUnavailableMessage(session, 'git') && <SessionGitInfo sessionId={session.id} />}
           {headerTabs}
         </div>
 

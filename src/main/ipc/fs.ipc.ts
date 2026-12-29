@@ -3,17 +3,12 @@ import { IPC_CHANNELS } from '../../shared/constants/channels';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
-import { spawn } from 'child_process';
+import { hostFor } from '../services/hosts/workspace-host';
 import { createHash } from 'crypto';
 import { sessionService } from './session.ipc';
 import { sshService } from '../services/ssh.service';
 import { chatFilePathFromHref } from '../../shared/utils/chat-links';
 import { isChatMediaPath, parseChatMediaUrl } from '../../shared/utils/chat-media';
-
-const FS_DEBUG = process.env.GREP_DEBUG_FS === '1';
-function debugFs(...args: unknown[]): void {
-  if (FS_DEBUG) console.log(...args);
-}
 
 function stripPathLineSuffix(filePath: string): string {
   const match = filePath.match(/^(.+):(\d+)(?::\d+)?$/);
@@ -27,84 +22,6 @@ function resolveFilePathForSession(filePath: string, worktreePath?: string): str
   const normalized = stripPathLineSuffix(chatFilePathFromHref(filePath));
   if (!worktreePath || path.isAbsolute(normalized)) return normalized;
   return path.resolve(worktreePath, normalized);
-}
-
-export interface FileEntry {
-  name: string;
-  path: string;
-  relativePath: string;
-  type: 'file' | 'folder';
-  extension?: string;
-}
-
-// Directories to skip when listing files
-const IGNORED_DIRS = new Set([
-  'node_modules',
-  '.git',
-  '.next',
-  '__pycache__',
-  '.pytest_cache',
-  'dist',
-  'build',
-  '.venv',
-  'venv',
-  '.idea',
-  '.vscode',
-  'coverage',
-  '.cache',
-  '.turbo',
-]);
-
-async function listFilesRecursive(
-  dirPath: string,
-  basePath: string,
-  maxDepth = 30,  // Deep traversal for complex project structures
-  currentDepth = 0
-): Promise<FileEntry[]> {
-  if (currentDepth >= maxDepth) return [];
-
-  const entries: FileEntry[] = [];
-
-  try {
-    const items = await fs.readdir(dirPath, { withFileTypes: true });
-
-    for (const item of items) {
-      // Skip ignored directories
-      if (item.isDirectory() && IGNORED_DIRS.has(item.name)) continue;
-      // Skip hidden files (except .env files which are often referenced)
-      if (item.name.startsWith('.') && !item.name.startsWith('.env')) continue;
-
-      const fullPath = path.join(dirPath, item.name);
-      const relativePath = path.relative(basePath, fullPath);
-
-      if (item.isDirectory()) {
-        entries.push({
-          name: item.name,
-          path: fullPath,
-          relativePath,
-          type: 'folder',
-        });
-
-        // Recurse into subdirectories
-        const subEntries = await listFilesRecursive(fullPath, basePath, maxDepth, currentDepth + 1);
-        entries.push(...subEntries);
-      } else if (item.isFile()) {
-        const ext = path.extname(item.name).toLowerCase();
-        // Include all files - no filtering
-        entries.push({
-          name: item.name,
-          path: fullPath,
-          relativePath,
-          type: 'file',
-          extension: ext,
-        });
-      }
-    }
-  } catch (error) {
-    console.error(`Error listing directory ${dirPath}:`, error);
-  }
-
-  return entries;
 }
 
 interface SearchMatch {
@@ -154,106 +71,57 @@ function parseGrepOutput(output: string, basePath: string, maxResults: number): 
   return results;
 }
 
-export function registerFsHandlers(ipcMain: IpcMain): void {
-  // List files in session working directory
-  ipcMain.handle(IPC_CHANNELS.FS_LIST_FILES, async (_event, sessionId: string, query?: string) => {
-    debugFs('[FS] listFiles called for session:', sessionId, 'query:', query);
-    const session = await sessionService.getSession(sessionId);
-    debugFs('[FS] Session found:', session?.id, 'worktreePath:', session?.worktreePath, 'isSSH:', !!session?.sshConfig);
-    if (!session?.worktreePath) {
-      debugFs('[FS] No worktreePath - returning empty array');
-      return [];
-    }
-
-    // Check if this is an SSH session
-    if (session.sshConfig) {
-      debugFs('[FS] SSH session detected - using remote file listing');
-      try {
-        const files = await sshService.listRemoteFilesRecursive(
-          sessionId,
-          session.sshConfig,
-          session.worktreePath,
-          session.worktreePath
-        );
-        debugFs('[FS] Found', files.length, 'remote files');
-
-        // Filter by query if provided
-        if (query && query.trim()) {
-          const lowerQuery = query.toLowerCase();
-          return files.filter(
-            (f) =>
-              f.name.toLowerCase().includes(lowerQuery) ||
-              f.relativePath.toLowerCase().includes(lowerQuery)
-          ).slice(0, 50);
-        }
-
-        return files;
-      } catch (error) {
-        console.error('[FS] Failed to list remote files:', error);
-        return [];
+// No sessionless workspace operations. Project setup is handled by DEV_CHECK_WORKTREE_SETUP.
+async function fileWorkspace(sessionId: string, capability: 'files.read' | 'files.write' = 'files.read') {
+  const session = sessionId && await sessionService.getSession(sessionId);
+  if (!session || session.id !== sessionId) throw new Error('Chat not found. File access is disabled.');
+  const host = hostFor(session);
+  host.require(capability);
+  if (host.kind === 'ssh' && session.sshConfig) {
+    const root = session.worktreePath || session.sshConfig.remoteWorkdir || '~';
+    if (root !== session.worktreePath || !path.posix.isAbsolute(root)) {
+      let worktreePath = root;
+      if (!path.posix.isAbsolute(root)) {
+        // Desktop path.resolve would prepend the Mac cwd to an SSH "~" root.
+        const home = await sshService.runRemoteCommand(sessionId, session.sshConfig, 'printf %s "$HOME"');
+        if (!path.posix.isAbsolute(home)) throw new Error('Cannot resolve the SSH home directory.');
+        worktreePath = path.posix.resolve(home, root.replace(/^~(\/|$)/, ''));
       }
+      const resolved = { ...session, worktreePath };
+      return { session: resolved, host: hostFor(resolved) };
     }
+  }
+  return { session, host };
+}
 
-    // Local file listing
-    const files = await listFilesRecursive(session.worktreePath, session.worktreePath);
-    debugFs('[FS] Found', files.length, 'local files');
-
-    // Filter by query if provided
-    if (query && query.trim()) {
-      const lowerQuery = query.toLowerCase();
-      return files.filter(
-        (f) =>
-          f.name.toLowerCase().includes(lowerQuery) ||
-          f.relativePath.toLowerCase().includes(lowerQuery)
-      ).slice(0, 50); // Limit filtered results
-    }
-
-    // Return all files (the UI will handle filtering)
-    return files;
+export function registerFsHandlers(ipcMain: IpcMain): void {
+  ipcMain.handle(IPC_CHANNELS.FS_LIST_FILES, async (_event, sessionId: string, query?: string) => {
+    const { session, host } = await fileWorkspace(sessionId);
+    if (!session.worktreePath) return [];
+    const files = await host.files.list();
+    if (!query?.trim()) return files;
+    const lowerQuery = query.toLowerCase();
+    return files.filter(f => f.name.toLowerCase().includes(lowerQuery) ||
+      f.relativePath.toLowerCase().includes(lowerQuery)).slice(0, 50);
   });
 
-  // Read file content - supports both local and SSH sessions
-  ipcMain.handle(IPC_CHANNELS.FS_READ_FILE, async (_event, filePath: string, sessionId?: string) => {
-    debugFs('[FS] FS_READ_FILE called, filePath:', filePath, 'sessionId:', sessionId);
+  ipcMain.handle(IPC_CHANNELS.FS_READ_FILE, async (_event, filePath: string, sessionId: string) => {
     try {
-      const session = sessionId ? await sessionService.getSession(sessionId) : undefined;
-      const normalizedFilePath = resolveFilePathForSession(filePath, session?.worktreePath);
-      if (sessionId) {
-        debugFs('[FS] Session found:', !!session, 'has sshConfig:', !!session?.sshConfig);
-        if (session?.sshConfig) {
-          debugFs('[FS] Reading file from SSH session:', normalizedFilePath);
-          const remoteContent = await sshService.readRemoteFile(sessionId, session.sshConfig, normalizedFilePath);
-          debugFs('[FS] SSH read successful, content length:', remoteContent.length);
-          return { success: true, content: remoteContent };
-        }
-      }
-
-      // Local file read
-      debugFs('[FS] Reading local file:', normalizedFilePath);
-      // Read images as base64, everything else as UTF-8
-      const isImage = /\.(png|jpe?g|gif|svg|webp|ico|bmp)$/i.test(normalizedFilePath);
-      if (isImage) {
-        const buffer = await fs.readFile(normalizedFilePath);
-        const base64 = buffer.toString('base64');
-        const ext = normalizedFilePath.split('.').pop()?.toLowerCase() || 'png';
-        const mime = ext === 'svg' ? 'svg+xml' : ext === 'jpg' ? 'jpeg' : ext;
-        return { success: true, content: `data:image/${mime};base64,${base64}` };
-      }
-      const content = await fs.readFile(normalizedFilePath, 'utf-8');
-      return { success: true, content };
+      const { session, host } = await fileWorkspace(sessionId);
+      const normalizedFilePath = resolveFilePathForSession(filePath, session.worktreePath || session.repoPath);
+      return { success: true, content: await host.files.read(normalizedFilePath) };
     } catch (error) {
-      console.error('[FS] Read file error:', error);
       return { success: false, error: (error as Error).message };
     }
   });
 
   // Open generated artifacts in the host OS. Resolve relative Markdown links
   // against the session worktree instead of Electron's process cwd.
-  ipcMain.handle(IPC_CHANNELS.FS_OPEN_PATH, async (_event, filePath: string, sessionId?: string) => {
+  ipcMain.handle(IPC_CHANNELS.FS_OPEN_PATH, async (_event, filePath: string, sessionId: string) => {
     try {
-      const session = sessionId ? await sessionService.getSession(sessionId) : undefined;
-      const resolvedPath = resolveFilePathForSession(filePath, session?.worktreePath);
-      if (session?.sshConfig) {
+      const { session, host } = await fileWorkspace(sessionId);
+      const resolvedPath = resolveFilePathForSession(filePath, session.worktreePath || session.repoPath);
+      if (host.kind === 'ssh' && session.sshConfig) {
         const fingerprint = createHash('sha256')
           .update(`${session.id}\0${resolvedPath}`)
           .digest('hex')
@@ -267,6 +135,7 @@ export function registerFsHandlers(ipcMain: IpcMain): void {
           ? { success: false, path: localPath, error }
           : { success: true, path: localPath };
       }
+      if (host.kind !== 'local' && host.kind !== 'docker') throw new Error('Opening files is unavailable on this host.');
       const error = await shell.openPath(resolvedPath);
       return error
         ? { success: false, path: resolvedPath, error }
@@ -276,41 +145,13 @@ export function registerFsHandlers(ipcMain: IpcMain): void {
     }
   });
 
-  // Write file content (creates parent directories if needed) - supports SSH sessions via sessionId
-  ipcMain.handle(IPC_CHANNELS.FS_WRITE_FILE, async (_event, filePath: string, content: string, sessionId?: string) => {
-    debugFs('[FS] FS_WRITE_FILE called, filePath:', filePath, 'sessionId:', sessionId);
+  ipcMain.handle(IPC_CHANNELS.FS_WRITE_FILE, async (_event, filePath: string, content: string, sessionId: string) => {
     try {
-      const session = sessionId ? await sessionService.getSession(sessionId) : undefined;
-      const normalizedFilePath = resolveFilePathForSession(filePath, session?.worktreePath);
-      if (sessionId) {
-        debugFs('[FS] Session found:', !!session, 'has sshConfig:', !!session?.sshConfig);
-        if (session?.sshConfig) {
-          debugFs('[FS] Writing file to remote SSH session:', normalizedFilePath);
-          await sshService.writeRemoteFile(sessionId, session.sshConfig, normalizedFilePath, content);
-          debugFs('[FS] Remote write successful');
-          return { success: true };
-        }
-      }
-
-      // Local file write — validate path is within session's worktree
-      const resolvedPath = path.resolve(normalizedFilePath);
-      if (sessionId) {
-        if (session?.worktreePath) {
-          const resolvedWorktree = path.resolve(session.worktreePath);
-          if (!resolvedPath.startsWith(resolvedWorktree + path.sep) && resolvedPath !== resolvedWorktree) {
-            console.error('[FS] Path validation failed: write outside worktree', resolvedPath, 'worktree:', resolvedWorktree);
-            return { success: false, error: 'Path is outside the session worktree' };
-          }
-        }
-      }
-
-      debugFs('[FS] Writing local file:', resolvedPath);
-      const dir = path.dirname(resolvedPath);
-      await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(resolvedPath, content, 'utf-8');
+      const { session, host } = await fileWorkspace(sessionId, 'files.write');
+      const normalizedFilePath = resolveFilePathForSession(filePath, session.worktreePath || session.repoPath);
+      await host.files.write(normalizedFilePath, content);
       return { success: true };
     } catch (error) {
-      console.error('[FS] Write file error:', error);
       return { success: false, error: (error as Error).message };
     }
   });
@@ -322,59 +163,44 @@ export function registerFsHandlers(ipcMain: IpcMain): void {
     searchTerm: string,
     options?: { caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean; maxResults?: number }
   ) => {
-    const session = await sessionService.getSession(sessionId);
-    if (!session?.worktreePath || !searchTerm) return [];
+    const { session, host } = await fileWorkspace(sessionId);
+    if (!session.worktreePath || !searchTerm) return [];
 
     const maxResults = options?.maxResults || 200;
 
-    return new Promise((resolve) => {
-      const args = [
-        '-rn',
-        '--include=*.ts', '--include=*.tsx', '--include=*.js', '--include=*.jsx',
-        '--include=*.json', '--include=*.py', '--include=*.rb', '--include=*.go',
-        '--include=*.rs', '--include=*.java', '--include=*.c', '--include=*.cpp',
-        '--include=*.h', '--include=*.hpp', '--include=*.cs', '--include=*.php',
-        '--include=*.swift', '--include=*.kt', '--include=*.scala', '--include=*.html',
-        '--include=*.css', '--include=*.scss', '--include=*.yaml', '--include=*.yml',
-        '--include=*.xml', '--include=*.sql', '--include=*.sh', '--include=*.md',
-        '--include=*.toml', '--include=*.vue', '--include=*.svelte',
-        '--exclude-dir=node_modules', '--exclude-dir=.git', '--exclude-dir=dist',
-        '--exclude-dir=build', '--exclude-dir=.next', '--exclude-dir=__pycache__',
-        '--exclude-dir=.venv', '--exclude-dir=venv', '--exclude-dir=coverage',
-      ];
+    const args = [
+      '-rn',
+      '--include=*.ts', '--include=*.tsx', '--include=*.js', '--include=*.jsx',
+      '--include=*.json', '--include=*.py', '--include=*.rb', '--include=*.go',
+      '--include=*.rs', '--include=*.java', '--include=*.c', '--include=*.cpp',
+      '--include=*.h', '--include=*.hpp', '--include=*.cs', '--include=*.php',
+      '--include=*.swift', '--include=*.kt', '--include=*.scala', '--include=*.html',
+      '--include=*.css', '--include=*.scss', '--include=*.yaml', '--include=*.yml',
+      '--include=*.xml', '--include=*.sql', '--include=*.sh', '--include=*.md',
+      '--include=*.toml', '--include=*.vue', '--include=*.svelte',
+      '--exclude-dir=node_modules', '--exclude-dir=.git', '--exclude-dir=dist',
+      '--exclude-dir=build', '--exclude-dir=.next', '--exclude-dir=__pycache__',
+      '--exclude-dir=.venv', '--exclude-dir=venv', '--exclude-dir=coverage',
+    ];
 
-      if (!options?.caseSensitive) args.push('-i');
-      if (options?.wholeWord) args.push('-w');
-      if (!options?.regex) args.push('-F');
+    if (!options?.caseSensitive) args.push('-i');
+    if (options?.wholeWord) args.push('-w');
+    if (!options?.regex) args.push('-F');
 
-      args.push('--', searchTerm, session.worktreePath);
+    args.push('--', searchTerm, session.worktreePath);
 
-      const grep = spawn('grep', args, { cwd: session.worktreePath });
-
-      let output = '';
-      grep.stdout.on('data', (chunk: Buffer) => { output += chunk.toString(); });
-      grep.stderr.on('data', (chunk: Buffer) => {
-        debugFs('[FS] grep stderr:', chunk.toString().slice(0, 200));
-      });
-
-      grep.on('close', () => {
-        const results = parseGrepOutput(output, session.worktreePath, maxResults);
-        resolve(results);
-      });
-
-      // Kill after 5 seconds to prevent hanging on huge repos
-      setTimeout(() => { grep.kill(); }, 5000);
-    });
+    const output = await host.exec(['grep', ...args]);
+    return parseGrepOutput(output, session.worktreePath, maxResults);
   });
 
   // Search for symbols (functions, classes, methods, etc.)
   ipcMain.handle(IPC_CHANNELS.FS_SEARCH_SYMBOLS, async (_event, sessionId: string, query: string) => {
-    const session = await sessionService.getSession(sessionId);
-    if (!session?.worktreePath || !query?.trim()) {
+    const { session, host } = await fileWorkspace(sessionId);
+    if (!session.worktreePath || !query?.trim()) {
       return [];
     }
 
-    const files = await listFilesRecursive(session.worktreePath, session.worktreePath);
+    const files = await host.files.list();
     const symbolResults: Array<{
       name: string;
       kind: string;
@@ -410,7 +236,7 @@ export function registerFsHandlers(ipcMain: IpcMain): void {
 
     for (const file of files.filter((f) => f.type === 'file').slice(0, 100)) {
       try {
-        const content = await fs.readFile(file.path, 'utf-8');
+        const content = await host.files.read(file.path);
         const lines = content.split('\n');
 
         for (let i = 0; i < lines.length; i++) {
@@ -503,11 +329,12 @@ async function cachedRemoteMedia(sessionId: string, sshConfig: Parameters<typeof
 
 export async function resolveChatMediaFile(url: string): Promise<string | null> {
   const parsed = parseChatMediaUrl(url);
-  if (!parsed) return null;
-  const session = parsed.sessionId ? await sessionService.getSession(parsed.sessionId) : undefined;
-  const filePath = resolveFilePathForSession(parsed.filePath, session?.worktreePath);
-  // Only media files: a model-written image link must not become a way to read arbitrary files.
+  if (!parsed?.sessionId) return null;
+  const workspace = await fileWorkspace(parsed.sessionId).catch(() => null);
+  if (!workspace) return null;
+  const { session, host } = workspace;
+  const filePath = resolveFilePathForSession(parsed.filePath, session.worktreePath || session.repoPath);
   if (!isChatMediaPath(filePath)) return null;
-  if (session?.sshConfig) return cachedRemoteMedia(session.id, session.sshConfig, filePath);
-  return filePath;
+  if (host.kind === 'ssh' && session.sshConfig) return cachedRemoteMedia(session.id, session.sshConfig, filePath);
+  return host.kind === 'local' || host.kind === 'docker' ? filePath : null;
 }

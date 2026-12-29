@@ -11,6 +11,7 @@ interface ChatMarkdownLinkProps {
 }
 
 export default function ChatMarkdownLink({ href = '', sessionId, children }: ChatMarkdownLinkProps) {
+  const [openError, setOpenError] = React.useState<string>();
   const linkText = typeof children === 'string' ? children : String(children);
   const kind = classifyChatLink(href, linkText);
   const isLocal = kind === 'local-editor' || kind === 'local-artifact';
@@ -24,11 +25,12 @@ export default function ChatMarkdownLink({ href = '', sessionId, children }: Cha
   const shortLabel = linkText === href ? shortGithubLabel(href) : undefined;
 
   const activate = async (): Promise<void> => {
+    if (isLocal && !sessionId) return;
     if (kind === 'local-editor') {
-      await useEditorStore.getState().openFile(chatFilePathFromHref(href));
+      await useEditorStore.getState().openFile(chatFilePathFromHref(href), undefined, sessionId);
       return;
     }
-    if (kind === 'local-artifact') {
+    if (kind === 'local-artifact' && sessionId) {
       const result = await window.electronAPI.fs.openPath(href, sessionId);
       if (!result.success) throw new Error(result.error || `Could not open ${href}`);
       return;
@@ -37,24 +39,32 @@ export default function ChatMarkdownLink({ href = '', sessionId, children }: Cha
   };
 
   return (
-    <a
-      href={href}
-      target={kind === 'anchor' ? undefined : '_blank'}
-      rel={kind === 'anchor' ? undefined : 'noopener noreferrer'}
-      onClick={(event) => {
-        if (kind === 'anchor') return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (!href) return;
-        void activate().catch((error) => {
-          console.error(`[Chat] Failed to open link ${href}:`, error);
-        });
-      }}
-      className={`${isLocal ? 'font-mono text-[0.92em]' : ''} [&_code]:!text-accent-text hover:[&_code]:!text-[#B5D3FF] hover:[&_code]:bg-[#262626] text-accent-text hover:text-[#B5D3FF] underline decoration-[rgba(141,187,255,0.35)] underline-offset-2 hover:decoration-current cursor-pointer`}
-      title={title ?? (shortLabel ? href : undefined)}
-    >
-      {shortLabel ?? children}
-    </a>
+    <>
+      <a
+        href={isLocal ? undefined : href}
+        role={isLocal ? 'link' : undefined}
+        tabIndex={isLocal ? 0 : undefined}
+        onKeyDown={event => { if (isLocal && event.key === 'Enter') event.currentTarget.click(); }}
+        target={kind === 'anchor' ? undefined : '_blank'}
+        rel={kind === 'anchor' ? undefined : 'noopener noreferrer'}
+        onClick={(event) => {
+          if (kind === 'anchor') return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (!href) return;
+          setOpenError(undefined);
+          void activate().catch((error) => {
+            if (isLocal) setOpenError((error as Error).message);
+            console.error(`[Chat] Failed to open link ${href}:`, error);
+          });
+        }}
+        className={`${isLocal ? 'font-mono text-[0.92em]' : ''} [&_code]:!text-accent-text hover:[&_code]:!text-[#B5D3FF] hover:[&_code]:bg-[#262626] text-accent-text hover:text-[#B5D3FF] underline decoration-[rgba(141,187,255,0.35)] underline-offset-2 hover:decoration-current cursor-pointer`}
+        title={title ?? (shortLabel ? href : undefined)}
+      >
+        {shortLabel ?? children}
+      </a>
+      {openError && <span role="status" className="ml-1 text-fg-4">{openError}</span>}
+    </>
   );
 }
 

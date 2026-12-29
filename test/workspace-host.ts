@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Module from 'node:module';
+import type { Session } from '../src/shared/types';
 import { IPC_CHANNELS as C } from '../src/shared/constants/channels';
 import { chatMediaSrc } from '../src/shared/utils/chat-media';
 
@@ -19,6 +20,7 @@ const sessions = [
   { ...local, id: 'docker', containerId: 'box' },
   { ...local, id: 'ssh', sshConfig: { host: 'ssh.example', username: 'user', remoteWorkdir: root } },
   { ...remote, id: 'mixed', containerId: 'box' },
+  { ...local, id: 'ssh-home', worktreePath: '~/repo', sshConfig: { host: 'ssh.example', remoteWorkdir: '~/repo' } },
 ];
 const session = (id: string) => id === 'mismatched' ? local : sessions.find(s => s.id === id);
 let calls: string[] = [];
@@ -26,10 +28,12 @@ beforeEach(() => { calls = []; });
 const record = (name: string, result?: unknown) => () => { calls.push(name); return result; };
 const channel = Object.assign(new EventEmitter(), { stderr: new EventEmitter() });
 const sshService = {
-  createShell: record('ssh.shell', channel), readRemoteFile: record('ssh.read', 'remote'),
+  createShell: record('ssh.shell', channel),
+  readRemoteFile: (id: string, _config: unknown, path: string) =>
+    record(id === 'ssh-home' ? 'ssh.read ' + path : 'ssh.read', 'remote')(),
   writeRemoteFile: record('ssh.write'), getRemoteBranch: async () => record('ssh.branch', 'remote')(),
   listRemoteFilesRecursive: record('ssh.list', []),
-  runRemoteCommand: record('ssh.exec', ''),
+  runRemoteCommand: (id: string) => record('ssh.exec', id === 'ssh-home' ? '/home/test' : '')(),
 };
 class GitService {
   constructor() {
@@ -178,5 +182,30 @@ test('a local write cannot escape the worktree', async () => {
   await ready;
   const result = await invoke(C.FS_WRITE_FILE, '../escape', 'data', local.id);
   assert.deepEqual(result, { success: false, error: 'Path is outside the session worktree' });
+  assert.deepEqual(calls, []);
+});
+
+test('SSH resolves a home-relative worktree on the remote machine', async () => {
+  await ready;
+  await invoke(C.FS_READ_FILE, 'src/file.ts:42', 'ssh-home');
+  assert.deepEqual(calls, ['ssh.exec', 'ssh.read /home/test/repo/src/file.ts']);
+});
+
+test('AgentRun host methods refuse direct use even without an IPC check', async () => {
+  await ready;
+  const { hostFor } = await import('../src/main/services/hosts/workspace-host');
+  const host = hostFor(remote as Session);
+  assert.equal(host.kind, 'agentrun');
+  assert.equal(host.capabilities.size, 0);
+  assert.deepEqual(await host.state(), {
+    kind: 'unavailable', reason: 'This chat runs on box.example. Its terminal is not available yet.',
+  });
+  await assert.rejects(host.wake(), denied);
+  await assert.rejects(host.spawn('pty'), denied);
+  await assert.rejects(host.exec(['git', 'status']), denied);
+  await assert.rejects(host.files.list(), denied);
+  await assert.rejects(host.files.read('../x'), denied);
+  await assert.rejects(host.files.write('/tmp/x', 'content'), denied);
+  assert.throws(() => host.git(), denied);
   assert.deepEqual(calls, []);
 });

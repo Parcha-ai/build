@@ -259,6 +259,10 @@ export function registerDevHandlers(ipcMain: IpcMain): void {
 
       return {
         success: true,
+        // Read only the known setup file before the user creates a chat.
+        setupContent: scriptExists || instructionsExist
+          ? await fs.readFile(scriptExists ? scriptPath : instructionsPath, 'utf-8').catch(() => undefined)
+          : undefined,
         hasScript: scriptExists,
         hasInstructions: instructionsExist,
         scriptPath: scriptExists ? scriptPath : undefined,

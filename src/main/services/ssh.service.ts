@@ -760,17 +760,15 @@ export class SSHService {
    */
   async readRemoteFile(sessionId: string, config: SSHConfig, filePath: string): Promise<string> {
     const normalizedFilePath = this.stripPathLineSuffix(filePath);
-    const connectionInfo = this.connections.get(sessionId);
-    if (!connectionInfo) {
-      throw new Error(`No SSH connection found for session ${sessionId}`);
-    }
+    // Listing can use a temporary connection. Reconnect for reads from idle chats.
+    const client = await this.getConnection(sessionId, config);
 
     // Use cat to read the file, escape single quotes in path
     const escapedPath = normalizedFilePath.replace(/'/g, "'\\''");
     const command = `cat '${escapedPath}'`;
 
     try {
-      const content = await this.execCommand(connectionInfo.client, command);
+      const content = await this.execCommand(client, command);
       return content;
     } catch (error) {
       throw new Error(`Failed to read remote file ${normalizedFilePath}: ${(error as Error).message}`);

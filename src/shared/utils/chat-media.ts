@@ -21,6 +21,8 @@ export function isChatMediaPath(filePath: string): boolean {
 export function chatMediaSrc(src: string | undefined, sessionId?: string): string | undefined {
   if (!src) return src;
   if (/^(https?:|data:|blob:)/i.test(src)) return src;
+  // Never accept a model-supplied protocol URL with another chat's ID.
+  if (/^build-media:/i.test(src.trim().replace(/[\r\n\t]/g, ''))) return undefined;
   let filePath = src;
   if (/^file:\/\//i.test(filePath)) {
     try {
@@ -31,8 +33,8 @@ export function chatMediaSrc(src: string | undefined, sessionId?: string): strin
   }
   if (/^[a-z][a-z0-9+.-]*:/i.test(filePath)) return src;
   if (!isChatMediaPath(filePath.split(/[?#]/)[0])) return src;
-  const params = new URLSearchParams({ path: filePath });
-  if (sessionId) params.set('session', sessionId);
+  if (!sessionId) return undefined;
+  const params = new URLSearchParams({ path: filePath, session: sessionId });
   return `${CHAT_MEDIA_SCHEME}://file/?${params.toString()}`;
 }
 

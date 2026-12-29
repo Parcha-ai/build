@@ -286,9 +286,9 @@ export default function EditorPanel({ onClose }: EditorPanelProps) {
               Save
             </button>
           )}
-          {activeTab && (
+          {activeTab && activeSessionId && (
             <button
-              onClick={() => window.electronAPI.app.openPath(activeTab.filePath)}
+              onClick={() => window.electronAPI.fs.openPath(activeTab.filePath, activeSessionId)}
               className="w-7 h-7 flex items-center justify-center text-fg-4 hover:text-fg hover:bg-claude-surface-hover transition-colors"
               title="Open in external editor"
             >
