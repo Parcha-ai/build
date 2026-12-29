@@ -58,7 +58,7 @@ test('two windows share one reader, sleep and quit detach, wake catches up witho
   const address = server.address();
   assert(address && typeof address !== 'string');
   const client = new AgentRunClient('http://127.0.0.1:' + address.port);
-  const session = { agentrunConfig: { serverId: 's', agentId: 'a', runId: 'r', harness: 'codex' } };
+  const session = { id: 'chat', agentrunConfig: { serverId: 's', agentId: 'a', runId: 'r', harness: 'codex' } };
   // Use the real main-process registry and real HTTP connections with simulated Electron events.
   const mocks = new Map<string, unknown>([
     ['electron', { app, powerMonitor }],

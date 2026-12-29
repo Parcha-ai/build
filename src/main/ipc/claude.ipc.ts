@@ -84,6 +84,8 @@ async function resolveCrossHarnessWorkflowMessage(
     const activeSession = session === undefined
       ? await sessionService.getSession(sessionId).catch(() => null)
       : session;
+    // A queued injection can enter here without passing through CLAUDE_SEND_MESSAGE.
+    if (agentRunService.config(sessionId)) return message;
     const resolved = await slashWorkflowService.resolveInvocation(sessionId, message, activeSession);
     if (!resolved) return message;
 
@@ -1666,6 +1668,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
 
   // Ephemeral side question (/btw) — direct API call, no history pollution
   ipcMain.handle(IPC_CHANNELS.CLAUDE_BTW_ASK, async (_, sessionId: string, question: string) => {
+    agentRunService.refuseNativeAction(sessionId, '/btw');
     const mainWindow = getMainWindow();
     if (!mainWindow) return;
     claudeService.setMainWindow(mainWindow);
@@ -1674,6 +1677,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
 
   // Remote control — spawn `claude remote-control` as a child process
   ipcMain.handle(IPC_CHANNELS.CLAUDE_RC_START, async (_, sessionId: string) => {
+    agentRunService.refuseNativeAction(sessionId, 'Phone control');
     const mainWindow = getMainWindow();
     if (!mainWindow) return;
     claudeService.setMainWindow(mainWindow);
@@ -1681,11 +1685,13 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.CLAUDE_RC_STOP, async (_, sessionId: string) => {
+    agentRunService.refuseNativeAction(sessionId, 'Phone control');
     claudeService.stopRemoteControl(sessionId);
   });
 
   // Rewind preview — dry-run to see what files would change
   ipcMain.handle(IPC_CHANNELS.CLAUDE_REWIND_PREVIEW, async (_, sessionId: string, messageId: string) => {
+    agentRunService.refuseNativeAction(sessionId, 'Rewind');
     const queryObj = claudeService.getActiveQuery(sessionId);
     if (!queryObj) {
       return { canRewind: false, filesChanged: [], insertions: 0, deletions: 0, error: 'No active query for session' };
@@ -1701,6 +1707,7 @@ export function registerClaudeHandlers(ipcMain: IpcMain): void {
 
   // Rewind execute — actually rewind files and fork session
   ipcMain.handle(IPC_CHANNELS.CLAUDE_REWIND_EXECUTE, async (_, sessionId: string, messageId: string) => {
+    agentRunService.refuseNativeAction(sessionId, 'Rewind');
     const queryObj = claudeService.getActiveQuery(sessionId);
     if (!queryObj) {
       return { canRewind: false, filesChanged: [], insertions: 0, deletions: 0, error: 'No active query for session' };

@@ -2,6 +2,8 @@ import { app, powerMonitor, type IpcMain, type WebContents } from 'electron';
 import path from 'node:path';
 import type { AgentRunSessionConfig, AgentRunSnapshot, Session } from '../../../shared/types';
 import { IPC_CHANNELS } from '../../../shared/constants/channels';
+import { agentRunChatConfig, checkAgentRunCommand } from '../../../shared/utils/agentrun-chat';
+import { secureKeysService } from '../secure-keys.service';
 import { CachedStore } from '../../cached-store';
 import { getSessionStoreName } from '../../store-names';
 import { agentRunServersService } from './agentrun-servers.service';
@@ -76,7 +78,12 @@ class AgentRunService {
   }
 
   config(id: string): AgentRunSessionConfig | undefined {
-    return (sessions.get(`sessions.${id}`) as Session | undefined)?.agentrunConfig;
+    const session = (sessions.get(`sessions.${id}`) ?? sessions.get(`discoveredSessions.${id}`)) as Session | undefined;
+    return agentRunChatConfig(session);
+  }
+
+  refuseNativeAction(id: string, action: string): void {
+    if (this.config(id)) throw new Error(`${action} is not supported in AgentRun chats.`);
   }
 
   private owner(id: string, config: AgentRunSessionConfig): RunSession {
@@ -95,7 +102,8 @@ class AgentRunService {
         const current = this.config(id);
         if (!current) return;
         if (snapshot.runId && (current.runId !== snapshot.runId || current.effort !== snapshot.effort)) {
-          sessions.set(`sessions.${id}.agentrunConfig`, {
+          const collection = sessions.has(`sessions.${id}`) ? 'sessions' : 'discoveredSessions';
+          sessions.set(`${collection}.${id}.agentrunConfig`, {
             ...current, runId: snapshot.runId, effort: snapshot.effort, cursor: undefined,
           });
         }
@@ -109,13 +117,14 @@ class AgentRunService {
   }
 
   private watch(id: string): void {
-    const config = this.config(id);
-    if (!config) return;
+    let config: AgentRunSessionConfig | undefined;
     try {
+      config = this.config(id);
+      if (!config) return;
       this.owner(id, config).open();
     } catch (error) {
       const snapshot: AgentRunSnapshot = {
-        sessionId: id, messages: [], running: false, runId: config.runId, effort: config.effort,
+        sessionId: id, messages: [], running: false, runId: config?.runId, effort: config?.effort,
         error: error instanceof Error ? error.message : String(error),
       };
       try { snapshot.messages = this.messages(id); } catch { /* Report the original storage error. */ }
@@ -124,6 +133,11 @@ class AgentRunService {
   }
 
   send(id: string, config: AgentRunSessionConfig, input: ChatInput): void {
+    // Validate before persisting text or resolving credentials, including direct IPC callers.
+    checkAgentRunCommand(input.text);
+    if (secureKeysService.getSessionKeys(id).length || /\[SECURE_KEY:/i.test(input.text) || secureKeysService.detectKeys(input.text).length) {
+      throw new Error('AgentRun chats do not support secure variables or keys. Remove them before sending.');
+    }
     if (this.suspended) throw new Error('AgentRun is disconnected while Build sleeps.');
     // Persist a newly created session before the first remote write, even if the cache timer has not fired.
     if (!config.runId) sessions.flushToDisk();

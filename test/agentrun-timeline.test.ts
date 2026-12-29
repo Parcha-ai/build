@@ -47,8 +47,8 @@ test('timeline order uses seq and retains identical messages with different ids'
 });
 
 test('server address and cookie normalization', () => {
-  assert.equal(normalizeServerUrl('agentrun.m.parcha.dev'), 'https://agentrun.m.parcha.dev');
-  assert.equal(normalizeServerUrl('https://agentrun.m.parcha.dev/v2/'), 'https://agentrun.m.parcha.dev');
+  assert.equal(normalizeServerUrl('server.example.invalid'), 'https://server.example.invalid');
+  assert.equal(normalizeServerUrl('https://server.example.invalid/v2/'), 'https://server.example.invalid');
   assert.equal(normalizeServerUrl('http://localhost:7340/'), 'http://localhost:7340');
   assert.equal(sessionCookieFrom(['__Host-agentrun-session=abc; Path=/; Secure; HttpOnly']), '__Host-agentrun-session=abc');
   assert.equal(sessionCookieFrom(['agentrun-7340-session=xyz; Path=/']), 'agentrun-7340-session=xyz');

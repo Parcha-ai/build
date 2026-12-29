@@ -5,7 +5,7 @@ import NewChatSettingsRow from './NewChatSettingsRow';
 import { isCaptainSession } from '../../../shared/utils/captain';
 import { annotationChipLabel, annotationOf } from '../../../shared/utils/browser-annotations';
 import { useChatDraftStore } from '../../stores/chat-draft.store';
-import { agentRunPlaceholder } from '../../utils/session-input';
+import { admitAgentRunDraft, agentRunInput, agentRunPlaceholder, showComposerAction } from '../../utils/session-input';
 import { useSessionStore, type PermissionMode, type ThinkingMode, type EffortLevel, migrateThinkingMode, normalizePermissionModeForModel, getSupportedPermissionModes, supportsEffortLevel } from '../../stores/session.store';
 import { getKnownModelPricing } from '../../../shared/config/model-pricing';
 import { useUIStore } from '../../stores/ui.store';
@@ -533,7 +533,9 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   }, []);
 
   // Per-session data selectors — only re-render when THIS session's data changes
-  const agentRun = useSessionStore((s) => s.sessions.find((session) => session.id === sessionId)?.agentrunConfig);
+  const chatSession = useSessionStore((s) => s.sessions.find((session) => session.id === sessionId));
+  const { config: agentRun, error: unavailable } = agentRunInput(chatSession);
+  const nativeComposer = Boolean(chatSession && !agentRun && !unavailable);
   const agentRunStatus = useSessionStore((s) => s.agentRunStatus[sessionId]);
   const awaitingAgentRunApproval = useSessionStore((s) => Boolean(agentRun && s.pendingPermission[sessionId]));
   const agentRunError = agentRunStatus?.localError || agentRunStatus?.error;
@@ -730,10 +732,10 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
   // Load available models on mount
   useEffect(() => {
-    if (availableModels.length === 0) {
+    if (nativeComposer && availableModels.length === 0) {
       loadAvailableModels();
     }
-  }, []);
+  }, [nativeComposer]);
 
   // Load message history for the active tab/session.
   useEffect(() => {
@@ -1040,6 +1042,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
   // Load commands, skills, and agents when session changes
   useEffect(() => {
+    if (!nativeComposer) return;
     // Always seed the builtin commands so the autocomplete works even if
     // session lookup or extensions IPC fails (e.g. SSH session before worktree
     // is set up). These are the always-available items.
@@ -1118,7 +1121,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     return () => {
       cancelled = true;
     };
-  }, [sessionId, sessionProjectPath, extensionReload]);
+  }, [sessionId, sessionProjectPath, extensionReload, nativeComposer]);
 
   useEffect(() => {
     if (showCommands && extensionScanFailedRef.current) {
@@ -1132,6 +1135,8 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     const value = e.target.value;
     const cursorPos = e.target.selectionStart;
     setMessage(value);
+    // A remote slash command or @mention belongs to the remote harness.
+    if (!nativeComposer) return;
 
     const textBeforeCursor = value.slice(0, cursorPos);
 
@@ -1211,7 +1216,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     setShowCommands(false);
     setCommandQuery('');
     setCommandStartIndex(-1);
-  }, [setMessage]);
+  }, [setMessage, nativeComposer]);
 
   // Handle mention selection
   const handleMentionSelect = useCallback(
@@ -1350,7 +1355,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
   const handleSubmit = async (planNudgeAction?: 'switch-to-plan' | 'keep-current' | 'suppress') => {
     if (!message.trim() && attachments.length === 0) return;
-    if (disabled || awaitingAgentRunApproval) return;
+    if (disabled || awaitingAgentRunApproval || unavailable || !chatSession) return;
 
     // Intercept /btw — ephemeral side question (not added to history)
     const trimmed = message.trim();
@@ -1374,7 +1379,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     }
 
     // If waiting for plan approval, treat input as plan feedback
-    if (pendingPlanApproval && trimmed) {
+    if (nativeComposer && pendingPlanApproval && trimmed) {
       rememberSubmittedInput(trimmed);
       setMessage('');
       setAttachments([]);
@@ -1409,8 +1414,8 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
     setShowPlanModeNudge(false);
 
-    // Save to history before sending
-    saveToHistory(message.trim());
+    // Rejected remote drafts can contain credentials. Keep them out of localStorage.
+    if (nativeComposer) saveToHistory(message.trim());
 
     // Deactivate audio mode when typing manually
     setAudioMode(sessionId, false);
@@ -1456,9 +1461,15 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       if (admitting.current) return;
       admitting.current = true;
       try {
-        await sendMessage(sessionId, fullMessage, attachmentsToSend, { throwOnAdmissionError: true });
-      } catch {
-        return; // The store displays the error. Keep the draft, including files.
+        const accepted = await admitAgentRunDraft(
+          () => sendMessage(sessionId, fullMessage, attachmentsToSend, { throwOnAdmissionError: true }),
+          () => {
+            // The user can begin a new draft while IPC confirms admission.
+            setMessage((current) => current === message ? '' : current);
+            setAttachments((current) => current === attachments ? [] : current);
+          },
+        );
+        if (!accepted) return;
       } finally {
         admitting.current = false;
       }
@@ -1468,11 +1479,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     }
 
     rememberSubmittedInput(message.trim(), fullMessage);
-    if (agentRun) {
-      // The user can begin a new draft while IPC confirms admission.
-      setMessage((current) => current === message ? '' : current);
-      setAttachments((current) => current === attachments ? [] : current);
-    } else {
+    if (nativeComposer) {
       setMessage('');
       setAttachments([]);
     }
@@ -2161,8 +2168,12 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     },
   ];
 
-  const hasActiveHiddenToggle = toolbarActions.some((action) => action.active);
+  // Derive this on every render. The overflow menu can remain open across tab switches.
+  const visibleToolbarActions = toolbarActions.filter((action) => showComposerAction(action.id, nativeComposer));
+  const hasActiveHiddenToggle = visibleToolbarActions.some((action) => action.active);
   const canSubmit = !disabled && !awaitingAgentRunApproval && (message.trim().length > 0 || attachments.length > 0);
+
+  if (unavailable) return <div role="alert" className="p-3 text-[12px] text-amber">{unavailable}</div>;
 
   return (
     <div className="build-composer-wrap">
@@ -2270,7 +2281,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
         )}
 
         {/* Mention Autocomplete */}
-        {showMentions && (
+        {nativeComposer && showMentions && (
         <MentionAutocomplete
           sessionId={sessionId}
           query={mentionQuery}
@@ -2281,7 +2292,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       )}
 
       {/* Command/Skill/Agent Autocomplete */}
-      {showCommands && (
+      {nativeComposer && showCommands && (
         <CommandAutocomplete
           ref={commandAutocompleteRef}
           query={commandQuery}
@@ -2295,7 +2306,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
         />
       )}
 
-      {showPlanModeNudge && !showCommands && !showMentions && (
+      {nativeComposer && showPlanModeNudge && !showCommands && !showMentions && (
         <div className="build-composer-menu absolute bottom-full left-0 right-0 mb-2 z-50 !p-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
             <Brain size={14} className="text-accent-text mt-0.5 shrink-0" />
@@ -2584,7 +2595,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
                 role="menu"
                 className="build-composer-menu absolute bottom-full left-0 z-50 mb-2 min-w-60"
               >
-                {toolbarActions.filter((action) => !agentRun || ['inspect', 'continue'].includes(action.id)).map((action) => (
+                {visibleToolbarActions.map((action) => (
                   <button
                     key={action.id}
                     type="button"
@@ -2885,7 +2896,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
             )}
           </div>
 
-          {showGStack && (
+          {nativeComposer && showGStack && (
             <GStackLauncher
               sessionId={sessionId}
               onClose={() => setShowGStack(false)}
