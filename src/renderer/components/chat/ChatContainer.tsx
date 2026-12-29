@@ -818,7 +818,7 @@ export default function ChatContainer({ session, onClosePane, headerTabs, hoistH
           streamingToolCalls={streamingToolCalls}
           currentToolCalls={streamingToolCalls}
           queuedMessages={queuedMessages}
-          onBackgroundTask={handleBackgroundTask}
+          onBackgroundTask={session.agentrunConfig ? undefined : handleBackgroundTask}
           thinkingSlot={thinkingSlot}
         />
 
