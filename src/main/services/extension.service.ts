@@ -2,6 +2,17 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
 import { skillDescription } from './skill-description';
+import type { Session } from '../../shared/types';
+import { workspaceUnavailableMessage } from '../../shared/utils/session-backend';
+
+// Path-only callers are internal local harnesses. Chat scans must supply a
+// session. Check before cachedScan so a previous local result cannot leak.
+function requireLocalScan(session?: Session) {
+  if (session === undefined) return;
+  const reason = workspaceUnavailableMessage(session, 'files');
+  if (reason) throw new Error(reason);
+  if (session.sshConfig) throw new Error('Use the SSH host to scan extensions.');
+}
 
 const EXTENSION_SCAN_DEBUG = process.env.GREP_DEBUG_EXTENSION_SCANS === '1';
 const EXTENSION_SCAN_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -79,7 +90,8 @@ export class ExtensionService {
     }
   }
 
-  async scanCommands(projectPath?: string): Promise<Command[]> {
+  async scanCommands(projectPath?: string, session?: Session): Promise<Command[]> {
+    requireLocalScan(session);
     return this.cachedScan('commands', projectPath, async () => {
     const commands: Command[] = [];
 
@@ -143,7 +155,8 @@ export class ExtensionService {
     return commands;
   }
 
-  async scanSkills(projectPath?: string): Promise<Skill[]> {
+  async scanSkills(projectPath?: string, session?: Session): Promise<Skill[]> {
+    requireLocalScan(session);
     return this.cachedScan('skills', projectPath, async () => {
     const skills: Skill[] = [];
 
@@ -189,7 +202,8 @@ export class ExtensionService {
    * This matches Claude Code's behavior - it only preloads root-level skills and
    * discovers nested skills dynamically as needed.
    */
-  async scanRootSkills(projectPath?: string): Promise<Skill[]> {
+  async scanRootSkills(projectPath?: string, session?: Session): Promise<Skill[]> {
+    requireLocalScan(session);
     return this.cachedScan('root-skills', projectPath, async () => {
     const skills: Skill[] = [];
 
@@ -258,7 +272,8 @@ export class ExtensionService {
     return skills;
   }
 
-  async scanAgents(projectPath?: string): Promise<AgentDefinition[]> {
+  async scanAgents(projectPath?: string, session?: Session): Promise<AgentDefinition[]> {
+    requireLocalScan(session);
     return this.cachedScan('agents', projectPath, async () => {
     const agents: AgentDefinition[] = [];
 
@@ -346,8 +361,8 @@ export class ExtensionService {
     return { name, description: description.trim(), systemPrompt: systemPrompt.trim(), scope };
   }
 
-  async getCommandContent(cmdName: string, projPath?: string): Promise<string | null> {
-    const cmds = await this.scanCommands(projPath);
+  async getCommandContent(cmdName: string, projPath?: string, session?: Session): Promise<string | null> {
+    const cmds = await this.scanCommands(projPath, session);
     for (const cmd of cmds) {
       if (cmd.name === cmdName) {
         return cmd.content;
