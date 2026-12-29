@@ -31,6 +31,21 @@ export function showComposerAction(id: string, nativeComposer: boolean): boolean
   return nativeComposer || id === 'continue';
 }
 
+/** GStack IPC has no session parameter. Recheck the live composer before every call. */
+export function composerGStack(sessionId: string, currentSession: () => Session | undefined) {
+  const allowed = () => {
+    const session = currentSession();
+    if (!session || session.id !== sessionId) return false;
+    const { config, error } = agentRunInput(session);
+    return !config && !error;
+  };
+  return {
+    isInstalled: async () => allowed() && window.electronAPI.gstack.isInstalled(),
+    getModes: async () => allowed() ? window.electronAPI.gstack.getModes() : [],
+    install: async () => allowed() ? window.electronAPI.gstack.install() : { success: false },
+  };
+}
+
 export function canSendMessageToSession(session: Session): boolean {
   if (session.status === 'running' || session.status === 'stopped') return true;
   if (session.status === 'error') {

@@ -1,0 +1,361 @@
+[
+  {
+    "run_id": "run_fixture_4",
+    "status": "queued",
+    "state": "working",
+    "reset": true,
+    "rows": [],
+    "drop": [],
+    "next_after": 1000000,
+    "unchanged": false,
+    "has_more": false,
+    "final": false,
+    "cost": {
+      "usd": 0,
+      "basis": "ref_1",
+      "charge_state": null,
+      "cap_usd": null
+    },
+    "in_flight": [],
+    "poll_after_ms": 1000
+  },
+  {
+    "run_id": "run_fixture_4",
+    "status": "working",
+    "state": "working",
+    "reset": false,
+    "rows": [
+      {
+        "id": "104:7",
+        "timestamp": "2000-01-01T12:00:00.000Z",
+        "created_at": "2000-01-01T12:00:00.000Z",
+        "kind": "phase",
+        "summary": "[text 1]",
+        "agent_label": null,
+        "tool_name": null,
+        "tool_use_id": null,
+        "tool_status": null,
+        "tool_input_preview": null,
+        "tool_result_preview": null,
+        "tool_result_size_bytes": null,
+        "text": null,
+        "conversation_id": 104,
+        "phase": "runner_claimed",
+        "sandbox": {
+          "surface": "ref_2",
+          "phase": "claim",
+          "layer": "ref_2",
+          "managed_by": "ref_3",
+          "evidence": "ref_4",
+          "process": "ref_5",
+          "user": "ref_5",
+          "filesystem": "ref_6",
+          "shell": "ref_7",
+          "bash_policy": "ref_8",
+          "command_credentials": "ref_8",
+          "serverless_network": "ref_5",
+          "policy_version": "ref_9"
+        },
+        "seq": 0
+      },
+      {
+        "id": "104:15",
+        "timestamp": "2000-01-01T12:00:00.134Z",
+        "created_at": "2000-01-01T12:00:00.134Z",
+        "kind": "user_message",
+        "summary": "[text 2]",
+        "agent_label": null,
+        "tool_name": null,
+        "tool_use_id": null,
+        "tool_status": null,
+        "tool_input_preview": null,
+        "tool_result_preview": null,
+        "tool_result_size_bytes": null,
+        "text": "[text 3]",
+        "conversation_id": 104,
+        "seq": 1
+      }
+    ],
+    "drop": [],
+    "next_after": 1012288,
+    "unchanged": false,
+    "has_more": false,
+    "final": false,
+    "cost": {
+      "usd": 0,
+      "basis": "ref_1",
+      "charge_state": null,
+      "cap_usd": null
+    },
+    "in_flight": [],
+    "poll_after_ms": 1000
+  },
+  {
+    "run_id": "run_fixture_4",
+    "status": "working",
+    "state": "working",
+    "reset": false,
+    "rows": [],
+    "drop": [],
+    "next_after": 1016384,
+    "unchanged": false,
+    "has_more": false,
+    "final": false,
+    "cost": {
+      "usd": 0,
+      "basis": "ref_1",
+      "charge_state": null,
+      "cap_usd": null,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "requests": 1,
+        "unmetered": 1
+      }
+    },
+    "in_flight": [
+      {
+        "kind": "model",
+        "name": "ref_10",
+        "started_at": "2000-01-01T12:00:00.386Z"
+      }
+    ],
+    "poll_after_ms": 1000
+  },
+  {
+    "run_id": "run_fixture_4",
+    "status": "working",
+    "state": "working",
+    "reset": false,
+    "rows": [
+      {
+        "id": "104:22:0",
+        "timestamp": "2000-01-01T12:00:00.198Z",
+        "created_at": "2000-01-01T12:00:00.198Z",
+        "kind": "final_answer",
+        "summary": "[text 4]",
+        "agent_label": null,
+        "tool_name": null,
+        "tool_use_id": null,
+        "tool_status": null,
+        "tool_input_preview": null,
+        "tool_result_preview": null,
+        "tool_result_size_bytes": null,
+        "text": "[text 5]",
+        "conversation_id": 104,
+        "seq": 2
+      },
+      {
+        "id": "104:usage",
+        "timestamp": "2000-01-01T12:00:00.198Z",
+        "created_at": "2000-01-01T12:00:00.198Z",
+        "kind": "usage",
+        "summary": "[text 6]",
+        "agent_label": null,
+        "tool_name": null,
+        "tool_use_id": null,
+        "tool_status": null,
+        "tool_input_preview": null,
+        "tool_result_preview": null,
+        "tool_result_size_bytes": null,
+        "text": null,
+        "conversation_id": 104,
+        "usage": {
+          "usd": 0.0010512,
+          "requests": 1
+        },
+        "seq": 3
+      }
+    ],
+    "drop": [],
+    "next_after": 1028672,
+    "unchanged": false,
+    "has_more": false,
+    "final": false,
+    "cost": {
+      "usd": 0.0010512,
+      "basis": "ref_11",
+      "charge_state": null,
+      "cap_usd": null,
+      "tokens": {
+        "input": 12,
+        "output": 2100,
+        "cache_read": 0,
+        "cache_write": 0,
+        "requests": 1,
+        "unmetered": 0
+      }
+    },
+    "in_flight": [],
+    "poll_after_ms": 1000
+  },
+  {
+    "run_id": "run_fixture_4",
+    "status": "completed",
+    "state": "idle",
+    "reset": false,
+    "rows": [
+      {
+        "id": "104:usage",
+        "timestamp": "2000-01-01T12:00:00.198Z",
+        "created_at": "2000-01-01T12:00:00.198Z",
+        "kind": "usage",
+        "summary": "[text 7]",
+        "agent_label": null,
+        "tool_name": null,
+        "tool_use_id": null,
+        "tool_status": null,
+        "tool_input_preview": null,
+        "tool_result_preview": null,
+        "tool_result_size_bytes": null,
+        "text": null,
+        "conversation_id": 104,
+        "usage": {
+          "usd": 0.001051,
+          "requests": 1
+        },
+        "seq": 3
+      }
+    ],
+    "drop": [],
+    "next_after": 1036864,
+    "unchanged": false,
+    "has_more": false,
+    "final": true,
+    "cost": {
+      "usd": 0.0010512,
+      "basis": "ref_11",
+      "charge_state": null,
+      "cap_usd": null,
+      "tokens": {
+        "input": 12,
+        "output": 2100,
+        "cache_read": 0,
+        "cache_write": 0,
+        "requests": 1,
+        "unmetered": 0
+      }
+    },
+    "in_flight": [],
+    "poll_after_ms": 0
+  },
+  {
+    "run_id": "run_fixture_4",
+    "status": "completed",
+    "state": "idle",
+    "reset": true,
+    "rows": [
+      {
+        "id": "104:7",
+        "timestamp": "2000-01-01T12:00:00.000Z",
+        "created_at": "2000-01-01T12:00:00.000Z",
+        "kind": "phase",
+        "summary": "[text 1]",
+        "agent_label": null,
+        "tool_name": null,
+        "tool_use_id": null,
+        "tool_status": null,
+        "tool_input_preview": null,
+        "tool_result_preview": null,
+        "tool_result_size_bytes": null,
+        "text": null,
+        "conversation_id": 104,
+        "phase": "runner_claimed",
+        "sandbox": {
+          "surface": "ref_2",
+          "phase": "claim",
+          "layer": "ref_2",
+          "managed_by": "ref_3",
+          "evidence": "ref_4",
+          "process": "ref_5",
+          "user": "ref_5",
+          "filesystem": "ref_6",
+          "shell": "ref_7",
+          "bash_policy": "ref_8",
+          "command_credentials": "ref_8",
+          "serverless_network": "ref_5",
+          "policy_version": "ref_9"
+        },
+        "seq": 0
+      },
+      {
+        "id": "104:15",
+        "timestamp": "2000-01-01T12:00:00.134Z",
+        "created_at": "2000-01-01T12:00:00.134Z",
+        "kind": "user_message",
+        "summary": "[text 2]",
+        "agent_label": null,
+        "tool_name": null,
+        "tool_use_id": null,
+        "tool_status": null,
+        "tool_input_preview": null,
+        "tool_result_preview": null,
+        "tool_result_size_bytes": null,
+        "text": "[text 3]",
+        "conversation_id": 104,
+        "seq": 1
+      },
+      {
+        "id": "104:22:0",
+        "timestamp": "2000-01-01T12:00:00.198Z",
+        "created_at": "2000-01-01T12:00:00.198Z",
+        "kind": "final_answer",
+        "summary": "[text 4]",
+        "agent_label": null,
+        "tool_name": null,
+        "tool_use_id": null,
+        "tool_status": null,
+        "tool_input_preview": null,
+        "tool_result_preview": null,
+        "tool_result_size_bytes": null,
+        "text": "[text 5]",
+        "conversation_id": 104,
+        "seq": 2
+      },
+      {
+        "id": "104:usage",
+        "timestamp": "2000-01-01T12:00:00.198Z",
+        "created_at": "2000-01-01T12:00:00.198Z",
+        "kind": "usage",
+        "summary": "[text 7]",
+        "agent_label": null,
+        "tool_name": null,
+        "tool_use_id": null,
+        "tool_status": null,
+        "tool_input_preview": null,
+        "tool_result_preview": null,
+        "tool_result_size_bytes": null,
+        "text": null,
+        "conversation_id": 104,
+        "usage": {
+          "usd": 0.001051,
+          "requests": 1
+        },
+        "seq": 3
+      }
+    ],
+    "drop": [],
+    "next_after": 1036864,
+    "unchanged": false,
+    "has_more": false,
+    "final": true,
+    "cost": {
+      "usd": 0.0010512,
+      "basis": "ref_11",
+      "charge_state": null,
+      "cap_usd": null,
+      "tokens": {
+        "input": 12,
+        "output": 2100,
+        "cache_read": 0,
+        "cache_write": 0,
+        "requests": 1,
+        "unmetered": 0
+      }
+    },
+    "in_flight": [],
+    "poll_after_ms": 0
+  }
+]
