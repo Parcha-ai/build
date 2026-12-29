@@ -106,8 +106,7 @@ export function registerSessionHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.SESSION_FAST_STACK_FORK, async (_, sessionId: string) => {
-    claudeService.prepareFastStack(sessionId);
-    return sessionService.fastStackForkInPlace(sessionId);
+    return sessionService.fastStackForkInPlace(sessionId, () => claudeService.prepareFastStack(sessionId));
   });
 
   ipcMain.handle(IPC_CHANNELS.SESSION_GET_FORK_GROUP, async (_, sessionId: string) => {
