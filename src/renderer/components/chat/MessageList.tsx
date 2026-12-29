@@ -5,7 +5,8 @@ import { Loader2 } from 'lucide-react';
 import MessageBubble from './MessageBubble';
 import { getResponseCopyTargets } from '../../utils/response-copy';
 import HtmlArtifactLink from './HtmlArtifactLink';
-import ToolCallCard from './ToolCallCard';
+import ToolCallCard, { ToolSessionContext } from './ToolCallCard';
+import ChatMarkdownMedia from './ChatMarkdownMedia';
 import ToolRunGroup, { getHistoricalToolOnlyCount, getOrderedVisibleToolCalls, isGroupableToolOnlyMessage } from './ToolRunGroup';
 import ReleaseNotes from '../common/ReleaseNotes';
 import { getLatestRelease } from '../../../shared/config/release-notes';
@@ -271,6 +272,7 @@ export default function MessageList({
   }
 
   return (
+    <ToolSessionContext.Provider value={effectiveSessionId}>
     <div className="mx-auto w-full max-w-[728px] min-w-0 space-y-5 px-6 pb-6 pt-5">
       {messageRenderItems.map((item) => {
         if (item.kind === 'tools') {
@@ -468,6 +470,9 @@ export default function MessageList({
                           h1({ children }) { return <h1 className="mt-5 mb-2 text-[18px] font-semibold tracking-[-0.02em] text-fg">{children}</h1>; },
                           h2({ children }) { return <h2 className="mt-4 mb-1.5 text-[16px] font-semibold tracking-[-0.02em] text-fg">{children}</h2>; },
                           h3({ children }) { return <h3 className="mt-3 mb-1 text-[14.5px] font-semibold tracking-[-0.01em] text-fg">{children}</h3>; },
+                          img({ src, alt }) {
+                            return <ChatMarkdownMedia src={typeof src === 'string' ? src : undefined} alt={alt} sessionId={effectiveSessionId} />;
+                          },
                           a({ href, children }) {
                             return <ChatMarkdownLink href={href} sessionId={effectiveSessionId}>{children}</ChatMarkdownLink>;
                           },
@@ -529,5 +534,6 @@ export default function MessageList({
         );
       })()}
     </div>
+    </ToolSessionContext.Provider>
   );
 }

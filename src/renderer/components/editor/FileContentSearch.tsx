@@ -1,3 +1,4 @@
+import { useWorkspaceNotice } from '../../hooks/useWorkspaceNotice';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Search,
@@ -41,6 +42,7 @@ interface FlatItem {
 export default function FileContentSearch() {
   const { isFileSearchOpen, closeFileSearch, openFile } = useEditorStore();
   const { activeSessionId } = useSessionStore();
+  const notice = useWorkspaceNotice('files');
 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<FileResult[]>([]);
@@ -94,7 +96,7 @@ export default function FileContentSearch() {
 
   // Debounced search
   useEffect(() => {
-    if (!isFileSearchOpen || !activeSessionId) return;
+    if (!isFileSearchOpen || !activeSessionId || notice) return;
 
     if (debounceRef.current) clearTimeout(debounceRef.current);
 
@@ -127,7 +129,7 @@ export default function FileContentSearch() {
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [query, caseSensitive, wholeWord, useRegex, isFileSearchOpen, activeSessionId]);
+  }, [query, caseSensitive, wholeWord, useRegex, isFileSearchOpen, activeSessionId, notice]);
 
   // Reset state when closed
   useEffect(() => {
@@ -241,6 +243,7 @@ export default function FileContentSearch() {
             ref={inputRef}
             type="text"
             value={query}
+            readOnly={!!notice}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Search in files..."
@@ -299,7 +302,7 @@ export default function FileContentSearch() {
         <div ref={resultsRef} className="flex-1 overflow-y-auto">
           {!query.trim() && (
             <div className="px-4 py-8 text-center text-fg-4 text-[13px]">
-              Type to search file contents...
+              {notice || 'Type to search file contents...'}
             </div>
           )}
 

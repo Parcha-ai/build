@@ -1,3 +1,4 @@
+import { useWorkspaceNotice } from '../../hooks/useWorkspaceNotice';
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { useSessionStore } from '../../stores/session.store';
 import { useUIStore } from '../../stores/ui.store';
@@ -52,7 +53,15 @@ function GenericTopBar({ title }: { title: string }) {
 
 const PRIMARY_MODIFIER_KEY: 'metaKey' | 'ctrlKey' = /mac/i.test(navigator.platform) ? 'metaKey' : 'ctrlKey';
 
+function WorkspaceNotice({ message }: { message: string }) {
+  return <div role="status" className="flex h-full items-center justify-center px-6 text-center text-[13px] text-fg-4 break-words">{message}</div>;
+}
+
 export default function MainContent() {
+  const terminalNotice = useWorkspaceNotice('terminal');
+  const filesNotice = useWorkspaceNotice('files');
+  const gitNotice = useWorkspaceNotice('git');
+
   const sidePanelMenu = useSidePanelMenu();
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const sessions = useSessionStore((s) => s.sessions);
@@ -709,7 +718,7 @@ export default function MainContent() {
                       {coveredPanels}
                     </button>
                   )}
-                  {isTerminalPanelOpen && (
+                  {isTerminalPanelOpen && !terminalNotice && (
                     <TerminalTabs
                       sessionId={activeSession.id}
                       isFront={showTerminal}
@@ -736,7 +745,8 @@ export default function MainContent() {
                         // Showing the panel starts the first terminal; otherwise add one.
                         const hasTerminals = Boolean(useTerminalStore.getState().bySession[activeSession.id]?.tabs.length);
                         if (!isTerminalPanelOpen) toggleTerminalPanel();
-                        if (hasTerminals || isTerminalPanelOpen) void openTerminal(activeSession.id);
+                        if (terminalNotice) setTerminalFront(activeSession.id, true);
+                        else if (hasTerminals || isTerminalPanelOpen) void openTerminal(activeSession.id);
                         if (captainSideId) selectCaptainTab(captainSideId, PANELS_TAB);
                       }}
                     />
@@ -765,7 +775,9 @@ export default function MainContent() {
               )}
               {showTerminal && (
                 <div className="absolute inset-0 z-10 bg-ink-term" data-terminal-pane>
-                  <TerminalContainer key={activeSession.id} session={activeSession} />
+                  {terminalNotice ? <WorkspaceNotice message={terminalNotice} /> : (
+                    <TerminalContainer key={activeSession.id} session={activeSession} />
+                  )}
                 </div>
               )}
               {/* Left side of side panel: Browser, Git, Editor (stacked vertically) */}
@@ -838,7 +850,7 @@ export default function MainContent() {
                       </button>
                     </div>
                     <div className="flex-1 overflow-hidden">
-                      <GitExplorer session={activeSession} />
+                      {gitNotice ? <WorkspaceNotice message={gitNotice} /> : <GitExplorer session={activeSession} />}
                     </div>
                   </div>
                 )}
@@ -851,7 +863,7 @@ export default function MainContent() {
                 {/* Editor panel */}
                 {isEditorOpen && (
                   <div className={`flex flex-col overflow-hidden ${(isBrowserPanelOpen || isGitPanelOpen) ? 'flex-1' : 'h-full'}`}>
-                    <EditorPanel onClose={closeEditor} />
+                    {filesNotice ? <WorkspaceNotice message={filesNotice} /> : <EditorPanel onClose={closeEditor} />}
                   </div>
                 )}
 
@@ -872,7 +884,7 @@ export default function MainContent() {
                         </button>
                       </div>
                       <div className="flex-1 overflow-hidden">
-                        <ExtensionsExplorer sessionId={activeSession.id} projectPath={activeSession.worktreePath} />
+                        {filesNotice ? <WorkspaceNotice message={filesNotice} /> : <ExtensionsExplorer sessionId={activeSession.id} projectPath={activeSession.worktreePath} />}
                       </div>
                     </div>
                   </>
@@ -947,7 +959,7 @@ export default function MainContent() {
                     </button>
                   </div>
                   <div className="flex-1 overflow-hidden">
-                    <ExtensionsExplorer sessionId={activeSession.id} projectPath={activeSession.worktreePath} />
+                    {filesNotice ? <WorkspaceNotice message={filesNotice} /> : <ExtensionsExplorer sessionId={activeSession.id} projectPath={activeSession.worktreePath} />}
                   </div>
                 </div>
               )}

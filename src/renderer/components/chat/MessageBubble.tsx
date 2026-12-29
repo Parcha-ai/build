@@ -429,7 +429,9 @@ function MessageBubble({
   const isSystem = message.role === 'system';
   const [isRewinding, setIsRewinding] = useState(false);
   const [showHistoricalDetail, setShowHistoricalDetail] = useState(false);
-  const openFile = useEditorStore((state) => state.openFile);
+  const openFile = React.useCallback((path: string, line?: number) => {
+    if (sessionId) void useEditorStore.getState().openFile(path, line, sessionId);
+  }, [sessionId]);
   // Note: activeSessionId, updateSession, sessions accessed via getState() in click handlers only
 
   // Show rewind button for user messages that aren't the most recent one
@@ -926,6 +928,9 @@ function MessageBubble({
                     },
                     h3({ children }) {
                       return <h3 className="mt-3 mb-1 text-[14.5px] font-semibold tracking-[-0.01em] text-fg">{children}</h3>;
+                    },
+                    img({ src, alt }) {
+                      return <ChatMarkdownMedia src={typeof src === 'string' ? src : undefined} alt={alt} sessionId={sessionId} />;
                     },
                     // Style links
                     a({ href, children }) {

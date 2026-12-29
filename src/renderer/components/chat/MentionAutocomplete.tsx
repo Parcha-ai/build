@@ -1,3 +1,5 @@
+import { useSessionStore } from '../../stores/session.store';
+import { workspaceUnavailableMessage } from '../../../shared/utils/session-backend';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { File, Folder, Search, X, Loader2 } from 'lucide-react';
 
@@ -49,13 +51,17 @@ export default function MentionAutocomplete({
   onSelect,
   onClose,
 }: MentionAutocompleteProps) {
-  const [files, setFiles] = useState<FileEntry[]>([]);
+  const session = useSessionStore(state => state.sessions.find(item => item.id === sessionId));
+  const notice = session && workspaceUnavailableMessage(session, 'files');
+  const [matches, setFiles] = useState<FileEntry[]>([]);
+  const files = notice ? [] : matches;
   const [isLoading, setIsLoading] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
   // Fetch files when query changes
   useEffect(() => {
+    if (notice) return;
     const fetchFiles = async () => {
       setIsLoading(true);
       try {
@@ -71,7 +77,7 @@ export default function MentionAutocomplete({
 
     const debounce = setTimeout(fetchFiles, 150);
     return () => clearTimeout(debounce);
-  }, [sessionId, query]);
+  }, [sessionId, query, notice]);
 
   // Handle keyboard navigation
   const handleKeyDown = useCallback(
@@ -146,7 +152,7 @@ export default function MentionAutocomplete({
 
       {/* Results */}
       <div ref={listRef} className="overflow-y-auto max-h-[200px] p-1.5">
-        {isLoading ? (
+        {isLoading && !notice ? (
           <div className="p-4 text-center">
             <Loader2 size={14} className="animate-spin mx-auto mb-1 text-accent" />
             <span className="text-[12px] text-fg-4">
@@ -155,7 +161,7 @@ export default function MentionAutocomplete({
           </div>
         ) : files.length === 0 ? (
           <div className="p-4 text-center text-[12px] text-fg-4">
-            {query ? 'No matches found' : 'Type to search…'}
+            {notice || (query ? 'No matches found' : 'Type to search…')}
           </div>
         ) : (
           files.map((file, index) => (

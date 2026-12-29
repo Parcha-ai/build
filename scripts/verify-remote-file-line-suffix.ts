@@ -35,17 +35,17 @@ assert.match(
 );
 assert.match(
   fsIpc,
-  /const normalizedFilePath = resolveFilePathForSession\(filePath, session\?\.worktreePath\)/,
+  /const normalizedFilePath = resolveFilePathForSession\(filePath, session\.worktreePath \|\| session\.repoPath\)/,
   'fs read/write handlers must normalize incoming paths against the session worktree',
 );
 assert.match(
   fsIpc,
-  /sshService\.readRemoteFile\(sessionId, session\.sshConfig, normalizedFilePath\)/,
+  /host\.files\.read\(normalizedFilePath\)/,
   'remote reads must receive normalized paths',
 );
 assert.match(
   fsIpc,
-  /sshService\.writeRemoteFile\(sessionId, session\.sshConfig, normalizedFilePath, content\)/,
+  /host\.files\.write\(normalizedFilePath, content\)/,
   'remote writes must receive normalized paths',
 );
 

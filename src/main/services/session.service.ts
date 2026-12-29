@@ -25,6 +25,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { transcriptService } from './transcript.service';
 import { hasExistingSessionTitle, rememberAutoSessionTitle, sanitizeSessionTitle } from './session-title.service';
 import { normalizeClaudeSdkSessionId } from '../../shared/utils/claude-session-id';
+import { checkSessionUpdate, requireForkSession } from './hosts/session-guards';
 import { stripPassphrase } from './machine-secrets.service';
 
 interface SessionCreateConfig {
@@ -1091,9 +1092,7 @@ Only return the title, nothing else.`
    */
   async rewindAndForkSession(sessionId: string, rewindToMessageId: string): Promise<Session> {
     const originalSession = await this.getSession(sessionId);
-    if (!originalSession) {
-      throw new Error(`Session ${sessionId} not found`);
-    }
+    requireForkSession(originalSession, sessionId, 'Rewind');
 
     if (originalSession.agentrunConfig) throw new Error('AgentRun does not support local transcript forks.');
 
@@ -1261,9 +1260,7 @@ Only return the title, nothing else.`
     _initialUserMessage?: string
   ): Promise<Session> {
     const parentSession = await this.getSession(parentSessionId);
-    if (!parentSession) {
-      throw new Error(`Parent session ${parentSessionId} not found`);
-    }
+    requireForkSession(parentSession, parentSessionId, 'Fork');
 
     if (parentSession.agentrunConfig) throw new Error('AgentRun does not support local transcript forks.');
 
@@ -1403,7 +1400,7 @@ Only return the title, nothing else.`
    * when no native transcript is available), and subsequent turns continue
    * normally from that replacement branch.
    */
-  async fastStackForkInPlace(sessionId: string): Promise<{
+  async fastStackForkInPlace(sessionId: string, prepare?: () => void): Promise<{
     forked: boolean;
     mode: 'native' | 'remote' | 'fresh-context';
     parentSdkSessionId?: string;
@@ -1411,7 +1408,8 @@ Only return the title, nothing else.`
     error?: string;
   }> {
     const session = await this.getSession(sessionId);
-    if (!session) throw new Error(`Session ${sessionId} not found`);
+    requireForkSession(session, sessionId, 'Fast Stack');
+    prepare?.();
 
     const parentSdkSessionId = normalizeClaudeSdkSessionId(
       (this.store.get(`sdkSessionMappings.${sessionId}`) as string | undefined)
@@ -1714,16 +1712,19 @@ Only return the short name (3 words), nothing else.`
       };
     }
 
+    // A turn can advance the stored run while getSession yields.
+    const current = (this.store.get(`sessions.${sessionId}`) as Session | undefined) ?? session;
+    checkSessionUpdate(current, sessionId, updates);
     const updatedSession = {
-      ...session,
+      ...current,
       ...updates,
-      id: session.id, // Prevent ID changes
+      id: current.id, // Prevent ID changes
       updatedAt: new Date(),
     };
 
     // If setup script changed, update the file
     if (updates.setupScript) {
-      const setupPath = path.join(session.worktreePath, '.grep', 'setup.sh');
+      const setupPath = path.join(current.worktreePath, '.grep', 'setup.sh');
       await fs.writeFile(setupPath, updates.setupScript, { mode: 0o755 });
     }
 

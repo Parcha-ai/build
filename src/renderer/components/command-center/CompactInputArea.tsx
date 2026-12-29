@@ -1,5 +1,6 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Square } from 'lucide-react';
+import { workspaceUnavailableMessage } from '../../../shared/utils/session-backend';
 import { useSessionStore, type PermissionMode } from '../../stores/session.store';
 import CommandAutocomplete from '../chat/CommandAutocomplete';
 import type { AgentDefinition, Command, Skill } from '../../../shared/types';
@@ -50,11 +51,16 @@ export default function CompactInputArea({ sessionId, disabled, isStreaming }: C
   const [skills, setSkills] = useState<Skill[]>([]);
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
 
-  // Load commands/skills/agents for this session
+  const currentSession = useSessionStore(s => s.sessions.find(item => item.id === sessionId));
+  const projectPath = currentSession?.worktreePath;
+  const canScan = !!currentSession && !workspaceUnavailableMessage(currentSession, 'files');
+
+  // Clear the previous chat's menu before loading or consulting the cache.
   useEffect(() => {
-    const currentSession = useSessionStore.getState().sessions.find(s => s.id === sessionId);
-    if (!currentSession) return;
-    const projectPath = currentSession.worktreePath;
+    setCommands([]);
+    setSkills([]);
+    setAgents([]);
+    if (!canScan) return;
 
     const cacheKey = `${sessionId}:${projectPath || ''}`;
     const now = Date.now();
@@ -90,7 +96,7 @@ export default function CompactInputArea({ sessionId, disabled, isStreaming }: C
     return () => {
       cancelled = true;
     };
-  }, [sessionId]);
+  }, [sessionId, projectPath, canScan]);
 
   const config = PERMISSION_PROMPTS[permissionMode];
 
@@ -151,6 +157,8 @@ export default function CompactInputArea({ sessionId, disabled, isStreaming }: C
     el.style.height = 'auto';
     el.style.height = Math.min(el.scrollHeight, 80) + 'px';
 
+    if (!canScan) return;
+
     // Detect slash commands
     const textBeforeCursor = value.slice(0, cursorPos);
     const lastSlashIndex = textBeforeCursor.lastIndexOf('/');
@@ -203,7 +211,7 @@ export default function CompactInputArea({ sessionId, disabled, isStreaming }: C
     setShowCommands(false);
     setCommandQuery('');
     setCommandStartIndex(-1);
-  }, []);
+  }, [canScan]);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const handleCommandSelect = useCallback((item: any) => {
@@ -252,7 +260,7 @@ export default function CompactInputArea({ sessionId, disabled, isStreaming }: C
       </div>
 
       {/* Command/Skill/Agent Autocomplete */}
-      {showCommands && (
+      {canScan && showCommands && (
         <CommandAutocomplete
           query={commandQuery}
           type={commandType}
