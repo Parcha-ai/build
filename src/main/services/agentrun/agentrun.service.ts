@@ -1,5 +1,6 @@
 import { app, BrowserWindow, powerMonitor, type IpcMain, type WebContents } from 'electron';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { AgentRunSessionConfig, AgentRunSnapshot, Session } from '../../../shared/types';
 import { IPC_CHANNELS } from '../../../shared/constants/channels';
 import { agentRunChatConfig, checkAgentRunCommand } from '../../../shared/utils/agentrun-chat';
@@ -11,6 +12,7 @@ import { agentRunProjectAgents } from './agentrun-project-agent';
 import { RunSession, type ChatInput } from './run-session';
 import { bindTools, revokeTools, type ToolHost } from './client-tools';
 import { askToolApproval } from './tool-approval';
+import { createToolFocusWaiter } from './tool-window';
 import { RunStorage } from './run-storage';
 import { noteSessionActivity } from '../session-activity.service';
 import { timelineMessages } from './agentrun-timeline';
@@ -92,34 +94,51 @@ class AgentRunService {
         && JSON.stringify(live.clientTools) === JSON.stringify(config.clientTools);
     };
     let parent: BrowserWindow | undefined;
-    const active = () => scope() && parent && !parent.isDestroyed() && parent.isVisible()
-      && this.selected.get(parent.webContents) === id && this.boundWindows.get(id) === parent.webContents;
+    let waitForFocus: (() => Promise<boolean>) | undefined;
+    const bound = () => !!parent && !parent.isDestroyed() && this.boundWindows.get(id) === parent.webContents
+      && !!this.windows.get(parent.webContents)?.has(id) && scope();
+    const active = () => bound() && !!parent?.isVisible() && this.selected.get(parent.webContents) === id;
     return {
       current: scope,
-      prepare: (tool, signal) => {
-        parent = BrowserWindow.getFocusedWindow() ?? undefined;
-        if (!parent || this.selected.get(parent.webContents) !== id) return;
-        // On restart only the selected, focused Build window may take ownership.
-        if (!this.boundWindows.has(id)) this.boundWindows.set(id, parent.webContents);
-        if (!active()) return;
+      prepare: async (tool, signal, deadline) => {
+        // Prefer the creating window. After restart recover only from windows
+        // already watching this chat, favouring a focused or selected one.
+        let owner = this.boundWindows.get(id);
+        if (!owner) {
+          const watchers = [...this.windows.keys()].filter(w => !w.isDestroyed() && this.windows.get(w)?.has(id));
+          const focused = BrowserWindow.getFocusedWindow()?.webContents;
+          owner = watchers.find(w => w === focused && this.selected.get(w) === id)
+            ?? watchers.find(w => this.selected.get(w) === id) ?? watchers.find(w => w === focused) ?? watchers[0];
+          if (!owner) return;
+          this.boundWindows.set(id, owner);
+        }
+        parent = BrowserWindow.fromWebContents(owner) ?? undefined;
         const chat = this.session(id);
-        if (!chat) return;
-        // Load Electron's preview and workspace services only for an opted-in call.
+        if (!parent || !chat || !bound()) return;
+        // Saved results are retries, never new requests for attention.
+        waitForFocus = deadline ? createToolFocusWaiter(parent, id, chat.name, tool, deadline, signal, bound, active) : undefined;
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         const { prepareTool } = require('./tool-readers') as typeof import('./tool-readers');
-        const reader = prepareTool(chat, tool, parent.webContents, signal, task => this.taskStatus(task));
-        if (!reader) return;
-        return {
-          get scope() { return 'scope' in reader ? reader.scope : undefined; },
-          valid: () => !!active() && reader.valid(),
-          read: () => reader.read(),
-          cleanup: () => reader.cleanup(),
-        };
+        // React may still be mounting the selected tab. Only wait for
+        // registration before pinning a reader, never retarget a capture.
+        while (!signal.aborted && (!deadline || Date.now() < deadline)) {
+          if (waitForFocus && !await waitForFocus()) return;
+          if (!active() || !parent.isFocused() || signal.aborted) return;
+          const reader = prepareTool(chat, tool, parent.webContents, signal, task => this.taskStatus(task));
+          if (reader) return {
+            get scope() { return 'scope' in reader ? reader.scope : undefined; },
+            valid: () => active() && reader.valid(),
+            read: () => parent?.isFocused() && active() ? reader.read() : Promise.resolve({ status: 'unavailable' as const }),
+            cleanup: () => reader.cleanup(),
+          };
+          if (tool !== 'preview_snapshot' || !deadline) return;
+          await sleep(100, undefined, { signal }).catch(() => undefined);
+        }
       },
       approve: async (tool, deadline, signal, result) => {
         const chat = this.session(id);
-        if (!chat || !parent || !active()) return false;
-        return askToolApproval(parent, { tool, deadline, result, server: config.serverUrl, chat: chat.name }, signal);
+        if (!chat || !parent || !active() || !waitForFocus) return;
+        return askToolApproval(parent, { tool, deadline, result, server: config.serverUrl, chat: chat.name }, signal, waitForFocus);
       },
     };
   }

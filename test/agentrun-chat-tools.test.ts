@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { AgentRunClient } from '../src/main/services/agentrun/agentrun-client';
 import { AgentRunChatTools } from '../src/renderer/components/projects/AgentRunChatTools';
 import type { AgentRunServer } from '../src/shared/types';
 
@@ -19,7 +20,7 @@ test('New Chat offers both tools unchecked and explains per-call review and crea
   const html = render();
   assert.equal(html.match(/type="checkbox"/g)?.length, 2);
   assert.doesNotMatch(html, /checked|disabled/);
-  assert.match(html, /existing chat.*approve each read/);
+  assert.match(html, /existing chat.*prepares each result locally.*approve it before sharing/);
   assert.match(html, /Preview snapshot.*Captain status.*read-only Captain/);
   assert.equal(render({ tools: ['preview_snapshot'] }).match(/checked=""/g)?.length, 1);
   assert.equal(render({ tools: ['preview_snapshot', 'captain_status'] }).match(/checked=""/g)?.length, 2);
@@ -33,7 +34,7 @@ test('standalone chats can request a preview but cannot become a project Captain
   assert.match(captain, /disabled="".*Captain status.*project chat/);
 });
 
-test('tool choices stay hidden without an advertised harness and connected HTTPS owner session', () => {
+test('tool choices stay hidden without an advertised harness and connected owner session', () => {
   assert.equal(render({ harness: 'codex' }), '');
   assert(owner.capabilities);
   for (const patch of [
@@ -43,5 +44,20 @@ test('tool choices stay hidden without an advertised harness and connected HTTPS
     { capabilities: { ...owner.capabilities, clientToolHarnesses: [] } },
   ] satisfies Partial<AgentRunServer>[]) {
     assert.equal(render({ server: { ...owner, ...patch } }), '');
+  }
+});
+
+test('New Chat and the client allow HTTPS and exact loopback HTTP origins only', () => {
+  const credential = { kind: 'session' as const, cookie: 'agentrun-session=synthetic' };
+  for (const url of [owner.url, 'http://127.0.0.1:8080', 'http://localhost', 'http://[::1]:8080']) {
+    assert.match(render({ server: { ...owner, url } }), /Preview snapshot/, url);
+    assert.ok(new AgentRunClient(url, credential).toolOwner, url);
+    assert.equal(new AgentRunClient(url, { kind: 'bearer', token: 'synthetic' }).toolOwner, undefined);
+  }
+  for (const url of ['http://example.invalid', 'http://127.0.0.1.example.com', 'http://localhost.example.invalid',
+    'http://localhost@example.invalid', 'http://127.0.0.2', 'http://[::2]', 'http://localhost/path',
+    'https://example.invalid/path', 'invalid']) {
+    assert.equal(render({ server: { ...owner, url } }), '', url);
+    assert.equal(new AgentRunClient(url, credential).toolOwner, undefined, url);
   }
 });

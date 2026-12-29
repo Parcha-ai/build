@@ -33,9 +33,35 @@ function inspect(label: typeof plainLabel, action: 'prepare' | 'verify' | 'resto
   const undo: (() => void)[] = [];
   const privateSelector = 'input,textarea,select,[contenteditable]:not([contenteditable="false" i]),[data-private],[data-sensitive]';
   let changed = false;
-  const observer = new MutationObserver(() => { changed = true; });
+  // A private node can appear in the compositor's frame and disappear again
+  // before verification. Inspect both sides of each mutation, including those
+  // still queued. Ordinary text replacements and public styles are harmless.
+  function affectsMasks(node: Node): boolean {
+    if (node.nodeType !== 1) return false;
+    const el = node as Element;
+    return masks.has(el) || !!el.shadowRoot || el.matches(privateSelector) || el.matches('iframe,frame');
+  }
+  function checkChanges(records: MutationRecord[]) {
+    for (const record of records) {
+      if (changed) return;
+      if (record.type === 'attributes') {
+        const el = record.target as Element;
+        changed = masks.has(el) || frames.has(el as HTMLIFrameElement) ||
+          ['contenteditable', 'data-private', 'data-sensitive'].includes(record.attributeName || '');
+      } else {
+        for (const node of [...record.addedNodes, ...record.removedNodes]) {
+          if (affectsMasks(node) || (node.nodeType === 1 && [...(node as Element).querySelectorAll('*')].some(affectsMasks))) {
+            changed = true;
+            return;
+          }
+        }
+      }
+    }
+  }
+  const observer = new MutationObserver(checkChanges);
   const valid = () => {
-    if (changed || observer.takeRecords().length || width !== innerWidth || height !== innerHeight ||
+    checkChanges(observer.takeRecords());
+    if (changed || width !== innerWidth || height !== innerHeight ||
         scrollX !== window.scrollX || scrollY !== window.scrollY || document.visibilityState !== 'visible') return false;
     for (const [frame, doc] of frames) if (frame.contentDocument !== doc) return false;
     for (const el of masks) {
@@ -43,8 +69,12 @@ function inspect(label: typeof plainLabel, action: 'prepare' | 'verify' | 'resto
       if (!el.isConnected || style.display === 'contents' || (style.display !== 'none' && style.opacity !== '0')) return false;
     }
     // Attaching a new shadow root need not produce a mutation record.
-    for (const root of roots) for (const el of root.querySelectorAll('*')) {
-      if (el.shadowRoot && !roots.includes(el.shadowRoot)) return false;
+    for (const root of roots) {
+      if ('designMode' in root && root.designMode === 'on') return false;
+      for (const el of root.querySelectorAll('*')) {
+        if (el.shadowRoot && !roots.includes(el.shadowRoot)) return false;
+        if (el.matches(privateSelector) && !masks.has(el)) return false;
+      }
     }
     return true;
   };
@@ -88,7 +118,7 @@ function inspect(label: typeof plainLabel, action: 'prepare' | 'verify' | 'resto
   }
   for (const root of roots) {
     if ('designMode' in root && root.designMode === 'on') return;
-    observer.observe(root, { subtree: true, attributes: true, characterData: true, childList: true });
+    observer.observe(root, { subtree: true, attributes: true, childList: true });
   }
   if (!valid()) return;
 
@@ -155,23 +185,32 @@ function encode(image: Electron.NativeImage) {
 export async function capturePreview(guest: Electron.WebContents, valid: () => boolean) {
   const scan = (action: 'prepare' | 'verify' | 'restore') => guest.executeJavaScriptInIsolatedWorld(WORLD,
     [{ code: '(' + inspect.toString() + ')(' + plainLabel.toString() + ',' + JSON.stringify(action) + ')' }]);
-  try {
-    const view: View | undefined = await scan('prepare');
-    if (!view || !valid()) return;
-    const painted = await guest.executeJavaScriptInIsolatedWorld(WORLD, [{ code: `
-      new Promise(resolve => {
-        const timeout = setTimeout(() => resolve(false), 1500);
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          clearTimeout(timeout);
-          resolve(true);
-        }));
-      })` }]);
-    if (!painted || !valid() || !await scan('verify') || !valid()) return;
-    const frame = await guest.capturePage();
-    if (!valid() || !await scan('verify') || !valid()) return;
-    const image = encode(frame);
-    if (image) return { ...view, image };
-  } finally {
-    if (!guest.isDestroyed()) await scan('restore').catch(() => undefined);
+  // The caller's validity check includes its deadline and latches navigation.
+  // Only a failed mask check permits a fresh attempt on this same document.
+  for (let attempt = 0; attempt <= 3 && valid(); attempt++) {
+    try {
+      const view: View | undefined = await scan('prepare');
+      if (!valid()) return;
+      if (!view) continue;
+      const painted = await guest.executeJavaScriptInIsolatedWorld(WORLD, [{ code: `
+        new Promise(resolve => {
+          const timeout = setTimeout(() => resolve(false), 1500);
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            clearTimeout(timeout);
+            resolve(true);
+          }));
+        })` }]);
+      if (!painted || !valid()) return;
+      if (!await scan('verify')) continue;
+      if (!valid()) return;
+      const frame = await guest.capturePage();
+      if (!valid()) return;
+      if (!await scan('verify')) continue;
+      if (!valid()) return;
+      const image = encode(frame);
+      return image && { ...view, image };
+    } finally {
+      if (!guest.isDestroyed()) await scan('restore').catch(() => undefined);
+    }
   }
 }

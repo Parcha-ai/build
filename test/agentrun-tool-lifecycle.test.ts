@@ -19,9 +19,24 @@ class Store {
 }
 class Contents extends EventEmitter {
   isDestroyed() { return false; }
-  send() { /* snapshot */ }
+  selections: string[] = [];
+  send(channel: string, id: string) {
+    if (channel === IPC_CHANNELS.AGENTRUN_SELECT_CHAT) this.selections.push(id);
+  }
 }
-const windowFor = () => ({ webContents: new Contents(), isDestroyed: () => false, isVisible: () => true });
+const windowFor = () => ({
+  webContents: new Contents(), focused: true, activations: 0, isDestroyed: () => false, isVisible: () => true,
+  isMinimized: () => false, isFocused() { return this.focused; },
+  show() { this.activations++; }, focus() { this.focused = true; },
+});
+class Notice extends EventEmitter {
+  static shown: Notice[] = [];
+  static isSupported() { return true; }
+  closed = false;
+  constructor(readonly options: Electron.NotificationConstructorOptions) { super(); }
+  show() { Notice.shown.push(this); }
+  close() { this.closed = true; }
+}
 async function until(check: () => boolean) {
   for (let i = 0; i < 300 && !check(); i++) await sleep(10);
   assert(check(), String(check));
@@ -40,12 +55,14 @@ test('two watching windows share one claim, with approvals only in the bound win
   servers.set('servers', { machine: selected });
   const rows: Record<string, Session> = {};
   const requests: string[] = [];
+  const results = new Map<string, unknown>();
   const approvals: unknown[] = [];
   const readers: unknown[] = [];
   let reads = 0;
   const mocks = new Map<string, unknown>([
-    ['electron', { app, powerMonitor: new EventEmitter(), BrowserWindow: {
-      fromWebContents: () => parent, getFocusedWindow: () => parent,
+    ['electron', { app, Notification: Notice, powerMonitor: new EventEmitter(), BrowserWindow: {
+      fromWebContents: (wc: Contents) => wc === parent.webContents ? parent : other,
+      getFocusedWindow: () => parent.focused ? parent : other,
     } }],
     ['../src/main/cached-store', { CachedStore: class {
       get(key: string, fallback?: unknown) { return key === 'sessions' ? rows : rows[key.split('.')[1]] ?? fallback; }
@@ -92,8 +109,9 @@ test('two watching windows share one claim, with approvals only in the bound win
       if (calls.has(path)) return Response.json({}, { status: 409 });
       calls.add(path);
       return Response.json({ calls: [{ call_id: 'a'.repeat(64), generation: 1, turn: 1, tool: 'captain_status',
-        arguments: {}, args_digest: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a', deadline: Date.now() + 59999 }] });
+        arguments: {}, args_digest: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a', deadline: Date.now() + (path.includes('/timeout/') ? 1000 : 59999) }] });
     }
+    if (op === 'result') results.set(path, JSON.parse(String(init.body)).result);
     return Response.json({ state: op === 'claim' ? 'claimed' : op === 'result' ? 'completed' : 'revoked' });
   });
   const { agentRunService } = await import('../src/main/services/agentrun/agentrun.service');
@@ -102,7 +120,7 @@ test('two watching windows share one claim, with approvals only in the bound win
   agentRunService.register({ handle: (key: string, value: Watch) => handlers.set(key, value) } as unknown as Electron.IpcMain);
   const watch = handlers.get(IPC_CHANNELS.AGENTRUN_WATCH_CHATS);
   assert(watch);
-  for (const id of ['delete', 'logout', 'remove']) {
+  for (const id of ['away', 'manual', 'timeout', 'delete', 'logout', 'remove']) {
     if (!connections.credential('machine')) await connections.signIn('machine', 'test');
     const row = rows[id] = { id, name: 'Synthetic', projectId: 'p',
       agentrunConfig: { harness: 'pi', agentId: 'agent', serverId: selected.id, serverUrl: selected.url, clientTools: ['captain_status'] },
@@ -112,24 +130,54 @@ test('two watching windows share one claim, with approvals only in the bound win
     row.agentrunConfig.runId = id;
     const storage = new RunStorage(join(directory, 'agentrun-chats'), id);
     storage.saveJournal({ toolInstallation: storage.readTools()?.binding.grant.installation_id, runId: id, agentId: 'agent', serverId: 'machine', pending: [], accepted: [] });
+    const elsewhere = ['away', 'manual', 'timeout', 'logout'].includes(id);
+    parent.focused = !elsewhere;
+    const count = Notice.shown.length;
+    const before = reads;
+    const activates = parent.activations;
     watch({ sender: other.webContents }, [id], id);
-    watch({ sender: parent.webContents }, [id], id);
+    watch({ sender: parent.webContents }, [id], id === 'away' ? '' : id);
     const prefix = '/v2/runs/' + id + '/client-tools/';
-    await until(() => requests.includes(prefix + 'result'));
+    if (elsewhere) {
+      await until(() => Notice.shown.length > count);
+      const notice = Notice.shown[count];
+      assert.deepEqual(notice.options, { title: 'Synthetic', body: 'Captain status' });
+      assert.equal(parent.activations, activates);
+      assert.equal(reads, before);
+      assert(!requests.includes(prefix + 'result'));
+      if (id === 'away') {
+        notice.emit('click');
+        assert.equal(parent.activations, activates + 1);
+        assert.deepEqual(parent.webContents.selections, [id]);
+        assert.deepEqual(other.webContents.selections, []);
+        await sleep(150);
+        assert.equal(reads, before, 'click without renderer selection cannot read');
+        watch({ sender: parent.webContents }, [id], id);
+      }
+      if (id === 'manual') parent.focused = true;
+      if (id === 'logout') await connections.signOut('machine');
+      await until(() => notice.closed);
+      notice.emit('click');
+      assert.equal(parent.activations, activates + (id === 'away' ? 1 : 0), 'late click ignored');
+    }
+    if (id !== 'logout') await until(() => requests.includes(prefix + 'result'));
+    assert.equal(Notice.shown.length, count + Number(elsewhere));
     assert.equal(requests.filter(path => path === prefix + 'claim').length, 1);
-    if (id === 'delete') {
+    if (id === 'timeout') assert.deepEqual(results.get(prefix + 'result'), { status: 'unavailable' });
+    if (id === 'timeout' || id === 'logout') assert.equal(reads, before);
+    else assert.equal(reads, before + 1);
+    if (id !== 'remove' && id !== 'logout') {
       delete rows[id];
       await agentRunService.remove(id);
       assert.equal(storage.readTools(), undefined);
     } else if (id === 'logout') {
-      await connections.signOut('machine');
       assert(requests.indexOf(prefix + 'revoke') < requests.indexOf('/v2/auth/sign-out'));
       assert.equal(storage.readTools()?.revoked, true);
     } else await connections.remove('machine');
     assert.equal(requests.filter(path => path === prefix + 'revoke').length, 1);
   }
-  assert.equal(reads, 3);
-  assert.equal(approvals.length, 6);
+  assert.equal(reads, 4);
+  assert.equal(approvals.length, reads);
   assert(approvals.every(window => window === parent));
   assert(readers.every(contents => contents === parent.webContents));
 });

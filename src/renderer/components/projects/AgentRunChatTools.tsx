@@ -1,5 +1,6 @@
 import React from 'react';
 import type { AgentRunClientTool, AgentRunServer } from '../../../shared/types';
+import { isAgentRunToolOrigin } from '../../../shared/utils/agentrun-chat';
 
 export function AgentRunChatTools({ server, harness, inProject, tools, onChange }: {
   server?: AgentRunServer;
@@ -9,7 +10,7 @@ export function AgentRunChatTools({ server, harness, inProject, tools, onChange 
   onChange: (tools: AgentRunClientTool[]) => void;
 }) {
   if (!server?.signedIn || server.authKind !== 'session' || server.connectionState !== 'connected' ||
-    !server.url.startsWith('https://') || !server.capabilities?.clientToolHarnesses?.includes(harness)) return null;
+    !isAgentRunToolOrigin(server.url) || !server.capabilities?.clientToolHarnesses?.includes(harness)) return null;
 
   const option = (tool: AgentRunClientTool, label: string, description: string, disabled = false) => (
     <label className="flex items-start gap-2">
@@ -21,7 +22,7 @@ export function AgentRunChatTools({ server, harness, inProject, tools, onChange 
   return (
     <fieldset className="col-span-2 space-y-2">
       <legend className="font-medium text-fg">Build tools for this chat</legend>
-      <p>You can’t add tools to an existing chat. You’ll approve each read and review the result before sharing.</p>
+      <p>You can’t add tools to an existing chat. Build prepares each result locally and asks you to approve it before sharing.</p>
       {option('preview_snapshot', 'Preview snapshot', 'A picture and text outline of this chat’s preview tab.')}
       {option('captain_status', 'Captain status', inProject
         ? 'Make this chat a read-only Captain for tasks in this project on this server.'

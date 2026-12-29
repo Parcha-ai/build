@@ -134,6 +134,61 @@ async function run() {
     assert(clientToolImageOf(image), 'AgentRun must accept the actual viewport JPEG');
     console.log('PASS clientToolImageOf accepted the viewport JPEG (' + bytes.length + ' bytes)');
   }
+  await guest.executeJavaScript(`
+    const ticker = document.createElement('div');
+    document.body.append(ticker);
+    ticker.style.cssText = 'position:fixed;top:490px;left:24px';
+    window.ticks = 0;
+    function tick() {
+      ticker.textContent = 'Tick ' + ++window.ticks;
+      ticker.style.transform = 'translateX(' + (window.ticks % 24) + 'px)';
+      window.frame = requestAnimationFrame(tick);
+    }
+    tick();
+  `);
+  const moving = await capturePreview(guest, () => true);
+  assert(moving, 'public text and style updates every frame must not invalidate the mask');
+  assert(await guest.executeJavaScript('window.ticks >= 3'), 'ticker advanced across capture');
+  const controls = frame => area(frame, 410, 20, 336, 532);
+  assert(controls(nativeImage.createFromBuffer(Buffer.from(moving.image.data, 'base64'))).every(c => c >= 245),
+    'private fields on the moving page must remain blank');
+
+  // Insert a real field after the pre-capture verification. Ensure the first
+  // bitmap actually contains its text, then check only the masked retry escapes.
+  let attempts = 0;
+  const field = frame => area(frame, 420, 26, 300, 42);
+  const injectingGuest = {
+    isDestroyed: () => guest.isDestroyed(),
+    executeJavaScriptInIsolatedWorld: (...args) => guest.executeJavaScriptInIsolatedWorld(...args),
+    async capturePage() {
+      if (++attempts === 1) {
+        await guest.executeJavaScript(`
+          const late = document.createElement('input');
+          late.id = 'late';
+          late.value = 'Emerald';
+          late.style.cssText = 'position:fixed;z-index:10;top:26px;left:420px;width:300px;height:42px;' +
+            'appearance:none;border:0;background:white;color:black;font:28px sans-serif';
+          document.body.append(late);
+        `);
+        await paint();
+      }
+      const raw = await guest.capturePage();
+      if (attempts === 1) assert(field(normalized(raw)).some(c => c < 100), 'first bitmap must contain the new field text');
+      return raw;
+    },
+  };
+  const retried = await capturePreview(injectingGuest, () => true);
+  assert(retried, 'capture must recover after the new input is masked');
+  assert.equal(attempts, 2);
+  assert(!JSON.stringify(retried.outline).includes('Emerald'));
+  assert(field(nativeImage.createFromBuffer(Buffer.from(retried.image.data, 'base64'))).every(c => c >= 245),
+    'injected field text must not escape in returned JPEG');
+  assert(await guest.executeJavaScript('cancelAnimationFrame(window.frame); document.querySelector("#late").style.opacity === ""'));
+  if (process.env.AGENTRUN_IMAGE_VALIDATOR) {
+    const { clientToolImageOf } = await import(pathToFileURL(process.env.AGENTRUN_IMAGE_VALIDATOR).href);
+    assert(clientToolImageOf(moving.image) && clientToolImageOf(retried.image));
+  }
+  console.log('PASS moving page and discarded unmasked frame, injected field blank on retry');
   await guest.executeJavaScript('document.querySelector("[data-private]").style.display = "contents"');
   assert.equal(await capturePreview(guest, () => true), undefined, 'a mask without a box cannot hide children');
   assert(await guest.executeJavaScript('document.querySelector("#first").style.opacity === ""'), 'restore even on failure');

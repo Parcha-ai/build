@@ -7,7 +7,7 @@ interface ApprovalPrompt {
   server: string;
   chat: string;
   deadline: number;
-  result?: unknown;
+  result: ToolData;
 }
 
 interface Display {
@@ -25,18 +25,9 @@ function displayFor(prompt: ApprovalPrompt): Display | undefined {
   const { server, chat, deadline } = prompt;
   const preview = prompt.tool === 'preview_snapshot';
   const label = preview ? 'preview snapshot' : 'Captain status';
-  if (prompt.result === undefined) {
-    return {
-      server, chat, deadline, heading: `Prepare ${label}?`, button: 'Allow read once',
-      explanation: (preview
-        ? 'Build will capture the visible preview and outline for this chat.'
-        : 'Build will read task titles and status for this Captain’s project on this server.')
-        + ' You’ll review the data before anything is shared.',
-    };
-  }
   // Results come from the local readers. Include every text field in the review,
   // and show the exact encoded image instead of capturing the page again.
-  const result = prompt.result as ToolData;
+  const result = prompt.result;
   if (result?.status !== 'ok') return;
   const review = { server, chat, deadline, heading: `Send ${label}?`, button: 'Send once' };
   if (!preview && 'captain' in result) {
@@ -127,14 +118,15 @@ async function showPrompt(data: Display): Promise<boolean> {
   });
 }
 
-export async function askToolApproval(parent: BrowserWindow, prompt: ApprovalPrompt, signal: AbortSignal): Promise<boolean> {
+export async function askToolApproval(parent: BrowserWindow, prompt: ApprovalPrompt, signal: AbortSignal,
+  waitForFocus: () => Promise<boolean>): Promise<boolean | undefined> {
   const current = () => !signal.aborted && Date.now() < prompt.deadline && !parent.isDestroyed() && parent.isVisible();
-  if (!current() || !parent.isFocused()) return false;
+  if (!current()) return;
   const data = displayFor(prompt);
-  if (!data) return false;
+  if (!data) return;
   const owner = parent.webContents;
   const child = new BrowserWindow({
-    parent, modal: true, show: false, width: data.text ? 680 : 500, height: data.text ? 680 : 310,
+    parent, modal: true, show: false, width: 680, height: 680,
     minimizable: false, fullscreenable: false, autoHideMenuBar: true,
     webPreferences: {
       partition: 'approval-' + randomUUID(), contextIsolation: true, nodeIntegration: false,
@@ -142,9 +134,9 @@ export async function askToolApproval(parent: BrowserWindow, prompt: ApprovalPro
     },
   });
   const contents = child.webContents;
-  return new Promise<boolean>(resolve => {
+  return new Promise<boolean | undefined>(resolve => {
     let settled = false;
-    const finish = (accepted: boolean) => {
+    const finish = (accepted?: boolean) => {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
@@ -157,7 +149,7 @@ export async function askToolApproval(parent: BrowserWindow, prompt: ApprovalPro
       resolve(accepted);
     };
     const deny = () => finish(false);
-    const timeout = setTimeout(deny, prompt.deadline - Date.now());
+    const timeout = setTimeout(() => finish(), prompt.deadline - Date.now());
     signal.addEventListener('abort', deny, { once: true });
     parent.once('closed', deny);
     parent.once('hide', deny);
@@ -168,7 +160,11 @@ export async function askToolApproval(parent: BrowserWindow, prompt: ApprovalPro
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
     contents.on('will-navigate', event => { event.preventDefault(); deny(); });
     void child.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page)).then(async () => {
-      if (settled || !current() || !parent.isFocused()) return deny();
+      // The parent can lose focus while capturing or loading this hidden modal.
+      // Never show it until the owner returns to the same selected chat.
+      if (settled || !current()) return finish();
+      const ready = await waitForFocus();
+      if (!ready || settled || !current() || !parent.isFocused()) return finish();
       child.show();
       const clicked = await contents.executeJavaScriptInIsolatedWorld(1001, [{
         code: `(${showPrompt.toString()})(${JSON.stringify(data)})`,

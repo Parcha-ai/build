@@ -70,8 +70,9 @@ function makeGuest() {
   const document = { body, visibilityState: 'visible', querySelectorAll: () => body.childNodes,
     createRange: () => ({ selectNodeContents() { /* visible row */ },
       getClientRects: () => [{ left: 10, top: 10, right: 100, bottom: 50, width: 90, height: 40 }] }) };
+  const records: unknown[] = [];
   const browser = { window: viewport, ...viewport, document, TextEncoder, setTimeout, clearTimeout,
-    MutationObserver: class { observe() { /* static DOM */ } disconnect() { /* static DOM */ } takeRecords() { return []; } },
+    MutationObserver: class { observe() { /* driven by capture hook */ } disconnect() { records.length = 0; } takeRecords() { return records.splice(0); } },
     getComputedStyle: (node: {tagName: string}) => ({ display: 'block', visibility: 'visible',
       opacity: node.tagName === 'INPUT' ? fields.get('opacity') : '1' }),
     requestAnimationFrame: (fn: () => void) => fn(),
@@ -79,6 +80,17 @@ function makeGuest() {
   return Object.assign(new EventEmitter(), {
     id: 1, hostWebContents: host, session: partition, destroyed: false, navigated: false, reads: 0,
     masked() { return fields.get('opacity') === '0'; }, changed: false, add,
+    onCapture: undefined as (() => void) | undefined,
+    ticker() {
+      records.push({ type: 'attributes', target: body, attributeName: 'style' },
+        { type: 'childList', addedNodes: [text('now')], removedNodes: [text('then')] });
+    },
+    transient(tag: string) {
+      const node = element(tag);
+      records.push({ type: 'childList', addedNodes: [node], removedNodes: [] },
+        { type: 'childList', addedNodes: [], removedNodes: [node] });
+    },
+    privateToggle() { records.push({ type: 'attributes', target: body, attributeName: 'data-private' }); },
     isDestroyed() { return this.destroyed; }, isLoadingMainFrame: () => false,
     getURL() { return 'https://' + (this.navigated ? 'new' : 'old') + '.invalid'; },
     async executeJavaScriptInIsolatedWorld(id: number, scripts: Electron.WebSource[]) {
@@ -89,6 +101,7 @@ function makeGuest() {
       assert(this.masked());
       this.reads++;
       if (this.changed) viewport.scrollY++;
+      this.onCapture?.();
       return {
         isEmpty: () => false, getSize: () => ({ width: 2000, height: 1250 }), getScaleFactors: () => [1, 2],
         resize({ width, height }: Electron.Size) {
@@ -167,7 +180,42 @@ test('outline respects both UTF-8 and item caps, and changed page discards captu
   assert(reader);
   assert.deepEqual(await reader.read(), { status: 'unavailable' });
   assert.equal(guest.masked(), false);
+  assert.equal(guest.reads, 4, 'persistent scroll stops after the initial try and three retries');
   reader.cleanup();
+});
+
+test('public ticks do not retry, but even transient private fields and frames discard their bitmaps', async () => {
+  guest = makeGuest();
+  guest.onCapture = () => {
+    guest.ticker();
+    if (guest.reads === 1) guest.transient('INPUT');
+    if (guest.reads === 2) guest.transient('IFRAME');
+    if (guest.reads === 3) guest.privateToggle();
+  };
+  const reader = preview();
+  assert(reader);
+  assert.equal((await reader.read()).status, 'ok');
+  assert.equal(guest.reads, 4);
+  assert.equal(guest.masked(), false);
+  reader.cleanup();
+});
+
+test('navigation or deadline during a changed capture cannot start a retry', async () => {
+  for (const navigation of [false, true]) {
+    guest = makeGuest();
+    const deadline = new AbortController();
+    const reader = prepare(chat, 'preview_snapshot', host, deadline.signal, () => undefined);
+    assert(reader);
+    guest.onCapture = () => {
+      guest.privateToggle();
+      if (navigation) guest.emit('did-start-navigation', { isMainFrame: true });
+      else deadline.abort();
+    };
+    assert.deepEqual(await reader.read(), { status: 'unavailable' });
+    assert.equal(guest.reads, 1);
+    assert.equal(guest.masked(), false);
+    reader.cleanup();
+  }
 });
 
 test('labels preserve UI text, collapse whitespace, remove hidden controls and mask whole secrets', () => {

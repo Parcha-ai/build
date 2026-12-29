@@ -25,7 +25,10 @@ class WindowStub extends EventEmitter {
   destroyed = false;
   constructor(readonly options?: Electron.BrowserWindowConstructorOptions) {
     super();
-    if (options) WindowStub.last = this;
+    if (options) {
+      this.visible = options.show !== false;
+      WindowStub.last = this;
+    }
   }
   isVisible() { return this.visible; }
   isFocused() { return this.focused; }
@@ -64,20 +67,23 @@ before(async () => {
   }
 });
 
-function ask(options: { result?: unknown; timeout?: number; focused?: boolean; tool?: 'preview_snapshot' | 'captain_status' } = {}) {
+function ask(options: { wait?: () => Promise<boolean>; result?: unknown; timeout?: number; focused?: boolean; tool?: 'preview_snapshot' | 'captain_status' } = {}) {
   const parent = new WindowStub();
   parent.focused = options.focused ?? true;
   const controller = new AbortController();
   const answer = askToolApproval(parent as unknown as BrowserWindow, {
     tool: options.tool ?? 'preview_snapshot', server: 'Example', chat: '<script>synthetic</script>',
-    deadline: Date.now() + (options.timeout ?? 60_000), result: options.result,
-  }, controller.signal);
+    deadline: Date.now() + (options.timeout ?? 60_000), result: (options.result ?? {
+      status: 'ok', snapshot: { width: 1, height: 1, image: { mime_type: 'image/jpeg', data: 'eA==' }, outline: [] },
+    }) as import('../src/main/services/agentrun/tool-readers').ToolData,
+  }, controller.signal, options.wait ?? (async () => parent.isFocused()));
   return { answer, parent, controller, child: WindowStub.last };
 }
 
-test('only a trusted click in the bound modal can allow a read', async () => {
+test('only a trusted click in the bound modal can send a result', async () => {
   const { answer, child, parent } = ask();
   await next();
+  assert.equal(child.node('h1').textContent, 'Send preview snapshot?');
   assert.equal(child.options?.parent, parent);
   assert.equal(child.options?.modal, true);
   assert.equal(child.options?.webPreferences?.sandbox, true);
@@ -97,9 +103,25 @@ test('only a trusted click in the bound modal can allow a read', async () => {
   assert.equal(parent.listenerCount('closed'), 0);
 });
 
+test('a focus change during capture keeps the result hidden until the bound chat is focused again', async () => {
+  let resume!: (ready: boolean) => void;
+  const { answer, parent, child } = ask({
+    focused: false, wait: () => new Promise(resolve => { resume = resolve; }),
+  });
+  await next();
+  assert(!child.isVisible());
+  assert.equal(child.nodes.size, 0);
+  parent.focused = true;
+  resume(true);
+  await next();
+  assert(child.isVisible());
+  child.node('#deny').emit('click');
+  assert.equal(await answer, false);
+});
+
 test('denial, abort, window closure, another active window and timeout all refuse', async () => {
-  assert.equal(await ask({ focused: false }).answer, false);
-  assert.equal(await ask({ timeout: -1 }).answer, false);
+  assert.equal(await ask({ focused: false }).answer, undefined);
+  assert.equal(await ask({ timeout: -1 }).answer, undefined);
   for (const reason of ['deny', 'abort', 'parent', 'child', 'switched', 'timeout']) {
     const { answer, parent, child, controller } = ask({ timeout: reason === 'timeout' ? 30 : undefined });
     await next();
@@ -111,7 +133,7 @@ test('denial, abort, window closure, another active window and timeout all refus
       child.node('#allow').onclick({ isTrusted: true, detail: 1 });
       child.focused = false;
     }
-    assert.equal(await answer, false, reason);
+    assert.equal(await answer, reason === 'timeout' ? undefined : false, reason);
     assert(child.destroyed);
   }
 });
@@ -135,5 +157,5 @@ test('the review shows exactly the captured bytes and outline or task list, neve
   assert.equal(status.child.node('img').hidden, true);
   status.child.node('#allow').onclick({ isTrusted: true, detail: 1 });
   assert.equal(await status.answer, true);
-  assert.equal(await ask({ tool: 'captain_status', result: { status: 'ok', snapshot } }).answer, false);
+  assert.equal(await ask({ tool: 'captain_status', result: { status: 'ok', snapshot } }).answer, undefined);
 });

@@ -10,6 +10,7 @@
  */
 import { createHash } from 'node:crypto';
 import { readHarness } from './agentrun-harness';
+import { isAgentRunToolOrigin } from '../../../shared/utils/agentrun-chat';
 import type { AgentRunCapabilitiesSummary } from '../../../shared/types/agentrun';
 
 export type AgentRunCredential = { kind: 'session'; cookie: string } | { kind: 'bearer'; token: string };
@@ -251,8 +252,7 @@ export class AgentRunClient {
 
   /** Stable across a restart, never expose the owner cookie to the journal. */
   get toolOwner(): string | undefined {
-    if (this.credential?.kind === 'session' && this.credential.cookie && this.baseUrl.startsWith('https://')
-        && this.baseUrl === this.origin()) {
+    if (this.credential?.kind === 'session' && this.credential.cookie && isAgentRunToolOrigin(this.baseUrl)) {
       return createHash('sha256').update(this.credential.cookie).digest('hex');
     }
   }

@@ -41,14 +41,14 @@ function fixture(t: TestContext) {
   };
   const host: ToolHost = {
     current: () => options.current,
-    prepare: () => ({
+    prepare: async () => ({
       valid: () => options.tab,
       read: async () => { trace.push('read'); return data; },
       cleanup: () => trace.push('cleanup'),
     }),
     approve: async (_tool, _deadline, _signal, result) => {
-      if (result) assert.deepEqual(result, data);
-      trace.push(result ? 'review' : 'consent');
+      assert.deepEqual(result, data);
+      trace.push('review');
       return true;
     },
   };
@@ -185,8 +185,23 @@ for (const fault of ['lost', 'retry']) test(fault + ' result response retries id
   await f.start();
   assert.equal(f.results.length, 2);
   assert.equal(f.results[0], f.results[1]);
-  assert.deepEqual(f.trace, ['lease', 'pending', 'claim', 'consent', 'read', 'review', 'result', 'result', 'cleanup', 'pending']);
+  assert.deepEqual(f.trace, ['lease', 'pending', 'claim', 'read', 'review', 'result', 'result', 'cleanup', 'pending']);
   assert.equal(f.storage.readTools()?.saved, undefined);
+});
+
+for (const expired of [false, true]) test('result retries respect the wire deadline and keep polling, expired=' + expired, async t => {
+  const f = fixture(t);
+  f.options.answer = 'lost';
+  const now = Date.now();
+  f.call.deadline = now + 5000;
+  // Move into the reserved delivery interval (or past expiry) after the
+  // first approved POST. The lease remains valid in either case.
+  t.mock.method(Date, 'now', () => f.results.length ? f.call.deadline + (expired ? 1 : -100) : now);
+  await f.start();
+  assert.equal(f.results.length, expired ? 1 : 2);
+  assert(f.results.every(body => body === f.results[0]));
+  assert.equal(f.trace.filter(op => op === 'review').length, 1);
+  assert.equal(f.trace.at(-1), 'pending');
 });
 
 for (const fault of ['lost', 'duplicate']) test(fault + ' claim never opens a prompt or repeats after restart', async t => {
@@ -199,22 +214,55 @@ for (const fault of ['lost', 'duplicate']) test(fault + ' claim never opens a pr
   assert.equal(f.results.length, 0);
 });
 
-test('denial never reads', async t => {
+test('one review after the local read, denial withholds the entire payload', async t => {
   const f = fixture(t);
-  f.host.approve = async () => false;
+  const reviews: unknown[] = [];
+  f.host.approve = async (_tool, _deadline, _signal, result) => { reviews.push(result); return false; };
   await f.start();
-  assert.equal(f.trace.includes('read'), false);
+  assert.deepEqual(reviews, [data]);
+  assert.equal(f.trace.filter(op => op === 'read').length, 1);
   assert.deepEqual(JSON.parse(f.results[0]).result, { status: 'denied' });
+  assert.equal(f.storage.readTools()?.saved, undefined);
 });
 
-test('review refusal withholds the entire payload', async t => {
+test('an unavailable capture never prompts', async t => {
   const f = fixture(t);
-  f.host.approve = async (_tool, _deadline, _signal, result) => !result;
+  f.host.prepare = async () => ({
+    valid: () => true, cleanup() { /* no tab */ }, read: async () => ({ status: 'unavailable' }),
+  });
   await f.start();
-  assert.deepEqual(JSON.parse(f.results[0]).result, { status: 'denied' });
+  assert.equal(f.trace.includes('review'), false);
+  assert.deepEqual(JSON.parse(f.results[0]).result, { status: 'unavailable' });
 });
 
-for (const change of ['expire', 'lease', 'navigate', 'logout', 'window']) test(change + ' during approval prevents access', async t => {
+test('a stalled page still leaves time for unavailable and cannot prompt later', async t => {
+  const f = fixture(t);
+  f.call.deadline = Date.now() + 800;
+  let complete!: (value: typeof data) => void;
+  f.host.prepare = async () => ({
+    valid: () => true, cleanup: () => f.trace.push('cleanup'),
+    read: () => new Promise(resolve => { complete = resolve; }),
+  });
+  await f.start();
+  assert.deepEqual(JSON.parse(f.results[0]).result, { status: 'unavailable' });
+  complete(data);
+  await sleep(0);
+  assert(f.trace.includes('cleanup'));
+  assert(!f.trace.includes('review'));
+});
+
+test('review timeout reports unavailable before the server closes the claim', async t => {
+  const f = fixture(t);
+  f.call.deadline = Date.now() + 800;
+  f.host.approve = async (_tool, _deadline, signal) => {
+    await sleep(2000, undefined, { signal }).catch(() => undefined);
+    return false;
+  };
+  await f.start();
+  assert.deepEqual(JSON.parse(f.results[0]).result, { status: 'unavailable' });
+});
+
+for (const change of ['expire', 'lease', 'navigate', 'logout', 'window']) test(change + ' during approval prevents disclosure', async t => {
   const f = fixture(t);
   if (change === 'expire') f.call.deadline = Date.now() + 35;
   if (change === 'lease') f.options.liveMs = 35;
@@ -225,7 +273,7 @@ for (const change of ['expire', 'lease', 'navigate', 'logout', 'window']) test(c
     return true;
   };
   await f.start();
-  assert.equal(f.trace.includes('read'), false);
+  assert.equal(f.trace.filter(op => op === 'read').length, 1);
   assert.ok(f.results.every(body => JSON.parse(body).result.status === 'unavailable'));
 });
 
@@ -304,6 +352,6 @@ test('lease renews independently during a long decision, a new generation cancel
     return true;
   };
   await f.start();
-  assert.deepEqual(f.trace, ['lease', 'pending', 'claim', 'lease', 'cleanup']);
+  assert.deepEqual(f.trace, ['lease', 'pending', 'claim', 'read', 'lease', 'cleanup']);
   assert.equal(f.results.length, 0);
 });

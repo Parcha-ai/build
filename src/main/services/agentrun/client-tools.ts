@@ -40,14 +40,14 @@ export interface ToolReader {
 }
 export interface ToolHost {
   current(): boolean;
-  prepare(tool: Tool, signal: AbortSignal): ToolReader | undefined;
-  approve(tool: Tool, deadline: number, signal: AbortSignal, result?: Result): Promise<boolean>;
+  prepare(tool: Tool, signal: AbortSignal, deadline?: number): Promise<ToolReader | undefined>;
+  approve(tool: Tool, deadline: number, signal: AbortSignal, result: ToolData): Promise<boolean | undefined>;
 }
 
 export function validateTools(tools: Tool[], client: AgentRunClient, offered: string[] | undefined, harness: string) {
   if (!client.toolOwner || !offered?.includes(harness) || !Array.isArray(tools) || !tools.length
       || new Set(tools).size !== tools.length || !tools.every(t => t === 'preview_snapshot' || t === 'captain_status')) {
-    throw new Error('These Build tools require a supported harness and an owner signed in over HTTPS. Review New Chat.');
+    throw new Error('These Build tools require a supported harness and an owner signed in over HTTPS or a loopback connection. Review New Chat.');
   }
 }
 
@@ -130,7 +130,7 @@ export class ClientTools {
         // A saved approval can survive sleep. A replacement tab, even at
         // the same URL, cannot inherit a previous viewport approval.
         const { result } = saved.body;
-        const reader = result.status === 'ok' ? this.host.prepare('snapshot' in result ? 'preview_snapshot' : 'captain_status', this.signal) : undefined;
+        const reader = result.status === 'ok' ? await this.host.prepare('snapshot' in result ? 'preview_snapshot' : 'captain_status', this.signal) : undefined;
         try {
           await this.submit(() => !!reader?.valid() && saved.scope === reader.scope);
         } finally {
@@ -202,30 +202,43 @@ export class ClientTools {
     const signal = AbortSignal.any([this.signal, AbortSignal.timeout(deadline - now)]);
     const reply = await this.client.request<{ state: string }>('POST', this.path + 'claim', claim, { signal, timeoutMs: 5000 });
     if (reply?.state !== 'claimed' || Object.keys(reply).length !== 1 || !this.valid() || signal.aborted || Date.now() >= deadline) return;
+    // After the wire deadline a claimed call can only become outcome_unknown.
+    // Leave a small delivery budget for an explicit unavailable response.
+    const reviewBy = deadline - Math.min(500, Math.ceil((deadline - Date.now()) / 10));
     const invalidated = new AbortController();
     const permission = AbortSignal.any([signal, invalidated.signal]);
-    const reader = this.host.prepare(tool, permission);
-    const live = () => this.valid() && !signal.aborted && Date.now() < deadline && !!reader?.valid();
-    const monitor = reader && setInterval(() => {
-      if (!live()) invalidated.abort();
-    }, 100);
+    const timeout = setTimeout(() => invalidated.abort(), Math.max(0, reviewBy - Date.now()));
+    let reader: ToolReader | undefined;
+    let monitor: NodeJS.Timeout | undefined;
+    const live = () => this.valid() && !permission.aborted && Date.now() < deadline && !!reader?.valid();
+    const reviewing = () => Date.now() < reviewBy && live();
     let result: Result = { status: 'unavailable' };
     try {
-      if (reader && live()) {
-        if (!await this.host.approve(tool, deadline, permission)) result = { status: 'denied' };
-        else if (live()) {
-          const data = await reader.read();
-          if (live()) result = data.status !== 'ok' || await this.host.approve(tool, deadline, permission, data)
-            ? data : { status: 'denied' };
+      reader = await this.host.prepare(tool, permission, reviewBy);
+      if (reader && reviewing()) {
+        monitor = setInterval(() => {
+          if (!live()) invalidated.abort();
+        }, 100);
+        // A stalled webview must not consume the time reserved for delivery.
+        const cancelled = new Promise<undefined>(resolve => {
+          permission.addEventListener('abort', () => resolve(undefined), { once: true });
+        });
+        const data = await Promise.race([reader.read(), cancelled]);
+        if (reviewing() && data?.status === 'ok') {
+          const accepted = await this.host.approve(tool, reviewBy, permission, data);
+          if (reviewing() && accepted !== undefined) result = accepted ? data : { status: 'denied' };
         }
       }
       if (!this.valid() || signal.aborted || Date.now() >= deadline) return;
-      if (result.status === 'ok' && !live()) result = { status: 'unavailable' };
+      // Approved bytes may still be retried during the delivery budget.
+      clearTimeout(timeout);
       this.journal.saved = { run: this.run, scope: result.status === 'ok' ? reader?.scope : undefined, body: { ...claim, result } };
       this.save();
       await this.submit(live);
     } finally {
+      clearTimeout(timeout);
       clearInterval(monitor);
+      invalidated.abort();
       reader?.cleanup();
     }
   }
@@ -238,10 +251,13 @@ export class ClientTools {
           || body.deadline <= Date.now() || (body.result.status === 'ok' && !scope())) return;
       const signal = AbortSignal.any([this.signal, AbortSignal.timeout(Math.max(0, body.deadline - Date.now()))]);
       await this.retry(async () => {
-        if (Date.now() >= body.deadline || (body.result.status === 'ok' && !scope())) throw new Error('Scope changed.');
+        if (Date.now() >= body.deadline || (body.result.status === 'ok' && !scope())) return;
         const response = await this.client.request<{ state: string }>('POST', this.path + 'result', body, { signal, timeoutMs: 5000 });
         if (response?.state !== 'completed') throw new AgentRunProtocolError('Missing acknowledgement.');
       }, signal);
+    } catch (error) {
+      // Expiry ends this call. A healthy lease can still serve the next one.
+      if (this.signal.aborted || Date.now() < body.deadline) throw error;
     } finally {
       if (!this.signal.aborted) {
         delete this.journal.saved;

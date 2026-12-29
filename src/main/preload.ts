@@ -302,6 +302,11 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_WATCH_CHATS, sessionIds, active),
     stopAgentRun: (sessionId: string): Promise<void> =>
       ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_STOP, sessionId),
+    onAgentRunSelectChat: (callback: (id: string) => void) => {
+      const handler = (_: IpcRendererEvent, id: string) => callback(id);
+      ipcRenderer.on(IPC_CHANNELS.AGENTRUN_SELECT_CHAT, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.AGENTRUN_SELECT_CHAT, handler);
+    },
     onAgentRunSnapshot: (callback: (snapshot: AgentRunSnapshot) => void) => {
       const handler = (_: IpcRendererEvent, snapshot: AgentRunSnapshot) => callback(snapshot);
       ipcRenderer.on(IPC_CHANNELS.AGENTRUN_SNAPSHOT, handler);
