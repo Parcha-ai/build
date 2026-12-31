@@ -1,3 +1,4 @@
+import { useWorkspaceNotice, useWorkspaceTargetId } from './hooks/useWorkspaceNotice';
 import React, { useEffect, useLayoutEffect, useState, useMemo, useRef, memo } from 'react';
 import { useAuthStore } from './stores/auth.store';
 import { useSessionStore } from './stores/session.store';
@@ -219,7 +220,8 @@ function ElectronApp() {
   const [isDockerHealthOpen, setDockerHealthOpen] = useState(false);
   const { user, isLoading, isDevMode } = useAuthStore();
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
-  const sessions = useSessionStore((s) => s.sessions);
+  const workspaceTargetId = useWorkspaceTargetId();
+  const designNotice = useWorkspaceNotice('files');
   const isSidebarOpen = useUIStore((s) => s.isSidebarOpen);
   const isQPanelOpen = useUIStore((s) => s.isQPanelOpen);
   const isTerminalPanelOpen = useUIStore((s) => s.isTerminalPanelOpen);
@@ -275,6 +277,10 @@ function ElectronApp() {
     const ui = useUIStore.getState();
     if (ui.sessionDesignTakeover[sid]) {
       ui.setDesignTakeover(sid, false);
+      return;
+    }
+    if (designNotice) {
+      ui.toggleDesignPanel();
       return;
     }
     const existing = ui.sessionDesignPanels[sid];
@@ -769,10 +775,10 @@ function ElectronApp() {
       <ApiKeyOnboarding />
 
       {/* Quick Search (Cmd+K) */}
-      <QuickSearch />
+      <QuickSearch key={`quick-${activeSessionId}-${workspaceTargetId}`} />
 
       {/* File Content Search (Cmd+Shift+F) */}
-      <FileContentSearch />
+      <FileContentSearch key={`content-${activeSessionId}-${workspaceTargetId}`} />
 
       {/* Session Switcher (Ctrl+Tab) */}
       <SessionSwitcher />

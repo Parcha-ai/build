@@ -226,24 +226,16 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
       });
 
       // Check for existing worktree setup and load content
-      window.electronAPI.dev.checkWorktreeSetup(initialPath).then(async (result) => {
+      window.electronAPI.dev.checkWorktreeSetup(initialPath).then((result) => {
         if (result.success && (result.hasScript || result.hasInstructions)) {
           setHasExistingSetup(true);
-          // Load the content of the existing setup
+          setExistingSetupContent(result.setupContent || '');
           if (result.hasScript && result.scriptPath) {
             setExistingSetupType('script');
             setExistingSetupPath(result.scriptPath);
-            const fileResult = await window.electronAPI.fs.readFile(result.scriptPath);
-            if (fileResult.success && fileResult.content) {
-              setExistingSetupContent(fileResult.content);
-            }
           } else if (result.hasInstructions && result.instructionsPath) {
             setExistingSetupType('instructions');
             setExistingSetupPath(result.instructionsPath);
-            const fileResult = await window.electronAPI.fs.readFile(result.instructionsPath);
-            if (fileResult.success && fileResult.content) {
-              setExistingSetupContent(fileResult.content);
-            }
           }
         }
       });
@@ -333,21 +325,13 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
       const setupResult = await window.electronAPI.dev.checkWorktreeSetup(result.repoPath);
       if (setupResult.success && (setupResult.hasScript || setupResult.hasInstructions)) {
         setHasExistingSetup(true);
-        // Load the content of the existing setup
+        setExistingSetupContent(setupResult.setupContent || '');
         if (setupResult.hasScript && setupResult.scriptPath) {
           setExistingSetupType('script');
           setExistingSetupPath(setupResult.scriptPath);
-          const fileResult = await window.electronAPI.fs.readFile(setupResult.scriptPath);
-          if (fileResult.success && fileResult.content) {
-            setExistingSetupContent(fileResult.content);
-          }
         } else if (setupResult.hasInstructions && setupResult.instructionsPath) {
           setExistingSetupType('instructions');
           setExistingSetupPath(setupResult.instructionsPath);
-          const fileResult = await window.electronAPI.fs.readFile(setupResult.instructionsPath);
-          if (fileResult.success && fileResult.content) {
-            setExistingSetupContent(fileResult.content);
-          }
         }
       } else {
         // Reset existing setup state

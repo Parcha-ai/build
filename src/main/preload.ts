@@ -26,6 +26,7 @@ import type {
   MarketplacePlugin,
   OpenClawConfig,
   AgentRunServer,
+  AgentRunSnapshot,
   AgentRunCreateSessionInput,
   FocusTask,
   GoogleCalendarEvent,
@@ -66,6 +67,7 @@ import type { DotState } from '../shared/types/dot';
 import { WORKSPACE_CHANNELS } from '../shared/types/workspace';
 import type {
   WorkspaceSnapshot,
+  AddProjectInput,
   DiscoveredSshHost,
   Machine,
   MachineDraft,
@@ -269,8 +271,8 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.GIT_PUSH, sessionId),
     pull: (sessionId: string): Promise<void> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_PULL, sessionId),
-    clone: (url: string, path: string): Promise<void> =>
-      ipcRenderer.invoke(IPC_CHANNELS.GIT_CLONE, url, path),
+    clone: (sessionId: string, url: string, path: string): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_CLONE, sessionId, url, path),
     // Get current branch for SSH sessions (remote git query)
     getRemoteBranch: (sessionId: string): Promise<string | null> =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_REMOTE_BRANCH, sessionId),
@@ -293,6 +295,15 @@ const electronAPI = {
 
   // Claude
   claude: {
+    watchAgentRunChats: (sessionIds: string[]): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_WATCH_CHATS, sessionIds),
+    stopAgentRun: (sessionId: string): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_STOP, sessionId),
+    onAgentRunSnapshot: (callback: (snapshot: AgentRunSnapshot) => void) => {
+      const handler = (_: IpcRendererEvent, snapshot: AgentRunSnapshot) => callback(snapshot);
+      ipcRenderer.on(IPC_CHANNELS.AGENTRUN_SNAPSHOT, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.AGENTRUN_SNAPSHOT, handler);
+    },
     sendMessage: (sessionId: string, message: string, attachments?: unknown[], permissionMode?: string, thinkingMode?: string, model?: string, gstackMode?: string, supplementalMessages?: ChatMessage[], fastMode?: boolean, suppressUserMessage?: boolean, userMessageId?: string, cascadeMode?: boolean): Promise<void> =>
       ipcRenderer.invoke(IPC_CHANNELS.CLAUDE_SEND_MESSAGE, sessionId, message, attachments, permissionMode, thinkingMode, model, gstackMode, supplementalMessages, fastMode, suppressUserMessage, userMessageId, cascadeMode),
     noteHarnessSwitch: (sessionId: string, fromModel: string, toModel: string): void =>
@@ -839,6 +850,7 @@ const electronAPI = {
       success: boolean;
       hasScript: boolean;
       hasInstructions: boolean;
+      setupContent?: string;
       scriptPath?: string;
       instructionsPath?: string;
       error?: string;
@@ -879,11 +891,11 @@ const electronAPI = {
       type: 'file' | 'folder';
       extension?: string;
     }>> => ipcRenderer.invoke(IPC_CHANNELS.FS_LIST_FILES, sessionId, query),
-    readFile: (filePath: string, sessionId?: string): Promise<{ success: boolean; content?: string; error?: string }> =>
+    readFile: (filePath: string, sessionId: string): Promise<{ success: boolean; content?: string; error?: string }> =>
       ipcRenderer.invoke(IPC_CHANNELS.FS_READ_FILE, filePath, sessionId),
-    openPath: (filePath: string, sessionId?: string): Promise<{ success: boolean; path?: string; error?: string }> =>
+    openPath: (filePath: string, sessionId: string): Promise<{ success: boolean; path?: string; error?: string }> =>
       ipcRenderer.invoke(IPC_CHANNELS.FS_OPEN_PATH, filePath, sessionId),
-    writeFile: (filePath: string, content: string, sessionId?: string): Promise<{ success: boolean; error?: string }> =>
+    writeFile: (filePath: string, content: string, sessionId: string): Promise<{ success: boolean; error?: string }> =>
       ipcRenderer.invoke(IPC_CHANNELS.FS_WRITE_FILE, filePath, content, sessionId),
     searchFiles: (
       sessionId: string,
@@ -998,18 +1010,18 @@ const electronAPI = {
 
   // Extensions (commands, skills, agents)
   extensions: {
-    scanCommands: (options?: { sessionId?: string; projectPath?: string } | string) =>
+    scanCommands: (options: { sessionId: string; projectPath?: string }) =>
       ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_SCAN_COMMANDS, options),
-    scanSkills: (options?: { sessionId?: string; projectPath?: string } | string) =>
+    scanSkills: (options: { sessionId: string; projectPath?: string }) =>
       ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_SCAN_SKILLS, options),
-    scanAgents: (options?: { sessionId?: string; projectPath?: string } | string) =>
+    scanAgents: (options: { sessionId: string; projectPath?: string }) =>
       ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_SCAN_AGENTS, options),
-    getCommand: (commandName: string, projectPath?: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_GET_COMMAND, commandName, projectPath),
-    installSkill: (source: string, options?: { global?: boolean; skills?: string[]; projectPath?: string; sessionId?: string }): Promise<{ success: boolean; output: string; error?: string }> =>
+    getCommand: (commandName: string, options: { sessionId: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_GET_COMMAND, commandName, options),
+    installSkill: (source: string, options: { global?: boolean; skills?: string[]; projectPath?: string; sessionId: string }): Promise<{ success: boolean; output: string; error?: string }> =>
       ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_INSTALL_SKILL, source, options),
-    listAvailableSkills: (source: string): Promise<{ success: boolean; skills?: Array<{ name: string; description?: string }>; error?: string }> =>
-      ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_LIST_AVAILABLE_SKILLS, source),
+    listAvailableSkills: (source: string, options: { sessionId: string }): Promise<{ success: boolean; skills?: Array<{ name: string; description?: string }>; error?: string }> =>
+      ipcRenderer.invoke(IPC_CHANNELS.EXTENSION_LIST_AVAILABLE_SKILLS, source, options),
   },
 
   // OpenAI Realtime voice mode. Only ephemeral credentials cross renderer IPC.
@@ -1352,6 +1364,7 @@ const electronAPI = {
     signIn: (data: { serverId: string; password: string }): Promise<AgentRunServer> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_SIGN_IN, data),
     useApiKey: (data: { serverId: string; apiKey: string }): Promise<AgentRunServer> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_USE_API_KEY, data),
     signOut: (serverId: string): Promise<AgentRunServer | undefined> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_SIGN_OUT, serverId),
+    billingConfirmed: (input: AgentRunCreateSessionInput): Promise<boolean> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_BILLING_CONFIRMED, input),
     createSession: (input: AgentRunCreateSessionInput): Promise<Session> => ipcRenderer.invoke(IPC_CHANNELS.AGENTRUN_CREATE_SESSION, input),
   },
 
@@ -1492,7 +1505,7 @@ const electronAPI = {
     // Projects
     pickLocalProject: (): Promise<Project | null> =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.PROJECTS_PICK_LOCAL),
-    addProject: (input: { machineId: string; path: string; name?: string }): Promise<Project> =>
+    addProject: (input: AddProjectInput): Promise<Project> =>
       ipcRenderer.invoke(WORKSPACE_CHANNELS.PROJECTS_ADD, input),
     updateProject: (
       id: string,

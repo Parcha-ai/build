@@ -231,7 +231,7 @@ class BuildHqService {
     const report = project.captainSessionId ? await this.lastCaptainReport(project.captainSessionId) : null;
     return text({
       project: hqProjectLabel(project),
-      path: project.path,
+      ...(project.repo ? { repo: project.repo } : { path: project.path }),
       captain: project.captainSessionId ? { busy: captainService.isBusy(project.captainSessionId), latestReport: report } : null,
       captainPlan: memory || null,
       chats: chats.map((c) => ({ title: c.title, state: c.state, column: c.columnTitle, agent: c.model, branch: c.branch, pr: c.pr, needsAJ: c.needsYou, lastActivity: c.lastActivityAgo })),

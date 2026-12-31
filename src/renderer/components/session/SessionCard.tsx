@@ -79,7 +79,8 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Determine session type for icon display
-  const isSSH = !!session.sshConfig;
+  const agentRun = session.agentrunConfig;
+  const isSSH = !agentRun && !!session.sshConfig;
   const isWorktree = isFork || session.isWorktree;
 
   const handleStart = (e: React.MouseEvent) => {
@@ -101,7 +102,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
 
   const handleTeleport = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (onTeleportRequest && !isSSH) {
+    if (onTeleportRequest && !isSSH && !agentRun) {
       onTeleportRequest(session);
     }
   };
@@ -243,7 +244,10 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
     session.status === 'stopping' ||
     session.status === 'creating';
 
-  const harness = harnessFromModel(session.model);
+  const harness = agentRun
+    ? agentRun.harness === 'claude-agent' ? 'claude' : agentRun.harness === 'agy' ? 'antigravity'
+      : agentRun.harness === 'codex' ? 'codex' : 'custom'
+    : harnessFromModel(session.model);
 
   // Secondary line: status text wins over branch when something needs attention.
   const secondaryStatus =
@@ -258,7 +262,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
   const rowTooltip = [
     resolvedDisplayName,
     session.branch ? `branch: ${session.branch}` : null,
-    isSSH
+    agentRun ? [agentRun.serverUrl, agentRun.repo].filter(Boolean).join(' · ') : isSSH
       ? `${session.sshConfig?.host ?? 'ssh'}:${session.sshConfig?.remoteWorkdir ?? ''}`
       : (session.worktreePath || session.repoPath || null),
   ].filter(Boolean).join('\n');
@@ -266,7 +270,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
   // Graphite status dot: running = accent pulse, needs-you = amber halo,
   // failed = red disc, transitional = pulsing grey, idle = hollow ring.
   const renderStatusDot = () => {
-    const dotTitle = isSSH ? 'SSH Session' : (isWorktree ? 'Worktree' : 'Project');
+    const dotTitle = agentRun ? 'AgentRun' : isSSH ? 'SSH Session' : (isWorktree ? 'Worktree' : 'Project');
     if (session.status === 'error') {
       return (
         <span
@@ -354,7 +358,7 @@ export default function SessionCard({ session, isActive, onClick, isFork = false
             <Square size={12} />
           </button>
         )}
-        {!isSSH && onTeleportRequest && (
+        {!agentRun && !isSSH && onTeleportRequest && (
           <button
             onClick={handleTeleport}
             className="p-1 transition-colors hover:bg-[#262626] text-fg-4 hover:text-fg-2"

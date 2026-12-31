@@ -11,14 +11,16 @@ import {
 import {
   ConnectionDot, ConfirmDialog, connectionLabel, btnPrimary, btnSecondary, btnGhost, inputClass,
 } from '../projects/workspace-ui';
+import { useUIStore } from '../../stores/ui.store';
+import { agentRunConnectionMessage, AgentRunForm, AgentRunSignIn } from './AgentRunSettings';
 import { APP_NAME } from '../../../shared/constants/brand';
 
-type Panel = { kind: 'none' } | { kind: 'discover' } | { kind: 'form'; machine?: Machine };
+type Panel = { kind: 'none' } | { kind: 'discover' } | { kind: 'form' | 'agentrun'; machine?: Machine };
 
 const sectionLabel = 'text-[11px] uppercase tracking-[0.04em] text-fg-4';
 const card = 'rounded-xl bg-ink-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]';
 
-/** Settings → Connections: machines reached over SSH (Codex-style). */
+/** Settings → Connections: SSH and self-hosted AgentRun machines. */
 export default function ConnectionsSettings() {
   const snapshot = useWorkspaceStore((s) => s.snapshot);
   const loaded = useWorkspaceStore((s) => s.loaded);
@@ -35,12 +37,12 @@ export default function ConnectionsSettings() {
   useEffect(() => {
     if (!focusId) return;
     if (focusId === ADD_MACHINE_FOCUS) {
-      setPanel({ kind: 'discover' });
+      setPanel({ kind: 'none' });
       clearFocus();
       return;
     }
     const m = machines.find((x) => x.id === focusId);
-    if (m) { setPanel({ kind: 'form', machine: m }); clearFocus(); }
+    if (m) { setPanel({ kind: m.kind === 'agentrun' ? 'agentrun' : 'form', machine: m }); clearFocus(); }
   }, [focusId, machines, clearFocus]);
 
   if (!loaded) {
@@ -58,8 +60,7 @@ export default function ConnectionsSettings() {
   return (
     <div className="max-w-[720px] flex flex-col gap-5">
       <p className="text-[13px] leading-relaxed text-fg-3">
-        Machines {APP_NAME} can reach over SSH. Projects on a machine open their chats there. Keys stay in
-        ssh-agent or your ~/.ssh config — {APP_NAME} never stores private keys.
+        Connect over SSH to work in a remote folder, or use a self-hosted AgentRun server for GitHub repositories.
       </p>
 
       <div>
@@ -68,12 +69,15 @@ export default function ConnectionsSettings() {
           <button className={`${btnSecondary} flex items-center gap-1.5`} onClick={() => setPanel({ kind: 'discover' })}>
             <Search size={13} /> Add SSH connection
           </button>
-          <button className={`${btnGhost} flex items-center gap-1.5`} onClick={() => setPanel({ kind: 'form' })}>
-            <Plus size={13} /> Add manually
+          <button className={`${btnSecondary} flex items-center gap-1.5`} onClick={() => setPanel({ kind: 'agentrun' })}>
+            <Plus size={13} /> Add AgentRun connection
           </button>
         </div>
 
         {panel.kind === 'discover' && <DiscoverPanel onClose={() => setPanel({ kind: 'none' })} onManual={() => setPanel({ kind: 'form' })} />}
+        {panel.kind === 'agentrun' && (
+          <AgentRunForm key={panel.machine?.id || 'new'} machine={panel.machine} onClose={() => setPanel({ kind: 'none' })} />
+        )}
         {panel.kind === 'form' && (
           <MachineForm
             key={panel.machine?.id || 'new'}
@@ -85,10 +89,11 @@ export default function ConnectionsSettings() {
 
         <div className={`${card} mt-2 divide-y divide-[rgba(255,255,255,0.06)]`}>
           {machines.length === 0 && (
-            <div className="px-4 py-5 text-[13px] text-fg-4">No machines yet. Add one from your SSH config or by hand.</div>
+            <div className="px-4 py-5 text-[13px] text-fg-4">No machines yet. Add an SSH or AgentRun connection.</div>
           )}
           {machines.map((m) => (
-            <MachineItem key={m.id} machine={m} onEdit={() => setPanel({ kind: 'form', machine: m })} />
+            <MachineItem key={m.id} machine={m} editing={panel.kind === 'agentrun' && panel.machine?.id === m.id}
+              onEdit={() => setPanel({ kind: m.kind === 'agentrun' ? 'agentrun' : 'form', machine: m })} />
           ))}
         </div>
       </div>
@@ -301,12 +306,14 @@ function RomaSection() {
   );
 }
 
-function MachineItem({ machine, onEdit }: { machine: Machine; onEdit: () => void }) {
+function MachineItem({ machine, editing, onEdit }: { machine: Machine; editing: boolean; onEdit: () => void }) {
   const snapshot = useWorkspaceStore((s) => s.snapshot);
   const testMachine = useWorkspaceStore((s) => s.testMachine);
   const connectMachine = useWorkspaceStore((s) => s.connectMachine);
   const removeMachine = useWorkspaceStore((s) => s.removeMachine);
-  const [busy, setBusy] = useState<'test' | 'connect' | null>(null);
+  const [busy, setBusy] = useState<'test' | 'connect' | 'signout' | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const agentRun = machine.kind === 'agentrun';
   const [result, setResult] = useState<TestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -314,15 +321,46 @@ function MachineItem({ machine, onEdit }: { machine: Machine; onEdit: () => void
   const state = machineState(snapshot, machine.id);
   const projects = (snapshot?.projects ?? []).filter((p) => p.machineId === machine.id && !p.hidden);
   const lastErr = result?.error || error || snapshot?.statuses?.[machine.id]?.error || machine.lastError;
-  const askPassphrase = needsPassphrase(lastErr);
+  // The snapshot still describes the previous attempt until the next probe finishes.
+  const showError = agentRun
+    ? !busy && !signingIn && !editing
+    : state === 'error' || state === 'refused' || state === 'unreachable' || result?.error || error;
+  const askPassphrase = !agentRun && needsPassphrase(lastErr);
+
+  // A remembered sign-in can expire between launches.
+  useEffect(() => {
+    if (!agentRun) return;
+    let active = true;
+    setBusy('test');
+    void testMachine(machine.id)
+      .catch((err) => { if (active) setError(agentRunConnectionMessage(err)); })
+      .finally(() => { if (active) setBusy(null); });
+    return () => { active = false; };
+  }, [agentRun, machine.id, testMachine]);
+
+  const signOut = async () => {
+    if (!machine.serverId) return;
+    setBusy('signout');
+    setError(null);
+    try {
+      await window.electronAPI.agentrun.signOut(machine.serverId);
+      await useWorkspaceStore.getState().load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const run = async (kind: 'test' | 'connect') => {
     setBusy(kind);
     setError(null);
     setResult(null);
     try {
-      if (kind === 'test') setResult(await testMachine(machine.id));
-      else {
+      if (kind === 'test') {
+        const status = await testMachine(machine.id);
+        if (!agentRun) setResult(status);
+      } else {
         const s = await connectMachine(machine.id);
         if (s.error) setError(s.error);
       }
@@ -344,20 +382,35 @@ function MachineItem({ machine, onEdit }: { machine: Machine; onEdit: () => void
             <span className="text-[11.5px] text-fg-4">{connectionLabel(state)}</span>
           </div>
           <div className="mt-0.5 font-mono text-[11.5px] text-fg-5 truncate">
-            {machineTarget(machine)}
+            {agentRun ? 'AgentRun · ' : 'SSH · '}{machineTarget(machine)}
             {machine.alias && machine.alias !== machine.hostname ? `  ·  Host ${machine.alias}` : ''}
           </div>
         </div>
-        <button className={`${btnGhost} !h-7 text-[12px]`} disabled={!!busy} onClick={() => run('test')}>
-          {busy === 'test' ? <Loader2 size={12} className="animate-spin" /> : 'Test'}
+        <button className={`${btnGhost} !h-7 text-[12px]`} disabled={!!busy || signingIn || editing} onClick={() => run('test')}>
+          {busy === 'test' ? <Loader2 size={12} className="animate-spin" /> : agentRun ? 'Check status' : 'Test'}
         </button>
-        <button className={`${btnGhost} !h-7 text-[12px]`} disabled={!!busy} onClick={() => run('connect')}>
-          {busy === 'connect' ? <Loader2 size={12} className="animate-spin" /> : 'Reconnect'}
-        </button>
-        <button className={`${btnGhost} !h-7 text-[12px]`} onClick={onEdit}>Edit</button>
+        {agentRun ? (
+          <button className={`${btnGhost} !h-7 text-[12px] ${state === 'signed-out' ? '!text-accent-text' : ''}`}
+            disabled={!!busy || !machine.serverId || signingIn || editing}
+            onClick={() => {
+              setError(null);
+              if (state === 'connected') void signOut();
+              else setSigningIn(true);
+            }}>
+            {state === 'connected' ? 'Sign out' : 'Sign in'}
+          </button>
+        ) : (
+          <button className={`${btnGhost} !h-7 text-[12px]`} disabled={!!busy} onClick={() => run('connect')}>
+            {busy === 'connect' ? <Loader2 size={12} className="animate-spin" /> : 'Reconnect'}
+          </button>
+        )}
+        <button className={`${btnGhost} !h-7 text-[12px]`} onClick={() => { setSigningIn(false); onEdit(); }}>Edit</button>
         <button className={`${btnGhost} !h-7 text-[12px] hover:!text-diff-del-text`} onClick={() => setConfirmRemove(true)}>Remove</button>
       </div>
 
+      {agentRun && machine.serverId && signingIn && (
+        <AgentRunSignIn serverId={machine.serverId} onClose={() => setSigningIn(false)} />
+      )}
       {result && !result.error && (
         <div className="mt-2 ml-7 flex items-center gap-3 text-[12px] text-fg-3">
           <span className="flex items-center gap-1 text-diff-add-text"><Check size={12} /> Reachable</span>
@@ -366,8 +419,10 @@ function MachineItem({ machine, onEdit }: { machine: Machine; onEdit: () => void
           {result.codexInstalled !== undefined && <span>codex {result.codexInstalled ? '✓' : '—'}</span>}
         </div>
       )}
-      {lastErr && (state === 'error' || result?.error || error) && (
-        <div className="mt-2 ml-7 font-mono text-[11.5px] text-diff-del-text break-words">{lastErr}</div>
+      {lastErr && showError && (
+        <div role="alert" className={`mt-2 ml-7 text-diff-del-text break-words ${agentRun ? 'text-[12px]' : 'font-mono text-[11.5px]'}`}>
+          {agentRun ? agentRunConnectionMessage(lastErr) : lastErr}
+        </div>
       )}
       {askPassphrase && <PassphrasePrompt machineId={machine.id} onDone={() => run('test')} />}
 
@@ -380,12 +435,24 @@ function MachineItem({ machine, onEdit }: { machine: Machine; onEdit: () => void
       </button>
       {showProjects && (
         <div className="mt-1 ml-7 flex flex-col gap-0.5">
+          {agentRun && (
+            <div className="flex items-center gap-4 text-[12px] text-accent-text">
+              <button onClick={() => {
+                useUIStore.getState().closeSettings();
+                useWorkspaceStore.getState().openAddProject({ machineId: machine.id });
+              }}>Add repository</button>
+              {state === 'connected' && <button onClick={() => {
+                useUIStore.getState().closeSettings();
+                useWorkspaceStore.getState().setAgentRunChat({ machine });
+              }}>New chat without a project</button>}
+            </div>
+          )}
           {projects.length === 0 && <span className="text-[12px] text-fg-5">None yet.</span>}
           {projects.map((p) => (
             <div key={p.id} className="flex items-center gap-2 text-[12px]">
               <Folder size={12} className="text-fg-5" />
               <span className="text-fg-2">{p.name}</span>
-              <span className="font-mono text-fg-5 truncate">{p.path}</span>
+              <span className="font-mono text-fg-5 truncate">{p.repo ?? p.path}</span>
             </div>
           ))}
         </div>

@@ -1,3 +1,4 @@
+import { useWorkspaceNotice } from '../../hooks/useWorkspaceNotice';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { isSessionNotFoundError, useSessionStore } from '../../stores/session.store';
 import { useAuthStore } from '../../stores/auth.store';
@@ -72,10 +73,12 @@ export default function StatusBar({ center }: { center?: React.ReactNode } = {})
 
   const activeSession = sessions.find((s) => s.id === activeSessionId);
 
+  const gitAvailable = !useWorkspaceNotice('git');
+
   // Ahead/behind upstream for local sessions (read-only git status).
   useEffect(() => {
     setAheadBehind(null);
-    if (!activeSessionId || activeSession?.sshConfig) return;
+    if (!activeSessionId || !gitAvailable || activeSession?.sshConfig) return;
     let cancelled = false;
     window.electronAPI.git.getStatus(activeSessionId)
       .then((status: { tracking: string | null; ahead: number; behind: number }) => {
@@ -83,7 +86,7 @@ export default function StatusBar({ center }: { center?: React.ReactNode } = {})
       })
       .catch(() => undefined);
     return () => { cancelled = true; };
-  }, [activeSessionId, activeSession?.sshConfig, activeSession?.branch]);
+  }, [activeSessionId, gitAvailable, activeSession?.sshConfig, activeSession?.branch]);
 
   // Today's spend across all sessions.
   useEffect(() => {
@@ -102,7 +105,7 @@ export default function StatusBar({ center }: { center?: React.ReactNode } = {})
 
   // Watch for branch changes via file system events (not polling)
   useEffect(() => {
-    if (!activeSessionId) return;
+    if (!activeSessionId || !gitAvailable) return;
     if (activeSession?.sshConfig) {
       refreshSessionBranch(activeSessionId);
       return;
@@ -126,7 +129,7 @@ export default function StatusBar({ center }: { center?: React.ReactNode } = {})
     return () => {
       window.electronAPI.git.unwatchBranch(activeSessionId).catch(console.error);
     };
-  }, [activeSession?.sshConfig, activeSessionId, refreshSessionBranch]);
+  }, [activeSession?.sshConfig, activeSessionId, gitAvailable, refreshSessionBranch]);
 
   // Listen for branch change events from the file system watcher
   useEffect(() => {
@@ -225,7 +228,7 @@ export default function StatusBar({ center }: { center?: React.ReactNode } = {})
       {/* Left section */}
       <div className="flex items-center gap-4 min-w-0">
         {/* Branch dropdown */}
-        {activeSession && (
+        {activeSession && gitAvailable && (
           <div className="relative" ref={menuRef}>
             <button
               onClick={handleBranchClick}
@@ -279,7 +282,7 @@ export default function StatusBar({ center }: { center?: React.ReactNode } = {})
         )}
 
         {/* Ahead / behind upstream */}
-        {activeSession && aheadBehind?.tracking && (
+        {activeSession && gitAvailable && aheadBehind?.tracking && (
           <span className="tabular-nums" title="Commits ahead / behind upstream">
             ↑{aheadBehind.ahead} ↓{aheadBehind.behind}
           </span>

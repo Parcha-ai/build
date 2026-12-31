@@ -4,6 +4,7 @@
  */
 import type { Session } from '../types';
 import type { Machine, Project, WorkspaceSnapshot } from '../types/workspace';
+import { agentRunMachineId, normalizeGitHubRepo } from './agentrun-project';
 import { getSessionProjectKey, normalizePath } from './project-identity';
 
 // ---------------------------------------------------------------------------
@@ -34,6 +35,7 @@ export function canonicalPath(path: string | undefined, machine?: Machine): stri
 /** Find the registry machine a session runs on (via legacy keys, alias or host). */
 export function machineForSession(session: Session, machines: Machine[]): Machine | undefined {
   const pk = getSessionProjectKey(session);
+  if (session.agentrunConfig) return machines.find((m) => m.id === pk.machineId);
   if (pk.machineId === 'local') return machines.find((m) => m.id === 'local' || m.source === 'local');
   const byLegacy = machines.find((m) => m.legacyKeys?.includes(pk.machineId));
   if (byLegacy) return byLegacy;
@@ -93,15 +95,27 @@ export function mapSessionsToProjects(sessions: Session[], snapshot: WorkspaceSn
   for (const p of projects) if (!p.hidden) byProject.set(p.id, []);
 
   const projectsByMachine = new Map<string, Array<{ project: Project; path: string }>>();
+  const repos = new Map<string, Project>();
   for (const p of projects) {
+    if (p.repo !== undefined) {
+      repos.set(`${p.machineId}/${p.repo}`, p);
+      continue;
+    }
     const list = projectsByMachine.get(p.machineId) || [];
     list.push({ project: p, path: canonicalPath(p.path, machineById.get(p.machineId)) });
     projectsByMachine.set(p.machineId, list);
   }
 
   const resolve = (session: Session): Project | undefined => {
+    // Older chats may have no stamps, or an incorrect local stamp. Never
+    // fold these by display name: the user can rename either project.
+    if (session.agentrunConfig) {
+      const { serverId, repo } = session.agentrunConfig;
+      const normalized = normalizeGitHubRepo(repo || '');
+      return normalized ? repos.get(`${agentRunMachineId(serverId)}/${normalized}`) : undefined;
+    }
     const explicit = sessionProjectId(session);
-    if (explicit && projectById.has(explicit)) return projectById.get(explicit);
+    if (explicit && projectById.get(explicit)?.path) return projectById.get(explicit);
     const machine = machineForSession(session, machines);
     if (!machine) return undefined;
     const candidates = projectsByMachine.get(machine.id);

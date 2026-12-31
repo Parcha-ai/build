@@ -12,7 +12,6 @@ import type {
   RemoteDirEntry,
   WorkspaceSnapshot,
 } from '../../shared/types/workspace';
-import { getSessionProjectKey, normalizePath } from '../utils/project-grouping';
 import { useSessionStore } from './session.store';
 import { useUIStore } from './ui.store';
 
@@ -25,6 +24,11 @@ import { useUIStore } from './ui.store';
 
 /** connectionsFocusMachineId value meaning "open the Add machine flow". */
 export const ADD_MACHINE_FOCUS = '__add__';
+
+export interface AgentRunChatTarget {
+  machine: Machine;
+  project?: Project;
+}
 
 export type OrganizeMode = 'project' | 'list';
 export type ProjectSort = 'updated' | 'created';
@@ -93,6 +97,8 @@ interface WorkspaceState {
   addProjectDialog: AddProjectDialogOptions | null;
   openAddProject: (opts?: AddProjectDialogOptions) => void;
   closeAddProject: () => void;
+  agentRunChat: AgentRunChatTarget | null;
+  setAgentRunChat: (target: AgentRunChatTarget | null) => void;
   projectPickerOpen: boolean;
   setProjectPickerOpen: (open: boolean) => void;
   /** Machine Settings → Connections should open in edit mode. */
@@ -116,7 +122,7 @@ interface WorkspaceState {
 
   // Projects
   pickLocalProject: () => Promise<Project | null>;
-  addProject: (input: { machineId: string; path: string; name?: string }) => Promise<Project>;
+  addProject: WorkspaceApi['addProject'];
   updateProject: (
     id: string,
     patch: { name?: string; pinned?: boolean; order?: number; runMode?: 'local' | 'worktree'; lastModel?: string; captainWatchesCrew?: boolean },
@@ -126,6 +132,7 @@ interface WorkspaceState {
   revealProject: (id: string) => Promise<void>;
 
   // Chats
+  requestChat: (project: Project, runMode?: 'local' | 'worktree') => Promise<void>;
   createChatInProject: (projectId: string, opts?: Omit<CreateChatInProjectOptions, 'projectId'>) => Promise<Session>;
   /** Project view: open (creating on first use) the project's Captain chat beside its board. */
   openProjectView: (projectId: string) => Promise<Session>;
@@ -161,6 +168,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     addProjectDialog: null,
     openAddProject: (opts = {}) => set({ addProjectDialog: opts, projectPickerOpen: false }),
     closeAddProject: () => set({ addProjectDialog: null }),
+    agentRunChat: null,
+    setAgentRunChat: (agentRunChat) => set({ agentRunChat, projectPickerOpen: false }),
     projectPickerOpen: false,
     setProjectPickerOpen: (projectPickerOpen) => set({ projectPickerOpen }),
     connectionsFocusMachineId: null,
@@ -256,20 +265,33 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     },
     revealProject: (id) => requireApi().revealProject(id),
 
+    requestChat: async (project, runMode) => {
+      if (project.repo || project.machineId.startsWith('agentrun:')) {
+        const machine = get().snapshot?.machines.find((m) => m.id === project.machineId);
+        if (!machine?.serverId) throw new Error('This AgentRun machine is no longer available.');
+        get().setAgentRunChat({ machine, project });
+        return;
+      }
+      await get().createChatInProject(project.id, { runMode: runMode || 'local' });
+    },
+
     createChatInProject: async (projectId, opts = {}) => {
       const sessionState = useSessionStore.getState();
       const project = get().snapshot?.projects.find((p) => p.id === projectId);
       // Inherit the project's model, else whatever the current chat is using.
       const activeId = sessionState.activeSessionId;
-      const model = opts.model || project?.lastModel || (activeId ? sessionState.selectedModel[activeId] : undefined);
+      const agentRun = !!opts.harness || !!project?.repo;
+      const model = agentRun ? opts.model : opts.model || project?.lastModel || (activeId ? sessionState.selectedModel[activeId] : undefined);
 
       // Chats start in the project folder; the composer's "New worktree" setting
       // (seeded from project.runMode) creates the worktree before the first turn.
-      const session = await requireApi().createChatInProject({ runMode: 'local', ...opts, projectId, model });
+      const session = await requireApi().createChatInProject(
+        agentRun ? { projectId, ...opts } : { runMode: 'local', ...opts, projectId, model },
+      );
 
       const state = useSessionStore.getState();
       if (!state.sessions.some((s) => s.id === session.id)) state.addSession(session);
-      if (model) state.setSelectedModel(session.id, model, 'api');
+      if (!agentRun && model) state.setSelectedModel(session.id, model, 'api');
       const ui = useUIStore.getState();
       if (ui.isCommandCenterActive) ui.toggleCommandCenter();
       ui.closeNewSessionDialog();
@@ -350,7 +372,7 @@ export async function newChatInCurrentProject(): Promise<void> {
   const project = projectForSession(active, snapshot);
   if (project && !project.missing) {
     try {
-      await useWorkspaceStore.getState().createChatInProject(project.id);
+      await useWorkspaceStore.getState().requestChat(project);
       return;
     } catch (err) {
       console.error('[Workspace] createChatInProject failed:', err);
@@ -414,6 +436,7 @@ export function isRemoteMachine(machine: Machine | undefined): boolean {
 }
 
 export function machineTarget(m: Machine): string {
+  if (m.kind === 'agentrun') return m.serverUrl || '';
   const host = m.hostname || m.alias || '';
   const base = m.username ? `${m.username}@${host}` : host;
   return m.port && m.port !== 22 ? `${base}:${m.port}` : base;

@@ -1,3 +1,4 @@
+import { agentRunService } from '../services/agentrun/agentrun.service';
 import { IpcMain } from 'electron';
 import { isCaptainSession, isCrewCaptain, parseCaptainMessage } from '../../shared/utils/captain';
 import { IPC_CHANNELS } from '../../shared/constants/channels';
@@ -62,7 +63,9 @@ export function registerSessionHandlers(ipcMain: IpcMain): void {
     // Clean up service-level Maps before deleting the session data
     claudeService.cleanupSession(sessionId);
     browserService.cleanupSession(sessionId);
-    return sessionService.deleteSession(sessionId);
+    const agentRun = agentRunService.config(sessionId);
+    await sessionService.deleteSession(sessionId);
+    if (agentRun) agentRunService.remove(sessionId);
   });
 
   ipcMain.handle(IPC_CHANNELS.SESSION_LIST, async () => {
@@ -106,8 +109,7 @@ export function registerSessionHandlers(ipcMain: IpcMain): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.SESSION_FAST_STACK_FORK, async (_, sessionId: string) => {
-    claudeService.prepareFastStack(sessionId);
-    return sessionService.fastStackForkInPlace(sessionId);
+    return sessionService.fastStackForkInPlace(sessionId, () => claudeService.prepareFastStack(sessionId));
   });
 
   ipcMain.handle(IPC_CHANNELS.SESSION_GET_FORK_GROUP, async (_, sessionId: string) => {

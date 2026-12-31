@@ -1,3 +1,4 @@
+import { workspaceUnavailableMessage } from '../../shared/utils/session-backend';
 import { create } from 'zustand';
 
 // Check if running in Electron environment
@@ -40,7 +41,7 @@ interface EditorState {
   // File Content Search state
   isFileSearchOpen: boolean;
 
-  openFile: (filePath: string, lineNumber?: number) => Promise<void>;
+  openFile: (filePath: string, lineNumber?: number, ownerSessionId?: string) => Promise<void>;
   openPlan: (planContent: string, requestId: string) => void; // Open plan as editor tab
   closeTab: (tabId: string) => void;
   closeAllTabs: () => void;
@@ -173,7 +174,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   isQuickSearchOpen: false,
   isFileSearchOpen: false,
 
-  openFile: async (filePath: string, lineNumber?: number) => {
+  openFile: async (filePath, lineNumber, ownerSessionId) => {
     const parsedPath = splitPathLineSuffix(filePath);
     const normalizedFilePath = parsedPath.filePath;
     const normalizedLineNumber = lineNumber ?? parsedPath.lineNumber;
@@ -188,12 +189,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     // Capture the owning session before any async work. If the user switches
     // sessions while the file is loading, the completed tab must stay in the
     // workspace that requested it.
-    const { useSessionStore } = await import('./session.store');
-    const activeSessionId = useSessionStore.getState().activeSessionId;
+    const activeSessionId = ownerSessionId ?? get().activeSessionId;
     console.log('[EditorStore] Active session ID:', activeSessionId);
 
     if (!activeSessionId) {
       set({ error: 'No active session', isLoading: false });
+      return;
+    }
+
+    const { useSessionStore } = await import('./session.store');
+    const owner = useSessionStore.getState().sessions.find(session => session.id === activeSessionId);
+    if (owner && workspaceUnavailableMessage(owner, 'files')) {
+      set(state => updateEditorWorkspace(state, activeSessionId, workspace => ({
+        ...workspace, isEditorOpen: true, isLoading: false,
+      })));
       return;
     }
 
@@ -228,7 +237,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     try {
       console.log('[EditorStore] Reading file via IPC, sessionId:', activeSessionId);
-      const result = await window.electronAPI.fs.readFile(normalizedFilePath, activeSessionId || undefined);
+      const result = await window.electronAPI.fs.readFile(normalizedFilePath, activeSessionId);
       console.log('[EditorStore] Read result:', result);
 
       if (!result.success) {
@@ -347,13 +356,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return false;
     }
     const sessionId = get().activeSessionId;
-    const tabs = sessionId ? getEditorWorkspace(get(), sessionId).tabs : get().tabs;
+    if (!sessionId) return false;
+    const tabs = getEditorWorkspace(get(), sessionId).tabs;
     const tab = tabs.find(t => t.id === tabId);
     if (!tab) return false;
 
     try {
       // Pass sessionId so SSH sessions write to the remote machine
-      const result = await window.electronAPI.fs.writeFile(tab.filePath, tab.content, sessionId || undefined);
+      const result = await window.electronAPI.fs.writeFile(tab.filePath, tab.content, sessionId);
 
       if (!result.success) {
         set((state) => updateEditorWorkspace(state, sessionId, (workspace) => ({

@@ -6,6 +6,7 @@ import { normalizeRemoteWorkdir } from '../src/shared/utils/remote-workdir';
 
 const root = path.resolve(__dirname, '..');
 const sshService = fs.readFileSync(path.join(root, 'src/main/services/ssh.service.ts'), 'utf8');
+const terminalProcess = fs.readFileSync(path.join(root, 'src/main/services/hosts/terminal-process.ts'), 'utf8');
 const terminalService = fs.readFileSync(path.join(root, 'src/main/services/terminal.service.ts'), 'utf8');
 const cursorCliService = fs.readFileSync(path.join(root, 'src/main/services/cursor-cli.service.ts'), 'utf8');
 const remoteBridgeScript = fs.readFileSync(path.join(root, 'src/main/services/remote-bridge-script.ts'), 'utf8');
@@ -61,15 +62,15 @@ assert.deepEqual(
 
 assert.match(cursorCliService, /private remoteWorkdirCheckForShell\(value: string\): string \{/);
 
-assert.match(terminalService, /const sshConnectionId = `\$\{sessionId\}:terminal:\$\{terminalId\}`;/);
-assert.match(terminalService, /sshService\.createShell\(sshConnectionId, sshConfig\)/);
+assert.match(terminalProcess, /const sshConnectionId = `\$\{sessionId\}:terminal:\$\{terminalId\}`;/);
+assert.match(terminalProcess, /sshService\.createShell\(sshConnectionId, sshConfig\)/);
 assert.doesNotMatch(
-  terminalService,
+  terminalProcess,
   /sshService\.createShell\(sessionId, sshConfig\)/,
   'interactive SSH terminals must not share the active agent session connection key',
 );
-assert.match(terminalService, /sshTerminal\.disposeConnection\(\)/);
-assert.match(terminalService, /sshService\.disconnect\(sshConnectionId\)/);
+assert.match(terminalProcess, /finally \{ disposeConnection\(\); \}/);
+assert.match(terminalProcess, /sshService\.disconnect\(sshConnectionId\)/);
 assert.match(terminalService, /if \(!terminal\) return;/);
 
 const createSshChatMethod = cursorCliService.match(/async createSshChat\(sshConfig: SSHConfig, remoteDir: string\): Promise<string \| null> \{[\s\S]*?\n {2}\}/)?.[0] || '';

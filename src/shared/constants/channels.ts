@@ -77,6 +77,9 @@ export const IPC_CHANNELS = {
   GIT_PULL_REQUEST_BOARD: 'git:pull-request-board',
 
   // Claude channels
+  AGENTRUN_WATCH_CHATS: 'agentrun:watch-chats',
+  AGENTRUN_SNAPSHOT: 'agentrun:snapshot',
+  AGENTRUN_STOP: 'agentrun:stop',
   CLAUDE_SEND_MESSAGE: 'claude:send-message',
   CLAUDE_NOTE_HARNESS_SWITCH: 'claude:note-harness-switch',
   CLAUDE_RESUME_REMOTE_TURN: 'claude:resume-remote-turn',
@@ -353,6 +356,7 @@ export const IPC_CHANNELS = {
   AGENTRUN_SIGN_IN: 'agentrun:sign-in',
   AGENTRUN_USE_API_KEY: 'agentrun:use-api-key',
   AGENTRUN_SIGN_OUT: 'agentrun:sign-out',
+  AGENTRUN_BILLING_CONFIRMED: 'agentrun:billing-confirmed',
   AGENTRUN_CREATE_SESSION: 'agentrun:create-session',
 
   // Managed multi-agent sessions / shared Job Room

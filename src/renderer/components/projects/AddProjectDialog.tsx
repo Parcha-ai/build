@@ -2,17 +2,18 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft, ChevronRight, Folder, GitBranch, HardDrive, Laptop, Loader2, Plus, RefreshCw, Server,
 } from 'lucide-react';
-import type { Machine, RemoteDirEntry } from '../../../shared/types/workspace';
+import type { Machine, Project, RemoteDirEntry } from '../../../shared/types/workspace';
 import {
   useWorkspaceStore, isRemoteMachine, machineState, machineTarget, ADD_MACHINE_FOCUS, type BrowseResult,
 } from '../../stores/workspace.store';
-import { DialogShell, ConnectionDot, connectionLabel, btnPrimary, btnGhost, btnSecondary } from './workspace-ui';
+import { normalizeGitHubRepo } from '../../../shared/utils/agentrun-project';
+import { inputClass, DialogShell, ConnectionDot, connectionLabel, btnPrimary, btnGhost, btnSecondary } from './workspace-ui';
 
-type Step = 'type' | 'machine' | 'browse';
+type Step = 'type' | 'machine' | 'browse' | 'repo';
 
 /**
  * Codex "Create project → Project type": Local (native folder picker) or
- * Remote (pick a connected machine, then browse its folders).
+ * Remote (choose an SSH folder or an AgentRun repository).
  */
 export default function AddProjectDialog() {
   const options = useWorkspaceStore((s) => s.addProjectDialog);
@@ -29,11 +30,14 @@ function AddProjectDialogInner() {
   const browse = useWorkspaceStore((s) => s.browse);
   const connectMachine = useWorkspaceStore((s) => s.connectMachine);
   const editConnection = useWorkspaceStore((s) => s.editConnection);
-  const createChatInProject = useWorkspaceStore((s) => s.createChatInProject);
+  const requestChat = useWorkspaceStore((s) => s.requestChat);
 
   const remoteMachines = useMemo(() => (snapshot?.machines ?? []).filter(isRemoteMachine), [snapshot]);
 
-  const [step, setStep] = useState<Step>(options.machineId ? 'browse' : options.remote ? 'machine' : 'type');
+  const [step, setStep] = useState<Step>(options.machineId?.startsWith('agentrun:') ? 'repo'
+    : options.machineId ? 'browse' : options.remote ? 'machine' : 'type');
+  const [repoInput, setRepoInput] = useState('');
+  const repo = normalizeGitHubRepo(repoInput.trim());
   const [machineId, setMachineId] = useState<string | null>(options.machineId ?? null);
   const [listing, setListing] = useState<BrowseResult | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -42,19 +46,19 @@ function AddProjectDialogInner() {
 
   const machine = remoteMachines.find((m) => m.id === machineId);
 
-  const finish = useCallback(async (projectId: string) => {
+  const finish = useCallback(async (project: Project) => {
     close();
     if (options.thenCreateChat) {
-      try { await createChatInProject(projectId); } catch (err) { console.error('[AddProject] chat create failed', err); }
+      try { await requestChat(project); } catch (err) { console.error('[AddProject] chat create failed', err); }
     }
-  }, [close, createChatInProject, options.thenCreateChat]);
+  }, [close, requestChat, options.thenCreateChat]);
 
   const chooseLocal = async () => {
     setBusy(true);
     setError(null);
     try {
       const project = await pickLocalProject();
-      if (project) await finish(project.id);
+      if (project) await finish(project);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -87,7 +91,19 @@ function AddProjectDialogInner() {
     setError(null);
     try {
       const project = await addProject({ machineId, path });
-      await finish(project.id);
+      await finish(project);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  };
+
+  const addRepo = async () => {
+    if (!machineId || !repo || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await finish(await addProject({ machineId, repo }));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setBusy(false);
@@ -95,14 +111,15 @@ function AddProjectDialogInner() {
   };
 
   const title = step === 'type' ? 'Create project' : step === 'machine' ? 'Choose a machine' : machine?.displayName || 'Choose a folder';
-  const subtitle = step === 'type' ? 'Project type' : step === 'machine' ? 'Projects on remote machines run over SSH.' : 'Choose a folder on this machine.';
+  const subtitle = step === 'type' ? 'Project type' : step === 'machine' ? 'Choose an SSH or AgentRun machine.'
+    : step === 'repo' ? 'Add a repository that this server can access through its GitHub App.' : 'Choose a folder on this machine.';
 
   const back = step !== 'type' && (
     <button
       className={`${btnGhost} mr-auto flex items-center gap-1.5`}
       onClick={() => {
         setError(null);
-        if (step === 'browse') { setListing(null); setStep('machine'); } else setStep('type');
+        if (step === 'browse' || step === 'repo') { setListing(null); setRepoInput(''); setStep('machine'); } else setStep('type');
       }}
     >
       <ArrowLeft size={13} /> Back
@@ -119,6 +136,9 @@ function AddProjectDialogInner() {
         <>
           {back}
           <button className={btnGhost} onClick={close}>Cancel</button>
+          {step === 'repo' && (
+            <button className={btnPrimary} disabled={!repo || busy} onClick={addRepo}>Add project</button>
+          )}
           {step === 'browse' && (
             <button className={btnPrimary} disabled={!listing || busy} onClick={useFolder}>
               Use folder
@@ -139,7 +159,7 @@ function AddProjectDialogInner() {
           <TypeCard
             icon={<Server size={18} />}
             title="Remote"
-            body="Choose a folder on a connected machine"
+            body="Use an SSH folder or an AgentRun repository"
             onClick={() => { setError(null); setStep('machine'); }}
           />
         </div>
@@ -149,7 +169,7 @@ function AddProjectDialogInner() {
         <div className="flex flex-col gap-1">
           {remoteMachines.length === 0 && (
             <div className="px-3 py-4 rounded-lg bg-ink-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] text-[13px] text-fg-3">
-              No machines yet. Add one from your SSH config or by hand.
+              No machines yet. Add an SSH or AgentRun connection.
             </div>
           )}
           {remoteMachines.map((m) => (
@@ -157,7 +177,7 @@ function AddProjectDialogInner() {
               key={m.id}
               machine={m}
               state={machineState(snapshot, m.id)}
-              onChoose={() => { setMachineId(m.id); setListing(null); setStep('browse'); }}
+              onChoose={() => { setMachineId(m.id); setListing(null); setStep(m.kind === 'agentrun' ? 'repo' : 'browse'); }}
               onReconnect={() => void connectMachine(m.id).catch((e) => setError(String(e?.message || e)))}
             />
           ))}
@@ -168,6 +188,21 @@ function AddProjectDialogInner() {
             <Plus size={14} /> Add a machine…
           </button>
         </div>
+      )}
+
+      {step === 'repo' && (
+        <label className="block text-[12px] text-fg-3">
+          GitHub repository
+          <input
+            className={`${inputClass} mt-1`}
+            autoFocus
+            placeholder="owner/name"
+            value={repoInput}
+            onChange={(e) => { setRepoInput(e.target.value); setError(null); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') void addRepo(); }}
+          />
+          {repoInput && !repo && <span className="block mt-1 text-diff-del-text">Enter the owner and repository name, for example acme/widget.</span>}
+        </label>
       )}
 
       {step === 'browse' && (
@@ -218,7 +253,7 @@ function MachineRow({ machine, state, onChoose, onReconnect }: {
       <HardDrive size={15} className="flex-shrink-0 text-fg-4" />
       <button onClick={onChoose} className="flex-1 min-w-0 flex flex-col items-start text-left">
         <span className="text-[13px] text-fg truncate max-w-full">{machine.displayName}</span>
-        <span className="font-mono text-[11px] text-fg-5 truncate max-w-full">{machineTarget(machine)}</span>
+        <span className="font-mono text-[11px] text-fg-5 truncate max-w-full">{machine.kind === 'agentrun' ? 'AgentRun · ' : 'SSH · '}{machineTarget(machine)}</span>
       </button>
       <span className="flex items-center gap-1.5 text-[11.5px] text-fg-4" title={machine.lastError || undefined}>
         <ConnectionDot state={state} />

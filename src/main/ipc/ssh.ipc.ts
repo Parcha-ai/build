@@ -19,6 +19,7 @@ import {
   sendSetupProgress,
   type SshSessionInput,
 } from '../services/session-factory';
+import { sessionBackend } from '../../shared/utils/session-backend';
 import { normalizeRemoteWorkdir } from '../../shared/utils/remote-workdir';
 import type { RemoteProfile } from '../../shared/types';
 import { migrateRemoteProfiles, sanitizeRemoteProfile } from '../services/remote-profiles';
@@ -27,6 +28,17 @@ import { migrateRemoteProfiles, sanitizeRemoteProfile } from '../services/remote
 const sessionStore: any = new CachedStore({ name: getSessionStoreName() });
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const settingsStore: any = new Store({ name: 'claudette-settings' });
+
+// Check the source before starting either side of a transfer. Mixed machine
+// markers are invalid even when one of them matches the expected direction.
+function isTransferSource(session: Session, id: string, expected: 'local' | 'ssh'): boolean {
+  try {
+    return session.id === id && sessionBackend(session) === expected
+      && (expected === 'ssh' || !!session.worktreePath?.trim());
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Send download progress to all renderer windows
@@ -322,8 +334,8 @@ export function registerSSHHandlers(ipcMain: IpcMain): void {
           return { success: false, error: 'Source session not found' };
         }
 
-        if (sourceSession.sshConfig) {
-          return { success: false, error: 'Cannot teleport an SSH session (already remote)' };
+        if (!isTransferSource(sourceSession, data.sourceSessionId, 'local')) {
+          return { success: false, error: 'Teleport requires a local chat with a working directory.' };
         }
 
         // Get SDK session ID from either location (new mapping or old session field)
@@ -482,7 +494,7 @@ export function registerSSHHandlers(ipcMain: IpcMain): void {
           return { success: false, error: 'Source session not found' };
         }
 
-        if (!sourceSession.sshConfig) {
+        if (!sourceSession.sshConfig || !isTransferSource(sourceSession, sessionId, 'ssh')) {
           return { success: false, error: 'Source session is not an SSH session - nothing to download' };
         }
 

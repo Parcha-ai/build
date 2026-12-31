@@ -1,3 +1,4 @@
+import { agentRunMachineId, normalizeGitHubRepo } from './agentrun-project';
 import type { Session } from '../types';
 
 /**
@@ -113,10 +114,10 @@ export function getSessionProjectKey(session: Session): SessionProjectKey {
     let host = agentrun.serverUrl;
     try { host = new URL(agentrun.serverUrl).host; } catch { /* keep the raw address */ }
     return {
-      machineId: `agentrun:${agentrun.serverId}`,
+      machineId: agentRunMachineId(agentrun.serverId),
       machineLabel: host,
       folderPath: '',
-      projectName: agentrun.repo || 'AgentRun',
+      projectName: normalizeGitHubRepo(agentrun.repo || '') || agentrun.repo || 'AgentRun',
     };
   }
   const ssh = session.sshConfig;

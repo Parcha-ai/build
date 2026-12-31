@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { CircleHelp, GitPullRequest, GitPullRequestArrow, GitPullRequestDraft } from 'lucide-react';
+import { workspaceUnavailableMessage } from '../../../shared/utils/session-backend';
 import type { PullRequestStatus } from '../../../shared/types';
 import { useSessionStore } from '../../stores/session.store';
 
@@ -54,10 +55,15 @@ export default function PullRequestStatusIcon({
 }: PullRequestStatusIconProps) {
   const isStreaming = useSessionStore((state) => Boolean(state.isStreaming[sessionId]));
   const wasStreaming = useRef(isStreaming);
+  const available = useSessionStore(state => {
+    const session = state.sessions.find(item => item.id === sessionId);
+    return session && !workspaceUnavailableMessage(session, 'git');
+  });
+  const enabled = Boolean(available && branch);
   const { data: result, refetch } = useQuery({
     queryKey: ['pull-request-status', sessionId, branch || ''],
     queryFn: () => window.electronAPI.git.getPullRequestStatus(sessionId),
-    enabled: Boolean(sessionId && branch),
+    enabled,
     staleTime: 5 * 60_000,
     refetchInterval: isStreaming ? false : 5 * 60_000,
     refetchOnWindowFocus: false,
@@ -65,11 +71,11 @@ export default function PullRequestStatusIcon({
   });
 
   useEffect(() => {
-    if (wasStreaming.current && !isStreaming) {
+    if (enabled && wasStreaming.current && !isStreaming) {
       void refetch();
     }
     wasStreaming.current = isStreaming;
-  }, [isStreaming, refetch]);
+  }, [enabled, isStreaming, refetch]);
 
   if (result && !result.available) {
     return (

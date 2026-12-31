@@ -185,6 +185,7 @@ function newSessionForThread(
   project: Project,
   endpoint: SSHConfig | undefined,
 ): Session {
+  if (!project.path) throw new Error('Codex thread import requires a project folder.');
   const cwd = thread.cwd || project.path;
   const session: Session = {
     id: uuid(),

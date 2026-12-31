@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { X, Eye, EyeOff, Check, Loader2, Search, Download, Sparkles, Settings, Key, History, AlertCircle, ExternalLink, Terminal, Copy, Bot, RefreshCw, BookOpen, Server, Cloud } from 'lucide-react';
+import { X, Eye, EyeOff, Check, Loader2, Search, Download, Sparkles, Settings, Key, History, AlertCircle, ExternalLink, Terminal, Copy, Bot, RefreshCw, BookOpen, Server } from 'lucide-react';
 import { DEFAULT_IN_APP_BROWSER_URL_PATTERNS } from '../../../shared/utils/browser-routing';
 import { useUIStore } from '../../stores/ui.store';
 import { useAudioStore } from '../../stores/audio.store';
@@ -10,7 +10,6 @@ import AntigravitySignIn from './AntigravitySignIn';
 import AccentColorPicker from './AccentColorPicker';
 import LinearTaskSettings from './LinearTaskSettings';
 import RemoteSettings from './RemoteSettings';
-import AgentRunSettings from './AgentRunSettings';
 import {
   getRealtimeVoiceLabel,
   OPENAI_LIVE_MODEL,
@@ -30,7 +29,7 @@ import { ROUTING_USE_CASES } from '../../../shared/utils/agent-routing';
 import { DEFAULT_CAPTAIN_MODEL } from '../../../shared/utils/captain';
 import { DEFAULT_CAPTAIN_MODEL_EVENT } from '../../hooks/useDefaultCaptainModel';
 
-type TabId = 'general' | 'connections' | 'remotes' | 'agentrun' | 'autoBuild' | 'parable' | 'agents' | 'releases';
+type TabId = 'general' | 'connections' | 'remotes' | 'autoBuild' | 'parable' | 'agents' | 'releases';
 
 type ProviderStatus = {
   installed?: boolean;
@@ -374,7 +373,6 @@ const TABS: TabConfig[] = [
   { id: 'general', label: 'General', icon: <Settings size={14} /> },
   { id: 'connections', label: 'Connections', icon: <Server size={14} /> },
   { id: 'remotes', label: 'Remotes', icon: <Terminal size={14} /> },
-  { id: 'agentrun', label: 'AgentRun', icon: <Cloud size={14} /> },
   { id: 'autoBuild', label: 'Auto Routing', icon: <Sparkles size={14} /> },
   { id: 'parable', label: 'Parable', icon: <BookOpen size={14} /> },
   { id: 'agents', label: 'Agents', icon: <Bot size={14} /> },
@@ -387,7 +385,7 @@ export default function SettingsDialog() {
   const loadAvailableModels = useSessionStore((s) => s.loadAvailableModels);
 
   // Active tab state
-  const [activeTab, setActiveTab] = useState<TabId>((settingsTab as TabId) || 'general');
+  const [activeTab, setActiveTab] = useState<TabId>(settingsTab === 'agentrun' ? 'connections' : (settingsTab as TabId) || 'general');
 
   // Save status indicator
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -607,7 +605,7 @@ export default function SettingsDialog() {
 
   useEffect(() => {
     if (isSettingsOpen) {
-      setActiveTab((settingsTab as TabId) || 'general');
+      setActiveTab(settingsTab === 'agentrun' ? 'connections' : (settingsTab as TabId) || 'general');
     }
   }, [isSettingsOpen, settingsTab]);
 
@@ -2720,8 +2718,6 @@ export default function SettingsDialog() {
         return <ConnectionsSettings />;
       case 'remotes':
         return <RemoteSettings />;
-      case 'agentrun':
-        return <AgentRunSettings />;
       case 'autoBuild':
         return renderAutoBuildTab();
       case 'parable':

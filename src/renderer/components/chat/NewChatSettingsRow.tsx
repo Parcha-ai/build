@@ -42,6 +42,7 @@ export default function NewChatSettingsRow({ sessionId }: { sessionId: string })
   );
   const machine = project ? snapshot?.machines.find((m) => m.id === project.machineId) : undefined;
 
+  const agentRun = !!session?.agentrunConfig || !!project?.repo;
   const fresh = Boolean(
     session
       && project
@@ -55,27 +56,41 @@ export default function NewChatSettingsRow({ sessionId }: { sessionId: string })
 
   // Seed the draft from the project's remembered run mode.
   useEffect(() => {
-    if (fresh && project && !draft && !session?.isWorktree) {
+    if (!agentRun && fresh && project && !draft && !session?.isWorktree) {
       setDraft(sessionId, { worktree: project.runMode === 'worktree' });
     }
-  }, [fresh, project, draft, session?.isWorktree, sessionId, setDraft]);
+  }, [agentRun, fresh, project, draft, session?.isWorktree, sessionId, setDraft]);
 
   // Once the chat is no longer fresh (history loaded, first turn sent), a
   // leftover draft would make the next send try to create a worktree.
   useEffect(() => {
-    if (!fresh && draft) clearDraft(sessionId);
-  }, [fresh, draft, clearDraft, sessionId]);
+    if ((!fresh || agentRun) && draft) clearDraft(sessionId);
+  }, [agentRun, fresh, draft, clearDraft, sessionId]);
 
   // Branch list, loaded when the settings menu first opens.
   useEffect(() => {
-    if (menu === 'closed' || branches) return;
+    if (agentRun || menu === 'closed' || branches) return;
     let cancelled = false;
     window.electronAPI.workspace.listChatBranches(sessionId)
       .then((list) => { if (!cancelled) setBranches(list); })
       .catch((e) => { if (!cancelled) setBranchError(cleanIpcError(e)); });
     return () => { cancelled = true; };
-  }, [menu, branches, sessionId]);
+  }, [agentRun, menu, branches, sessionId]);
 
+  const config = session?.agentrunConfig;
+  if (config && !config.runId && !isStreaming && !messages?.length) {
+    return (
+      <div className="mx-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-t-[10px] bg-ink-1 px-3 py-2 text-[12px] text-fg-3" data-new-chat-settings>
+        <span className="flex min-w-0 items-center gap-1.5" title={config.serverUrl}>
+          <Server size={13} />
+          <span className="truncate">{machine?.displayName || config.serverUrl}</span>
+        </span>
+        {config.repo && <span className="truncate">{config.repo}</span>}
+        <span className="truncate">{config.harness} · {config.model}</span>
+        <span className="break-words text-fg">{config.payer || 'Payer not reported'}</span>
+      </div>
+    );
+  }
   if (!fresh || !session || !project) return null;
 
   const remote = isRemoteMachine(machine) || project.machineId !== 'local';
@@ -103,11 +118,11 @@ export default function NewChatSettingsRow({ sessionId }: { sessionId: string })
           <span className="truncate">{machineName}</span>
           {remote && machine && <ConnectionDot state={machineState(snapshot, machine.id)} size={5} />}
         </span>
-        <span className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5" title={project.path}>
+        <span className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5" title={project.repo ?? project.path}>
           <FolderGit2 size={12.5} className="text-fg-4" />
           <span className="truncate">{project.name}</span>
         </span>
-        <button
+        {!agentRun && <button
           ref={moreRef}
           type="button"
           onClick={() => setMenu(menu === 'closed' ? 'settings' : 'closed')}
@@ -116,8 +131,8 @@ export default function NewChatSettingsRow({ sessionId }: { sessionId: string })
           data-new-chat-settings-more
         >
           <MoreHorizontal size={14} />
-        </button>
-        {worktreeOn && (
+        </button>}
+        {!agentRun && worktreeOn && (
           <span className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-fg-4" data-new-chat-worktree-chip>
             <Split size={12} />
             <span className="truncate">{preparing ? 'Creating worktree…' : `Worktree from ${shownBranch || 'HEAD'}`}</span>
@@ -132,7 +147,7 @@ export default function NewChatSettingsRow({ sessionId }: { sessionId: string })
         </div>
       )}
 
-      {menu !== 'closed' && (
+      {!agentRun && menu !== 'closed' && (
         <AnchoredPopover key={menu} anchor={moreRef.current} onClose={close} align="left" prefer="above" width={280}>
           {menu === 'settings' ? (
             <div className="py-1" data-new-chat-settings-menu>

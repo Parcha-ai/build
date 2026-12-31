@@ -26,7 +26,7 @@ export default function AntigravitySignIn({ onSignedIn }: { onSignedIn?: () => v
   const options = useMemo(() => {
     const list = machines || [];
     const local = { id: 'local', label: 'This Mac' };
-    const remotes = list.filter((m) => m.id !== 'local').map((m) => ({ id: m.id, label: m.displayName }));
+    const remotes = list.filter((m) => m.id !== 'local' && m.kind !== 'agentrun').map((m) => ({ id: m.id, label: m.displayName }));
     return [local, ...remotes];
   }, [machines]);
 
@@ -48,8 +48,7 @@ export default function AntigravitySignIn({ onSignedIn }: { onSignedIn?: () => v
 
   useEffect(() => {
     if (status[machineId] === undefined) void check(machineId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [machineId]);
+  }, [machineId, status, check]);
 
   const cancelPending = useCallback(() => {
     if (phase.kind === 'awaiting-code' || phase.kind === 'submitting') void api.cancel(phase.loginId);

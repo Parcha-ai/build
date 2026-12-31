@@ -59,8 +59,8 @@ async function main(): Promise<void> {
   assert.match(channels, /SESSION_FAST_STACK_FORK: 'session:fast-stack-fork'/);
   assert.match(preload, /fastStackFork: \(sessionId: string\)/);
   assert.match(preload, /beginFastStack:[\s\S]*?markFastStackRunning:[\s\S]*?abortFastStack:/);
-  assert.match(sessionIpc, /SESSION_FAST_STACK_FORK[\s\S]*?prepareFastStack\(sessionId\)[\s\S]*?fastStackForkInPlace\(sessionId\)/);
-  assert.match(sessionService, /fastStackForkInPlace\(sessionId: string\)/);
+  assert.match(sessionIpc, /SESSION_FAST_STACK_FORK[\s\S]*?fastStackForkInPlace\(sessionId, \(\) => claudeService\.prepareFastStack\(sessionId\)\)/);
+  assert.match(sessionService, /fastStackForkInPlace\(sessionId: string,[\s\S]*?requireForkSession\(session, sessionId, 'Fast Stack'\);\s*prepare\?\.\(\);/);
   assert.match(sessionService, /forkSession\(parentSdkSessionId, forkOptions\)/);
   assert.match(sessionService, /this\.store\.set\(`sdkSessionMappings\.\$\{sessionId\}`, result\.sessionId\)/);
   assert.match(sessionService, /this\.store\.set\(`sessions\.\$\{sessionId\}`, updatedSession\)/);

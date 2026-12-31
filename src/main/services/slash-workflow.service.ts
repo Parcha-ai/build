@@ -1,4 +1,5 @@
 import type { Command, Session, Skill } from '../../shared/types';
+import { workspaceUnavailableMessage } from '../../shared/utils/session-backend';
 import { extensionService } from './extension.service';
 import { sshService } from './ssh.service';
 
@@ -201,7 +202,10 @@ export class SlashWorkflowService {
     sessionId: string,
     session: Session | null,
   ): Promise<{ commands: Command[]; skills: Skill[] }> {
-    if (session?.sshConfig) {
+    if (!session || session.id !== sessionId || workspaceUnavailableMessage(session, 'files')) {
+      return { commands: [], skills: [] };
+    }
+    if (session.sshConfig) {
       const remoteWorkdir = session.worktreePath || session.sshConfig.remoteWorkdir || session.repoPath;
       // Remote scans throw on SSH failure (so failures aren't cached); treat as none found here.
       const [commands, skills] = await Promise.all([
@@ -211,10 +215,10 @@ export class SlashWorkflowService {
       return { commands, skills };
     }
 
-    const projectPath = session?.worktreePath || session?.repoPath;
+    const projectPath = session.worktreePath || session.repoPath;
     const [commands, skills] = await Promise.all([
-      extensionService.scanCommands(projectPath),
-      extensionService.scanSkills(projectPath),
+      extensionService.scanCommands(projectPath, session),
+      extensionService.scanSkills(projectPath, session),
     ]);
     return { commands, skills };
   }

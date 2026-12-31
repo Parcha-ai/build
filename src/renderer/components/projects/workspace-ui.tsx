@@ -9,7 +9,7 @@ export function ConnectionDot({ state, size = 6, className = '' }: { state: Mach
       ? 'bg-diff-add'
       : state === 'connecting'
         ? 'bg-amber status-pulse'
-        : state === 'error'
+        : state === 'error' || state === 'refused' || state === 'unreachable'
           ? 'bg-diff-del'
           : 'shadow-[inset_0_0_0_1.2px_#666666]';
   return (
@@ -26,6 +26,9 @@ export function connectionLabel(state: MachineConnectionState): string {
     case 'connected': return 'Connected';
     case 'connecting': return 'Connecting…';
     case 'error': return 'Connection error';
+    case 'signed-out': return 'Signed out';
+    case 'unreachable': return 'Unreachable';
+    case 'refused': return 'Refused (403)';
     case 'disconnected': return 'Disconnected';
     default: return 'Not connected';
   }

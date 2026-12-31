@@ -4,7 +4,9 @@ import { X, Image, FileCode, Target, File, Folder, Brain, Square, Code, Smartpho
 import NewChatSettingsRow from './NewChatSettingsRow';
 import { isCaptainSession } from '../../../shared/utils/captain';
 import { annotationChipLabel, annotationOf } from '../../../shared/utils/browser-annotations';
+import { siblingWorkspace } from '../../utils/sibling-workspace';
 import { useChatDraftStore } from '../../stores/chat-draft.store';
+import { admitAgentRunDraft, agentRunInput, agentRunPlaceholder, composerGStack, showComposerAction } from '../../utils/session-input';
 import { useSessionStore, type PermissionMode, type ThinkingMode, type EffortLevel, migrateThinkingMode, normalizePermissionModeForModel, getSupportedPermissionModes, supportsEffortLevel } from '../../stores/session.store';
 import { getKnownModelPricing } from '../../../shared/config/model-pricing';
 import { useUIStore } from '../../stores/ui.store';
@@ -199,8 +201,21 @@ const extensionScanCache = new Map<string, {
   promise: Promise<ExtensionScanResult>;
 }>();
 
+// Command Center can mount multiple composers. Track this one, not the globally active tab.
+function useComposerGStack(sessionId: string) {
+  const mountedId = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    mountedId.current = sessionId;
+    return () => { mountedId.current = null; };
+  }, [sessionId]);
+  return useMemo(() => composerGStack(sessionId, () =>
+    useSessionStore.getState().sessions.find((s) => s.id === mountedId.current)
+  ), [sessionId]);
+}
+
 // GStack skill launcher — discovers real gstack skills from disk and invokes them via /command messages
 function GStackLauncher({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
+  const gstack = useComposerGStack(sessionId);
   const menuRef = useRef<HTMLDivElement>(null);
   const [skills, setSkills] = useState<Array<{ id: string; name: string; shortName: string; description: string; color: string; category: string }>>([]);
   const [isInstalled, setIsInstalled] = useState(true);
@@ -208,17 +223,17 @@ function GStackLauncher({ sessionId, onClose }: { sessionId: string; onClose: ()
   const sendMessage = useSessionStore((s) => s.sendMessage);
 
   useEffect(() => {
-    window.electronAPI.gstack.isInstalled().then(installed => {
+    gstack.isInstalled().then(installed => {
       setIsInstalled(installed);
       if (installed) {
-        window.electronAPI.gstack.getModes().then(setSkills).catch((error) => {
+        gstack.getModes().then(setSkills).catch((error) => {
           console.warn('[GStackLauncher] Failed to load modes:', error);
         });
       }
     }).catch((error) => {
       console.warn('[GStackLauncher] Failed to check installation:', error);
     });
-  }, []);
+  }, [gstack]);
 
   useEffect(() => {
     const handleMouseDown = (e: MouseEvent) => {
@@ -237,11 +252,11 @@ function GStackLauncher({ sessionId, onClose }: { sessionId: string; onClose: ()
 
   const handleInstall = async () => {
     setIsInstalling(true);
-    const result = await window.electronAPI.gstack.install();
+    const result = await gstack.install();
     setIsInstalling(false);
     if (result.success) {
       setIsInstalled(true);
-      const modes = await window.electronAPI.gstack.getModes();
+      const modes = await gstack.getModes();
       setSkills(modes);
     }
   };
@@ -532,6 +547,15 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
   }, []);
 
   // Per-session data selectors — only re-render when THIS session's data changes
+  const chatSession = useSessionStore((s) => s.sessions.find((session) => session.id === sessionId));
+  const { config: agentRun, error: unavailable } = agentRunInput(chatSession);
+  const nativeComposer = Boolean(chatSession && !agentRun && !unavailable);
+  const gstack = useComposerGStack(sessionId);
+  const agentRunStatus = useSessionStore((s) => s.agentRunStatus[sessionId]);
+  const awaitingAgentRunApproval = useSessionStore((s) => Boolean(agentRun && s.pendingPermission[sessionId]));
+  const agentRunError = agentRunStatus?.localError || agentRunStatus?.error;
+  const agentRunStarted = Boolean(agentRun?.runId || agentRun?.effort);
+  const admitting = useRef(false);
   const isStreamingState = useSessionStore(useCallback((s) => s.isStreaming[sessionId] || false, [sessionId]));
   const isProcessingQueueState = useSessionStore(useCallback((s) => s.isProcessingQueue[sessionId] || false, [sessionId]));
   const currentMode = useSessionStore(useCallback((s) => normalizePermissionModeForModel(
@@ -539,7 +563,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     s.permissionMode[sessionId],
   ), [sessionId]));
   const contextUsage = useSessionStore(useCallback((s) => s.contextUsage[sessionId] || null, [sessionId]));
-  const currentThinkingMode = useSessionStore(useCallback((s) => s.thinkingMode[sessionId] || 'thinking', [sessionId]));
+  const currentThinkingMode = useSessionStore((s) => agentRun?.effort || s.thinkingMode[sessionId] || (agentRun ? 'high' : 'thinking'));
   const currentHtmlMode = useSessionStore(useCallback((s) => s.htmlRenderMode[sessionId] || 'md', [sessionId]));
   const activeGStackMode = useSessionStore(useCallback((s) => s.gstackMode[sessionId] || null, [sessionId]));
   const cascadeActive = useSessionStore(useCallback((s) => Boolean(s.cascadeMode[sessionId]), [sessionId]));
@@ -723,10 +747,10 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
   // Load available models on mount
   useEffect(() => {
-    if (availableModels.length === 0) {
+    if (nativeComposer && availableModels.length === 0) {
       loadAvailableModels();
     }
-  }, []);
+  }, [nativeComposer]);
 
   // Load message history for the active tab/session.
   useEffect(() => {
@@ -1033,6 +1057,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
   // Load commands, skills, and agents when session changes
   useEffect(() => {
+    if (!nativeComposer) return;
     // Always seed the builtin commands so the autocomplete works even if
     // session lookup or extensions IPC fails (e.g. SSH session before worktree
     // is set up). These are the always-available items.
@@ -1066,7 +1091,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
         settle(window.electronAPI.extensions.scanCommands({ sessionId, projectPath }), []),
         settle(window.electronAPI.extensions.scanSkills({ sessionId, projectPath }), []),
         settle(window.electronAPI.extensions.scanAgents({ sessionId, projectPath }), []),
-        settle(window.electronAPI.gstack.getModes(), []),
+        settle(gstack.getModes(), []),
       ]).then(([cmds, skls, agts, gstackModes]) => {
         // Never cache a partial result; the next open of the menu scans again.
         if (failed) extensionScanCache.delete(cacheKey);
@@ -1111,7 +1136,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     return () => {
       cancelled = true;
     };
-  }, [sessionId, sessionProjectPath, extensionReload]);
+  }, [sessionId, sessionProjectPath, extensionReload, nativeComposer, gstack]);
 
   useEffect(() => {
     if (showCommands && extensionScanFailedRef.current) {
@@ -1125,6 +1150,8 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     const value = e.target.value;
     const cursorPos = e.target.selectionStart;
     setMessage(value);
+    // A remote slash command or @mention belongs to the remote harness.
+    if (!nativeComposer) return;
 
     const textBeforeCursor = value.slice(0, cursorPos);
 
@@ -1204,7 +1231,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     setShowCommands(false);
     setCommandQuery('');
     setCommandStartIndex(-1);
-  }, [setMessage]);
+  }, [setMessage, nativeComposer]);
 
   // Handle mention selection
   const handleMentionSelect = useCallback(
@@ -1343,12 +1370,12 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
   const handleSubmit = async (planNudgeAction?: 'switch-to-plan' | 'keep-current' | 'suppress') => {
     if (!message.trim() && attachments.length === 0) return;
-    if (disabled) return;
+    if (disabled || awaitingAgentRunApproval || unavailable || !chatSession) return;
 
     // Intercept /btw — ephemeral side question (not added to history)
     const trimmed = message.trim();
     const cascadeCommand = trimmed.match(/^\/cascade(?:\s+(on|off))?$/i);
-    if (cascadeCommand || /^\/cascade-off$/i.test(trimmed)) {
+    if (!agentRun && (cascadeCommand || /^\/cascade-off$/i.test(trimmed))) {
       const enabled = !/^\/cascade-off$/i.test(trimmed) && cascadeCommand?.[1]?.toLowerCase() !== 'off';
       setCascadeMode(sessionId, enabled);
       setMessage('');
@@ -1356,7 +1383,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       return;
     }
 
-    if (/^\/btw\s+/i.test(trimmed)) {
+    if (!agentRun && /^\/btw\s+/i.test(trimmed)) {
       const question = trimmed.replace(/^\/btw\s+/i, '').trim();
       if (question) {
         rememberSubmittedInput(trimmed, question);
@@ -1367,7 +1394,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     }
 
     // If waiting for plan approval, treat input as plan feedback
-    if (pendingPlanApproval && trimmed) {
+    if (nativeComposer && pendingPlanApproval && trimmed) {
       rememberSubmittedInput(trimmed);
       setMessage('');
       setAttachments([]);
@@ -1388,6 +1415,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
     if (
       !planNudgeAction &&
+      !agentRun &&
       !isSending &&
       !hasQueuedMessages &&
       // A Captain coordinates; plan mode would only stop it from messaging its crew.
@@ -1401,8 +1429,8 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
     setShowPlanModeNudge(false);
 
-    // Save to history before sending
-    saveToHistory(message.trim());
+    // Rejected remote drafts can contain credentials. Keep them out of localStorage.
+    if (nativeComposer) saveToHistory(message.trim());
 
     // Deactivate audio mode when typing manually
     setAudioMode(sessionId, false);
@@ -1431,7 +1459,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
         ? annotationComments[0]
         : annotationComments.map((comment, index) => `${index + 1}. ${comment}`).join('\n');
     }
-    if (!fullMessage && otherAttachments.some((attachment) => attachment.type === 'file')) {
+    if (!fullMessage && (agentRun || otherAttachments.some((attachment) => attachment.type === 'file'))) {
       fullMessage = 'Use the attached file(s) as input for the current task.';
     }
     console.log('[InputArea] Submitting with attachments:', otherAttachments.length);
@@ -1444,18 +1472,38 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
 
     // "New worktree" chats get their checkout before the first turn; on failure
     // the text stays in the composer and the settings row shows why.
-    if (useChatDraftStore.getState().preparing[sessionId]) return;
-    if (!(await useSessionStore.getState().ensureDraftWorktree(sessionId))) return;
+    if (agentRun) {
+      if (admitting.current) return;
+      admitting.current = true;
+      try {
+        const accepted = await admitAgentRunDraft(
+          () => sendMessage(sessionId, fullMessage, attachmentsToSend, { throwOnAdmissionError: true }),
+          () => {
+            // The user can begin a new draft while IPC confirms admission.
+            setMessage((current) => current === message ? '' : current);
+            setAttachments((current) => current === attachments ? [] : current);
+          },
+        );
+        if (!accepted) return;
+      } finally {
+        admitting.current = false;
+      }
+    } else {
+      if (useChatDraftStore.getState().preparing[sessionId]) return;
+      if (!(await useSessionStore.getState().ensureDraftWorktree(sessionId))) return;
+    }
 
     rememberSubmittedInput(message.trim(), fullMessage);
-    setMessage('');
-    setAttachments([]);
+    if (nativeComposer) {
+      setMessage('');
+      setAttachments([]);
+    }
     if (otherAttachments.some((attachment) => annotationOf(attachment) !== null)) {
       // The browser clears its annotation pins once they're sent.
       window.dispatchEvent(new CustomEvent('grep-annotations-sent', { detail: { sessionId } }));
     }
 
-    await sendMessage(sessionId, fullMessage, attachmentsToSend);
+    if (!agentRun) await sendMessage(sessionId, fullMessage, attachmentsToSend);
   };
   handleSubmitRef.current = handleSubmit;
 
@@ -1553,6 +1601,10 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     // Option+Enter: Create conversation fork and send message to fork
     if (e.key === 'Enter' && e.altKey && !e.shiftKey) {
       e.preventDefault();
+      if (agentRun) {
+        setAttachNotice('AgentRun cannot fork this run. Start a new chat instead.');
+        return;
+      }
 
       const trimmedMessage = message.trim();
       if (!trimmedMessage) return; // Don't fork on empty input
@@ -1585,21 +1637,15 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     if (e.key === 't' && e.metaKey && !e.shiftKey && !e.altKey) {
       e.preventDefault();
       const state = useSessionStore.getState();
-      const currentSession = state.sessions.find(s => s.id === sessionId);
-      if (currentSession?.sshConfig) {
-        // Find root of fork group
-        let rootId = sessionId;
-        let walk: typeof currentSession | undefined = currentSession;
-        while (walk?.parentSessionId) {
-          rootId = walk.parentSessionId;
-          walk = state.sessions.find(s => s.id === rootId);
-        }
-        const root = state.sessions.find(s => s.id === rootId);
+      const target = siblingWorkspace(state.sessions, sessionId);
+      if (target?.source.sshConfig) {
+        const { root, source: currentSession } = target;
+        const rootId = root.id;
 
         // Strip worktreeScript — reuse existing directory, don't re-run setup
         const { worktreeScript: _, ...cleanConfig } = currentSession.sshConfig as any;
         window.electronAPI.ssh.createSession({
-          name: `${(root || currentSession).name} (new)`,
+          name: `${root.name} (new)`,
           sshConfig: { ...cleanConfig, syncSettings: false },
         }).then(async (newSession) => {
           if (!newSession) return;
@@ -1627,6 +1673,12 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     }
 
     // Cmd+F: Let system handle (find in editor/page) — don't intercept
+
+    if (agentRun && e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.altKey) {
+      e.preventDefault();
+      void handleSubmit();
+      return;
+    }
 
     // Cmd/Ctrl+Shift+Enter: Fast Stack — stop the active turn, fork its
     // conversation once, and run this prompt immediately in the same chat pane.
@@ -2125,8 +2177,12 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
     },
   ];
 
-  const hasActiveHiddenToggle = toolbarActions.some((action) => action.active);
-  const canSubmit = !disabled && (message.trim().length > 0 || attachments.length > 0);
+  // Derive this on every render. The overflow menu can remain open across tab switches.
+  const visibleToolbarActions = toolbarActions.filter((action) => showComposerAction(action.id, nativeComposer));
+  const hasActiveHiddenToggle = visibleToolbarActions.some((action) => action.active);
+  const canSubmit = !disabled && !awaitingAgentRunApproval && (message.trim().length > 0 || attachments.length > 0);
+
+  if (unavailable) return <div role="alert" className="p-3 text-[12px] text-amber">{unavailable}</div>;
 
   return (
     <div className="build-composer-wrap">
@@ -2134,7 +2190,22 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       <ConnectionBanner sessionId={sessionId} />
 
       {/* Message Queue Panel */}
-      <MessageQueuePanel sessionId={sessionId} />
+      {!agentRun && <MessageQueuePanel sessionId={sessionId} />}
+      {agentRun && (awaitingAgentRunApproval || agentRunError || agentRunStatus?.notice) && (
+        <div role={agentRunError ? 'alert' : 'status'} className={`mb-2 break-words text-[12px] ${agentRunError ? 'text-amber' : 'text-fg-3'}`}>
+          {agentRunError || (awaitingAgentRunApproval ? 'Approve or deny the request before sending.' : agentRunStatus?.notice)}
+          {agentRunStatus?.failedText && (
+            <button
+              type="button"
+              className="ml-2 underline"
+              disabled={Boolean(message)}
+              onClick={() => { setMessage(agentRunStatus.failedText || ''); textareaRef.current?.focus(); }}
+            >
+              Restore message
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Fresh project chat: machine · project · Additional settings (New worktree, Branch) */}
       <NewChatSettingsRow sessionId={sessionId} />
@@ -2219,7 +2290,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
         )}
 
         {/* Mention Autocomplete */}
-        {showMentions && (
+        {nativeComposer && showMentions && (
         <MentionAutocomplete
           sessionId={sessionId}
           query={mentionQuery}
@@ -2230,7 +2301,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
       )}
 
       {/* Command/Skill/Agent Autocomplete */}
-      {showCommands && (
+      {nativeComposer && showCommands && (
         <CommandAutocomplete
           ref={commandAutocompleteRef}
           query={commandQuery}
@@ -2244,7 +2315,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
         />
       )}
 
-      {showPlanModeNudge && !showCommands && !showMentions && (
+      {nativeComposer && showPlanModeNudge && !showCommands && !showMentions && (
         <div className="build-composer-menu absolute bottom-full left-0 right-0 mb-2 z-50 !p-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
             <Brain size={14} className="text-accent-text mt-0.5 shrink-0" />
@@ -2379,7 +2450,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
               onChange={handleInputChange}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
-              placeholder={disabled ? 'Session inactive' : isVoiceModeActive ? 'Add context or type a message…' : isSending ? `Queue a follow-up — it lands when this turn ends${hasQueuedMessages ? ` (${effectiveQueuedCount} queued)` : ''}` : 'Message Build — / commands, @ files'}
+              placeholder={disabled ? 'Session inactive' : isVoiceModeActive ? 'Add context or type a message…' : agentRun ? agentRunPlaceholder(isSending, agentRunStatus?.canSteer) : isSending ? `Queue a follow-up — it lands when this turn ends${hasQueuedMessages ? ` (${effectiveQueuedCount} queued)` : ''}` : 'Message Build — / commands, @ files'}
               disabled={disabled}
               className={`w-full py-0.5 resize-none focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed min-h-[22px] max-h-[200px] bg-transparent text-[14px] text-fg placeholder:text-fg-5 leading-[22px] caret-accent ${
                 useAudioStore.getState().recordingStates[sessionId]?.isRecording ? 'border-l-2 border-diff-del pl-2' : ''
@@ -2399,13 +2470,17 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
             onClick={() => fileInputRef.current?.click()}
             disabled={disabled}
             className="build-composer-icon-btn"
-            title="Attach files (or drag & drop)"
+            title={agentRunStarted && agentRunStatus?.messageFiles === false
+              ? 'This AgentRun server only accepts files when you start a chat.'
+              : 'Attach files (or drag & drop)'}
             aria-label="Attach files"
           >
             <Plus size={15} strokeWidth={2} />
           </button>
 
-          <div className="relative flex-none" ref={modeMenuRef}>
+          {agentRun ? (
+            <span title="AgentRun manages approvals on the server" aria-label="Server approvals"><Shield size={15} /></span>
+          ) : <div className="relative flex-none" ref={modeMenuRef}>
             {(() => {
               const ModeIcon = PERMISSION_MODE_ICON[currentMode] || Shield;
               return (
@@ -2454,25 +2529,25 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
                 <div className="px-2.5 pb-1 pt-0.5 font-mono text-[10.5px] text-fg-5">⇧Tab cycles modes</div>
               </div>
             )}
-          </div>
+          </div>}
 
           <div className="relative flex-none" ref={effortDropdownRef}>
             <button
               type="button"
               onClick={() => setShowEffortDropdown(!showEffortDropdown)}
-              disabled={disabled}
+              disabled={disabled || agentRunStarted}
               className={`build-composer-icon-btn is-ghost ${effortConfig.color === 'is-accent' ? 'text-accent-text' : ''} ${showEffortDropdown ? '!bg-white/[0.06]' : ''}`}
-              title={`${EFFORT_DISPLAY_NAME[effortConfig.label] || effortConfig.label} — ${effortConfig.description}`}
+              title={agentRunStarted ? `Effort: ${agentRun?.effort || 'server default'}. Start a new chat to change it.` : `${EFFORT_DISPLAY_NAME[effortConfig.label] || effortConfig.label} — ${effortConfig.description}`}
               aria-label={EFFORT_DISPLAY_NAME[effortConfig.label] || effortConfig.label}
               aria-haspopup="menu"
               aria-expanded={showEffortDropdown}
             >
               <EffortBars label={effortConfig.label} />
             </button>
-            {showEffortDropdown && (
+            {showEffortDropdown && !agentRunStarted && (
               <div className="build-composer-menu absolute bottom-full left-0 mb-2 z-50 min-w-60">
                 <div className="build-composer-menu-label">Effort</div>
-                {(['low', 'medium', 'high', 'xhigh', 'max', ...(supportsEffortLevel(currentModel, 'ultra') ? ['ultra'] : [])] as EffortLevel[]).map((level) => {
+                {(['low', 'medium', 'high', 'xhigh', 'max', ...(!agentRun && supportsEffortLevel(currentModel, 'ultra') ? ['ultra'] : [])] as EffortLevel[]).map((level) => {
                   const config = EFFORT_LEVEL_CONFIG[level];
                   const isDisabled = !supportsEffortLevel(currentModel, level);
 
@@ -2529,7 +2604,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
                 role="menu"
                 className="build-composer-menu absolute bottom-full left-0 z-50 mb-2 min-w-60"
               >
-                {toolbarActions.map((action) => (
+                {visibleToolbarActions.map((action) => (
                   <button
                     key={action.id}
                     type="button"
@@ -2579,7 +2654,11 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
           </div>
 
           <div className="ml-auto flex min-w-0 items-center gap-1.5">
-            <div className="relative min-w-0" ref={modelDropdownRef}>
+            {agentRun ? (
+              <span className="min-w-0 truncate" title="Start a new AgentRun chat to change model">
+                {agentRun.model || agentRun.harness}
+              </span>
+            ) : <div className="relative min-w-0" ref={modelDropdownRef}>
               <button
                 type="button"
                 onClick={() => setShowModelDropdown(!showModelDropdown)}
@@ -2783,7 +2862,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
                 </FloatingAboveAnchor>
               );
             })()}
-            </div>
+            </div>}
 
             <VoiceComposerControl
               ref={voiceControlRef}
@@ -2799,8 +2878,8 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
               onTranscript={insertDictation}
             />
 
-            {/* Send and stop share one slot; stop wins while a turn is running. */}
-            {isSending ? (
+            {/* AgentRun can accept instructions without interrupting the turn. */}
+            {isSending && (
               <button
                 type="button"
                 onClick={handleStopStreaming}
@@ -2810,7 +2889,8 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
               >
                 <Square size={12} fill="currentColor" strokeWidth={0} />
               </button>
-            ) : (
+            )}
+            {(!isSending || (agentRun && canSubmit)) && (
               <button
                 type="button"
                 onClick={() => { void handleSubmit(); }}
@@ -2825,7 +2905,7 @@ function InputArea({ sessionId, disabled, systemInfo, isStreaming: isStreamingPr
             )}
           </div>
 
-          {showGStack && (
+          {nativeComposer && showGStack && (
             <GStackLauncher
               sessionId={sessionId}
               onClose={() => setShowGStack(false)}

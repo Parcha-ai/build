@@ -1,3 +1,5 @@
+import { sessionBackend } from '../../shared/utils/session-backend';
+import { agentRunMachineId } from '../../shared/utils/agentrun-project';
 import { findDesktopProjectMetadata } from './desktop-project-metadata';
 import { getAllArchiveRecords, getAllRecordedActivity, noteSessionActivity } from './session-activity.service';
 import { resolveLastActivity } from '../../shared/utils/session-archive';
@@ -25,6 +27,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { transcriptService } from './transcript.service';
 import { hasExistingSessionTitle, rememberAutoSessionTitle, sanitizeSessionTitle } from './session-title.service';
 import { normalizeClaudeSdkSessionId } from '../../shared/utils/claude-session-id';
+import { checkSessionUpdate, hasAgentRunMarker, requireForkSession } from './hosts/session-guards';
 import { stripPassphrase } from './machine-secrets.service';
 
 interface SessionCreateConfig {
@@ -95,10 +98,32 @@ export class SessionService extends EventEmitter {
     this.gitService = new GitService();
     this.sessionsPath = path.join(app.getPath('userData'), 'sessions');
 
+    this.repairAgentRunMachineIds();
     // Prune stale sessions before loading to prevent bloat crashes
     this.pruneStaleSessionsOnStartup();
     // Load persisted discovered sessions into cache immediately
     this.loadPersistedDiscoveredSessions();
+  }
+
+  // Older builds stamped some server chats as local. Repair only that stamp.
+  // A mixed host must still fail the normal chat and workspace routing checks.
+  private repairAgentRunMachineIds(): void {
+    for (const collection of ['sessions', 'discoveredSessions']) {
+      const sessions = this.store.get(collection) as Record<string, Session> | undefined;
+      for (const [id, session] of Object.entries(sessions ?? {})) {
+        const config = session?.agentrunConfig;
+        if (!config || session.id !== id || session.machineId !== 'local') continue;
+        if (![config.serverId, config.serverUrl, config.harness, config.agentId].every(
+          value => typeof value === 'string' && value.trim(),
+        )) continue;
+        if (session.remoteProfileId || session.remoteNativeSessionId || session.remoteHarness || session.remoteAgentProvider) continue;
+        const repaired = { ...session, machineId: agentRunMachineId(config.serverId) };
+        try {
+          if (sessionBackend(repaired) !== 'agentrun') continue;
+        } catch { continue; }
+        this.store.set(`${collection}.${id}`, repaired);
+      }
+    }
   }
 
   /**
@@ -157,6 +182,7 @@ export class SessionService extends EventEmitter {
 
     // Migrate worktrees without fork metadata
     Object.values(storedSessions).forEach(session => {
+      if (hasAgentRunMarker(session)) return;
       // Check if this is a worktree that needs migration
       // Look for paths like ~/.claudette/worktrees/ or old .claudette-worktrees/
       const worktreePath = session.worktreePath || '';
@@ -480,7 +506,8 @@ Only return the title, nothing else.`
     let pruned = 0;
     for (const [sid, s] of Object.entries(sessions)) {
       if (!s || typeof s !== 'object') continue;
-      if (s.isStarred || s.remoteProfileId || s.nativeProjectPinned || s.projectNameManuallySet || s.projectStarredOverride !== undefined) continue;
+      // A run cannot be rediscovered from a local transcript.
+      if (hasAgentRunMarker(s) || s.isStarred || s.remoteProfileId || s.nativeProjectPinned || s.projectNameManuallySet || s.projectStarredOverride !== undefined) continue;
       const updated = (s as any).updatedAt;
       const ts = updated ? new Date(updated).getTime() : 0;
       if (ts < cutoff) {
@@ -564,6 +591,7 @@ Only return the title, nothing else.`
       let changed = false;
       const locations = new Map<string, Promise<{ name?: string; pinned?: boolean; projectPath?: string } | undefined>>();
       await Promise.all(candidates.map(async session => {
+        if (hasAgentRunMarker(session)) return;
         const cwd = session.sshConfig?.remoteWorkdir || session.worktreePath || session.repoPath;
         if (!cwd) return;
         const location = session.sshConfig ? { host: session.sshConfig.host, username: session.sshConfig.username, port: session.sshConfig.port, cwd } : { host: 'local', cwd };
@@ -572,7 +600,8 @@ Only return the title, nothing else.`
         const metadata = await locations.get(key);
         if (!metadata) return;
         const current = (this.store.get(`sessions.${session.id}`) || this.discoveredSessionsCache.get(session.id)) as Session | undefined;
-        if (!current || current.nativeProjectName === metadata.name && current.nativeProjectPinned === metadata.pinned && current.nativeProjectPath === metadata.projectPath) return;
+        if (!current || current.id !== session.id || hasAgentRunMarker(current)) return;
+        if (current.nativeProjectName === metadata.name && current.nativeProjectPinned === metadata.pinned && current.nativeProjectPath === metadata.projectPath) return;
         const next = { ...current, nativeProjectName: metadata.name, nativeProjectPath: metadata.projectPath, nativeProjectPinned: metadata.pinned };
         if (this.store.get(`sessions.${session.id}`)) this.store.set(`sessions.${session.id}`, next);
         else this.discoveredSessionsCache.set(session.id, next);
@@ -792,8 +821,8 @@ Only return the title, nothing else.`
       return discoveredId;
     }
 
-    if (discoveredSession.sshConfig) return discoveredId;
-    sessionMap = new Map([...sessionMap].filter(([, value]) => !value.sshConfig));
+    if (discoveredSession.sshConfig || discoveredSession.agentrunConfig) return discoveredId;
+    sessionMap = new Map([...sessionMap].filter(([, value]) => !value.sshConfig && !value.agentrunConfig));
     const discoveredIds = new Set<string>();
     const add = (id: unknown): void => {
       if (typeof id === 'string' && id.trim()) {
@@ -867,7 +896,7 @@ Only return the title, nothing else.`
     // Filter out stub objects that only have sdkSessionId (from old code paths)
     // Apply sessionNames overrides (AI-generated display names) — same as discoverClaudeSessions does
     return Object.values(sessions)
-      .filter(s => s.name && s.repoPath)
+      .filter(s => s.name && (s.repoPath || s.agentrunConfig))
       .map(s => {
         // Capture the saved Build label before applying chat-title overlays.
         const projectName = preservedProjectName(s);
@@ -1089,9 +1118,7 @@ Only return the title, nothing else.`
    */
   async rewindAndForkSession(sessionId: string, rewindToMessageId: string): Promise<Session> {
     const originalSession = await this.getSession(sessionId);
-    if (!originalSession) {
-      throw new Error(`Session ${sessionId} not found`);
-    }
+    requireForkSession(originalSession, sessionId, 'Rewind');
 
     // Find the transcript file for this session
     const claudeProjectsDir = getClaudeProjectsDir();
@@ -1257,9 +1284,7 @@ Only return the title, nothing else.`
     _initialUserMessage?: string
   ): Promise<Session> {
     const parentSession = await this.getSession(parentSessionId);
-    if (!parentSession) {
-      throw new Error(`Parent session ${parentSessionId} not found`);
-    }
+    requireForkSession(parentSession, parentSessionId, 'Fork');
 
     // Resolve the SDK session ID for the parent — this is what the SDK knows
     // the session as (may differ from our internal parentSessionId).
@@ -1397,7 +1422,7 @@ Only return the title, nothing else.`
    * when no native transcript is available), and subsequent turns continue
    * normally from that replacement branch.
    */
-  async fastStackForkInPlace(sessionId: string): Promise<{
+  async fastStackForkInPlace(sessionId: string, prepare?: () => void): Promise<{
     forked: boolean;
     mode: 'native' | 'remote' | 'fresh-context';
     parentSdkSessionId?: string;
@@ -1405,7 +1430,8 @@ Only return the title, nothing else.`
     error?: string;
   }> {
     const session = await this.getSession(sessionId);
-    if (!session) throw new Error(`Session ${sessionId} not found`);
+    requireForkSession(session, sessionId, 'Fast Stack');
+    prepare?.();
 
     const parentSdkSessionId = normalizeClaudeSdkSessionId(
       (this.store.get(`sdkSessionMappings.${sessionId}`) as string | undefined)
@@ -1708,16 +1734,19 @@ Only return the short name (3 words), nothing else.`
       };
     }
 
+    // A turn can advance the stored run while getSession yields.
+    const current = (this.store.get(`sessions.${sessionId}`) as Session | undefined) ?? session;
+    checkSessionUpdate(current, sessionId, updates);
     const updatedSession = {
-      ...session,
+      ...current,
       ...updates,
-      id: session.id, // Prevent ID changes
+      id: current.id, // Prevent ID changes
       updatedAt: new Date(),
     };
 
     // If setup script changed, update the file
     if (updates.setupScript) {
-      const setupPath = path.join(session.worktreePath, '.grep', 'setup.sh');
+      const setupPath = path.join(current.worktreePath, '.grep', 'setup.sh');
       await fs.writeFile(setupPath, updates.setupScript, { mode: 0o755 });
     }
 
