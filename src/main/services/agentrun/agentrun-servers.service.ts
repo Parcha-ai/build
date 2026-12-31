@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import type { AgentRunCapabilitiesSummary, AgentRunHarnessInfo, AgentRunPayer, AgentRunServer } from '../../../shared/types/agentrun';
 import { AgentRunApiError, AgentRunClient, normalizeServerUrl, type AgentRunCredential } from './agentrun-client';
 import { APP_NAME } from '../../../shared/constants/brand';
+import { connectionMessage, wrongServer } from './connection-error';
 
 type Data = Record<string, unknown>;
 const isData = (v: unknown): v is Data => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -46,7 +47,7 @@ function readHarness(h: Data): AgentRunHarnessInfo {
 /** The original chat client summary drops ready_models, per-harness controls and route evidence. */
 export async function readMachineCapabilities(client: AgentRunClient): Promise<AgentRunCapabilitiesSummary> {
   const raw = await client.request<Data>('GET', '/capabilities', undefined, { timeoutMs: 15_000 });
-  if (raw?.contract !== 'agentrun.v2/0') throw new Error('This address did not return AgentRun v2 capabilities.');
+  if (raw?.contract !== 'agentrun.v2/0') throw new Error(wrongServer);
   const server = data(raw.server);
   const places = data(raw.places);
   const defaults = data(places.default_place);
@@ -184,7 +185,9 @@ export class AgentRunServersService {
 
   private async probe(url: string) {
     const client = new AgentRunClient(url);
-    const capabilities = await readMachineCapabilities(client);
+    const capabilities = await readMachineCapabilities(client).catch(error => {
+      throw new Error(connectionMessage(error));
+    });
     const session = await client.authSession().catch(() => undefined);
     return { capabilities, passwordSet: session?.password_set, checkedAt: new Date().toISOString() };
   }
@@ -257,11 +260,7 @@ export class AgentRunServersService {
       this.current(serverId);
       this.storeCredential(serverId, { kind: 'session', cookie });
     } catch (error) {
-      if (error instanceof AgentRunApiError && error.code === 'rate_limited') {
-        throw new Error(`Too many sign-in attempts. Try again in ${Math.ceil((error.retryAfterMs ?? 60_000) / 1000)} s.`);
-      }
-      if (error instanceof AgentRunApiError && error.status === 401) throw new Error('That is not the server’s password.');
-      throw error;
+      throw new Error(connectionMessage(error, 'password'));
     }
     return this.save({ ...this.current(serverId), connectionState: 'connected', authKind: 'session', signedIn: true, lastError: undefined, checkedAt: new Date().toISOString() });
   }
@@ -270,7 +269,9 @@ export class AgentRunServersService {
     const server = this.current(serverId);
     const token = apiKey.trim();
     const client = new AgentRunClient(server.url, { kind: 'bearer', token });
-    await client.request('GET', '/agents', undefined, { query: { limit: 1 } });
+    await client.request('GET', '/agents', undefined, { query: { limit: 1 } }).catch(error => {
+      throw new Error(connectionMessage(error, 'key'));
+    });
     this.current(serverId);
     this.storeCredential(serverId, { kind: 'bearer', token });
     return this.save({ ...this.current(serverId), connectionState: 'connected', authKind: 'apiKey', signedIn: true, lastError: undefined, checkedAt: new Date().toISOString() });
@@ -311,15 +312,12 @@ export class AgentRunServersService {
         connectionState = 'connected';
       }
     } catch (error) {
+      lastError = connectionMessage(error);
       if (error instanceof AgentRunApiError && error.status === 403) {
         // A permissions refusal is not proof of an expired session.
         connectionState = 'refused';
-        lastError = 'AgentRun refused access (403).';
-      } else if (error instanceof AgentRunApiError && error.status === 401) {
-        lastError = 'Sign in to this AgentRun server.';
-      } else {
+      } else if (!(error instanceof AgentRunApiError && error.status === 401)) {
         connectionState = 'unreachable';
-        lastError = 'Could not reach the AgentRun server. Check the address and network.';
       }
     }
     const current = this.current(serverId);

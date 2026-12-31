@@ -13,6 +13,9 @@ import type { AgentRunCapabilitiesSummary } from '../../../shared/types/agentrun
 export type AgentRunCredential = { kind: 'session'; cookie: string } | { kind: 'bearer'; token: string };
 
 export class AgentRunApiError extends Error {
+  /** Only a complete AgentRun error envelope identifies the source of a refusal. */
+  hasAgentRunError = false;
+
   constructor(
     readonly status: number,
     readonly code: string,
@@ -128,10 +131,11 @@ export interface AgentRunTimelinePage {
 
 export function normalizeServerUrl(input: string): string {
   let raw = input.trim();
-  if (!raw) throw new Error('Enter the server address');
-  if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
+  const invalid = 'Enter a valid HTTP or HTTPS address for the AgentRun server.';
+  if (!/^[a-z][a-z\d+.-]*:\/\//i.test(raw)) raw = `https://${raw}`;
+  if (!URL.canParse(raw)) throw new Error(invalid);
   const url = new URL(raw);
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('The address must be http or https');
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error(invalid);
   // People paste the console or the API root; the client adds /v2 itself.
   const path = url.pathname.replace(/\/+$/, '').replace(/\/v2$/, '');
   return `${url.protocol}//${url.host}${path}`;
@@ -194,13 +198,17 @@ async function checkResponse(response: Response): Promise<void> {
   const body = await response.json().catch(() => undefined) as { error?: { code?: string; message?: string; retry_after_ms?: number; retryable?: boolean } } | undefined;
   const error = body?.error;
   const retry = response.headers.get('retry-after');
-  throw new AgentRunApiError(
+  const code = typeof error?.code === 'string' && error.code.trim();
+  const message = typeof error?.message === 'string' && error.message.trim();
+  const failure = new AgentRunApiError(
     response.status,
-    error?.code || `http_${response.status}`,
-    error?.message || `AgentRun answered ${response.status}`,
+    code || `http_${response.status}`,
+    message || `AgentRun answered ${response.status}`,
     error?.retry_after_ms ?? (retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : undefined),
     typeof error?.retryable === 'boolean' ? error.retryable : undefined,
   );
+  failure.hasAgentRunError = !!(code && message);
+  throw failure;
 }
 
 /** An incomplete page must never advance the caller's saved cursor. */
@@ -273,12 +281,9 @@ export class AgentRunClient {
       signal: AbortSignal.timeout(20_000),
       redirect: 'manual',
     });
-    if (!response.ok) {
-      const json = await response.json().catch(() => undefined) as { error?: { code?: string; message?: string; retry_after_ms?: number } } | undefined;
-      throw new AgentRunApiError(response.status, json?.error?.code || `http_${response.status}`, json?.error?.message || `Sign-in failed (${response.status})`, json?.error?.retry_after_ms);
-    }
+    await checkResponse(response);
     const cookie = sessionCookieFrom(response.headers.getSetCookie());
-    if (!cookie) throw new Error('The server signed in but sent no session cookie');
+    if (!cookie) throw new AgentRunProtocolError('The server sent no AgentRun session cookie.');
     this.credential = { kind: 'session', cookie };
     return cookie;
   }

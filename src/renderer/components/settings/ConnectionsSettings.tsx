@@ -12,7 +12,7 @@ import {
   ConnectionDot, ConfirmDialog, connectionLabel, btnPrimary, btnSecondary, btnGhost, inputClass,
 } from '../projects/workspace-ui';
 import { useUIStore } from '../../stores/ui.store';
-import { AgentRunForm, AgentRunSignIn } from './AgentRunSettings';
+import { agentRunConnectionMessage, AgentRunForm, AgentRunSignIn } from './AgentRunSettings';
 import { APP_NAME } from '../../../shared/constants/brand';
 
 type Panel = { kind: 'none' } | { kind: 'discover' } | { kind: 'form' | 'agentrun'; machine?: Machine };
@@ -92,7 +92,8 @@ export default function ConnectionsSettings() {
             <div className="px-4 py-5 text-[13px] text-fg-4">No machines yet. Add an SSH or AgentRun connection.</div>
           )}
           {machines.map((m) => (
-            <MachineItem key={m.id} machine={m} onEdit={() => setPanel({ kind: m.kind === 'agentrun' ? 'agentrun' : 'form', machine: m })} />
+            <MachineItem key={m.id} machine={m} editing={panel.kind === 'agentrun' && panel.machine?.id === m.id}
+              onEdit={() => setPanel({ kind: m.kind === 'agentrun' ? 'agentrun' : 'form', machine: m })} />
           ))}
         </div>
       </div>
@@ -305,7 +306,7 @@ function RomaSection() {
   );
 }
 
-function MachineItem({ machine, onEdit }: { machine: Machine; onEdit: () => void }) {
+function MachineItem({ machine, editing, onEdit }: { machine: Machine; editing: boolean; onEdit: () => void }) {
   const snapshot = useWorkspaceStore((s) => s.snapshot);
   const testMachine = useWorkspaceStore((s) => s.testMachine);
   const connectMachine = useWorkspaceStore((s) => s.connectMachine);
@@ -320,11 +321,21 @@ function MachineItem({ machine, onEdit }: { machine: Machine; onEdit: () => void
   const state = machineState(snapshot, machine.id);
   const projects = (snapshot?.projects ?? []).filter((p) => p.machineId === machine.id && !p.hidden);
   const lastErr = result?.error || error || snapshot?.statuses?.[machine.id]?.error || machine.lastError;
+  // The snapshot still describes the previous attempt until the next probe finishes.
+  const showError = agentRun
+    ? !busy && !signingIn && !editing
+    : state === 'error' || state === 'refused' || state === 'unreachable' || result?.error || error;
   const askPassphrase = !agentRun && needsPassphrase(lastErr);
 
   // A remembered sign-in can expire between launches.
   useEffect(() => {
-    if (agentRun) void testMachine(machine.id).catch((e) => setError(String(e?.message || e)));
+    if (!agentRun) return;
+    let active = true;
+    setBusy('test');
+    void testMachine(machine.id)
+      .catch((err) => { if (active) setError(agentRunConnectionMessage(err)); })
+      .finally(() => { if (active) setBusy(null); });
+    return () => { active = false; };
   }, [agentRun, machine.id, testMachine]);
 
   const signOut = async () => {
@@ -375,13 +386,17 @@ function MachineItem({ machine, onEdit }: { machine: Machine; onEdit: () => void
             {machine.alias && machine.alias !== machine.hostname ? `  ·  Host ${machine.alias}` : ''}
           </div>
         </div>
-        <button className={`${btnGhost} !h-7 text-[12px]`} disabled={!!busy} onClick={() => run('test')}>
+        <button className={`${btnGhost} !h-7 text-[12px]`} disabled={!!busy || signingIn || editing} onClick={() => run('test')}>
           {busy === 'test' ? <Loader2 size={12} className="animate-spin" /> : agentRun ? 'Check status' : 'Test'}
         </button>
         {agentRun ? (
           <button className={`${btnGhost} !h-7 text-[12px] ${state === 'signed-out' ? '!text-accent-text' : ''}`}
-            disabled={!!busy || !machine.serverId || signingIn}
-            onClick={() => state === 'connected' ? void signOut() : setSigningIn(true)}>
+            disabled={!!busy || !machine.serverId || signingIn || editing}
+            onClick={() => {
+              setError(null);
+              if (state === 'connected') void signOut();
+              else setSigningIn(true);
+            }}>
             {state === 'connected' ? 'Sign out' : 'Sign in'}
           </button>
         ) : (
@@ -389,7 +404,7 @@ function MachineItem({ machine, onEdit }: { machine: Machine; onEdit: () => void
             {busy === 'connect' ? <Loader2 size={12} className="animate-spin" /> : 'Reconnect'}
           </button>
         )}
-        <button className={`${btnGhost} !h-7 text-[12px]`} onClick={onEdit}>Edit</button>
+        <button className={`${btnGhost} !h-7 text-[12px]`} onClick={() => { setSigningIn(false); onEdit(); }}>Edit</button>
         <button className={`${btnGhost} !h-7 text-[12px] hover:!text-diff-del-text`} onClick={() => setConfirmRemove(true)}>Remove</button>
       </div>
 
@@ -404,8 +419,10 @@ function MachineItem({ machine, onEdit }: { machine: Machine; onEdit: () => void
           {result.codexInstalled !== undefined && <span>codex {result.codexInstalled ? '✓' : '—'}</span>}
         </div>
       )}
-      {lastErr && (state === 'error' || state === 'refused' || state === 'unreachable' || result?.error || error) && (
-        <div className="mt-2 ml-7 font-mono text-[11.5px] text-diff-del-text break-words">{lastErr}</div>
+      {lastErr && showError && (
+        <div role="alert" className={`mt-2 ml-7 text-diff-del-text break-words ${agentRun ? 'text-[12px]' : 'font-mono text-[11.5px]'}`}>
+          {agentRun ? agentRunConnectionMessage(lastErr) : lastErr}
+        </div>
       )}
       {askPassphrase && <PassphrasePrompt machineId={machine.id} onDone={() => run('test')} />}
 

@@ -4,8 +4,10 @@ import type { Machine, MachineDraft } from '../../../shared/types/workspace';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { btnGhost, btnPrimary, inputClass } from '../projects/workspace-ui';
 
-const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
-  .replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+// Electron includes the IPC channel and the main-process exception class in rejections.
+export const agentRunConnectionMessage = (err: unknown) => (err instanceof Error ? err.message : String(err))
+  .replace(/^Error invoking remote method '[^']+':\s*/, '')
+  .replace(/^(?:[\w$]*Error:\s*)+/, '');
 
 export function AgentRunForm({ machine, onClose }: { machine?: Machine; onClose: () => void }) {
   const [displayName, setName] = useState(machine?.displayName ?? '');
@@ -26,7 +28,7 @@ export function AgentRunForm({ machine, onClose }: { machine?: Machine; onClose:
       else await ws.addMachine(draft);
       onClose();
     } catch (err) {
-      setError(message(err));
+      setError(agentRunConnectionMessage(err));
       setBusy(false);
     }
   };
@@ -40,7 +42,9 @@ export function AgentRunForm({ machine, onClose }: { machine?: Machine; onClose:
           <input autoFocus className={`${inputClass} mt-1`} value={displayName} onChange={(e) => setName(e.target.value)} placeholder="M" required />
         </label>
         <label className="col-span-2">Server address
-          <input className={`${inputClass} mt-1`} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="https://agentrun.example.com" spellCheck={false} required />
+          <input className={`${inputClass} mt-1`} value={address} disabled={busy}
+            onChange={(e) => { setAddress(e.target.value); setError(''); }}
+            placeholder="https://agentrun.example.com" spellCheck={false} required />
         </label>
       </div>
       {changingAddress && <p role="alert" className="mt-3 text-[12px] text-amber">
@@ -75,7 +79,7 @@ export function AgentRunSignIn({ serverId, onClose }: { serverId: string; onClos
       await useWorkspaceStore.getState().load();
       onClose();
     } catch (err) {
-      setError(message(err));
+      setError(agentRunConnectionMessage(err));
       setBusy(false);
     }
   };
@@ -85,7 +89,7 @@ export function AgentRunSignIn({ serverId, onClose }: { serverId: string; onClos
       <div className="flex items-end gap-2">
         <label className="min-w-0 flex-1">{useKey ? 'API key' : 'Owner password'}
           <input type="password" autoComplete="off" autoFocus className={`${inputClass} mt-1`} value={credential}
-            disabled={busy} onChange={(e) => setCredential(e.target.value)} />
+            disabled={busy} onChange={(e) => { setCredential(e.target.value); setError(''); }} />
         </label>
         <button type="button" className={btnGhost} disabled={busy} onClick={onClose}>Cancel</button>
         <button type="submit" className={btnPrimary} disabled={!credential || busy}>
