@@ -426,6 +426,12 @@ function MachineItem({ machine, editing, onEdit }: { machine: Machine; editing: 
       )}
       {askPassphrase && <PassphrasePrompt machineId={machine.id} onDone={() => run('test')} />}
 
+      {agentRun && machine.serverId && (
+        <button className="mt-2 ml-7 text-[12px] text-accent-text" disabled={!!busy} onClick={() => {
+          useUIStore.getState().closeSettings();
+          useWorkspaceStore.getState().setAgentRunChat({ machine, existing: true });
+        }}>Open existing chat…</button>
+      )}
       <button
         onClick={() => setShowProjects((v) => !v)}
         className="mt-2 ml-7 flex items-center gap-1 text-[12px] text-fg-4 hover:text-fg-2"

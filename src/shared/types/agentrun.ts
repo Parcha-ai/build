@@ -120,3 +120,29 @@ export interface AgentRunSnapshot {
   failedText?: string;
   permission?: import('./index').PermissionRequest;
 }
+
+export const AGENTRUN_RUN_STATUSES = [
+  'queued', 'working', 'paused', 'input_required', 'completed', 'failed', 'cancelled',
+] as const;
+
+export interface AgentRunHistoryQuery {
+  status?: string;
+  cursor?: string;
+}
+
+/** Only picker metadata crosses IPC. Run input, output and agent definitions stay in main. */
+export interface AgentRunHistoryItem {
+  runId: string;
+  title: string;
+  agentId: string;
+  agentName?: string;
+  harness?: string;
+  status: string;
+  lastActivity?: string;
+  unavailableReason?: string;
+}
+
+export interface AgentRunHistoryPage {
+  runs: AgentRunHistoryItem[];
+  nextCursor: string | null;
+}

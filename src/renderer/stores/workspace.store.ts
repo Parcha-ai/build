@@ -28,6 +28,7 @@ export const ADD_MACHINE_FOCUS = '__add__';
 export interface AgentRunChatTarget {
   machine: Machine;
   project?: Project;
+  existing?: boolean;
 }
 
 export type OrganizeMode = 'project' | 'list';

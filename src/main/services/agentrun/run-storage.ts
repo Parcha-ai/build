@@ -19,6 +19,8 @@ export interface RunJournal {
   runId?: string;
   effort?: string;
   pending: PendingSend[];
+  /** A history-only open must not replay interrupted sends, including after sleep. */
+  holdPending?: boolean;
   accepted: string[];
   /** A 202 can be refused later, e.g. if the runner cannot copy a file. */
   receipts?: { id: string; text: string }[];

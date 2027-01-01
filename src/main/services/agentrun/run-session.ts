@@ -69,6 +69,7 @@ export class RunSession {
   private error?: string;
   private approval?: PermissionRequest;
   private starting = false;
+  private loadingHistory = false;
   private stopWhenCreated = false;
 
   constructor(
@@ -96,7 +97,7 @@ export class RunSession {
   get waitingForReply() { return this.timeline?.state === 'waiting' && !this.approval; }
   get running(): boolean {
     const page = this.timeline;
-    return !!this.journal.pending.length || this.starting || !!this.approval ||
+    return (!this.journal.holdPending && !!this.journal.pending.length) || this.starting || !!this.approval ||
       !!(page && !page.final && page.status !== 'paused' && page.status !== 'input_required'
         && !(page.status === 'working' && page.state === 'idle'));
   }
@@ -105,7 +106,8 @@ export class RunSession {
     const { runId, pending, effort, failure } = this.journal;
     this.events.snapshot({
       sessionId: this.sessionId, runId, effort: effort ?? pending[0]?.effort,
-      messages: this.messages, notice: this.notice, permission: this.approval,
+      messages: this.messages, permission: this.approval,
+      notice: this.notice ?? (this.loadingHistory ? 'Loading AgentRun history…' : undefined),
       error: this.error ?? failure?.error, failedText: failure?.failedText,
       running: this.running, canSteer: this.canSteer, messageFiles: this.messageFiles,
     });
@@ -117,9 +119,17 @@ export class RunSession {
     this.journal = next;
   }
 
-  open(): void {
+  open(historyOnly = false): void {
+    if (historyOnly) this.loadingHistory = true;
+    if (this.connection) {
+      this.publish();
+      if (historyOnly && this.ready) this.follow();
+      return;
+    }
+    // A picker selection is a read, even for a closed chat with an interrupted send.
+    if (historyOnly && this.journal.pending.length && !this.journal.holdPending) this.update({ holdPending: true });
+    if (this.journal.holdPending) this.notice = 'An earlier send is pending. Sending another message will retry it first.';
     this.publish();
-    if (this.connection) return;
     if (!this.journal.runId && !this.journal.pending.length) return;
     this.connection = new AbortController();
     const signal = this.connection.signal;
@@ -132,7 +142,7 @@ export class RunSession {
       this.messageFiles = capabilities.messageFiles === true;
       this.publish();
       this.follow();
-      this.dispatch(signal);
+      if (!this.journal.holdPending) this.dispatch(signal);
     }).catch(error => {
       this.report(error, signal);
       if (!signal.aborted) this.close();
@@ -190,6 +200,8 @@ export class RunSession {
     if (pending.some(item => item.key === key) || accepted.includes(key)) return;
     if (!/^[\x21-\x7E]{1,220}$/.test(key)) throw new Error('Invalid AgentRun message id.');
     if (this.journal.expired?.includes(key)) throw new Error('This send cannot be verified. Check the AgentRun timeline.');
+    // On this server, a plain message can decline a waiting approval.
+    if (this.loadingHistory) throw new Error('Wait for AgentRun history to load before replying.');
     if (this.approval) throw new Error('Allow or deny the pending AgentRun request before sending a message.');
     const files = input.attachments ?? [];
     if (!input.text.trim() && !files.length) throw new Error('Enter a message or attach a file.');
@@ -207,7 +219,7 @@ export class RunSession {
     if (files.some(file => !['file', 'image'].includes(file.type))) throw new Error('AgentRun only accepts file and image attachments.');
     if (this.timeline?.final && ['failed', 'cancelled'].includes(this.timeline.status)) throw new Error(ended);
     const send = { key, text: input.text.trim() ? input.text : 'Please review the attached files.', attachments: files, effort: input.effort };
-    this.update({ pending: [...pending, send], failure: undefined });
+    this.update({ pending: [...pending, send], failure: undefined, holdPending: undefined });
     this.error = undefined;
     this.notice = 'Sending to AgentRun…';
     if (!this.connection) this.open();
@@ -431,6 +443,7 @@ export class RunSession {
         }
       } else this.approval = undefined;
     }
+    this.loadingHistory = false;
     if (page.status === 'paused') this.notice = 'AgentRun paused at the spend cap. Raise the cap in the AgentRun console.';
     if (next.final && ['failed', 'cancelled'].includes(page.status) && !this.journal.failure) this.error = ended;
     this.publish();

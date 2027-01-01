@@ -60,6 +60,20 @@ export interface AgentRunRunPending {
 }
 
 export interface AgentRunRun {
+  kind?: string;
+  revision?: string;
+  created_at?: string;
+  updated_at?: string;
+  ended_at?: string | null;
+  last_progress_at?: string | null;
+  archived_at?: string | null;
+  imported_from?: unknown;
+  native?: unknown;
+  sdk?: unknown;
+  cli_learning?: unknown;
+  pane?: string;
+  egress?: string;
+  effort?: string;
   run_id: string;
   agent_id: string;
   status: string;
@@ -105,7 +119,8 @@ export interface AgentRunMessageResult {
 }
 
 export interface AgentRunList {
-  runs: Array<Pick<AgentRunRun, 'run_id' | 'agent_id' | 'status' | 'state' | 'cost'> & {
+  runs: Array<AgentRunRun & {
+    agent_name?: string;
     title: string;
     created_at: string;
     ended_at: string | null;
@@ -316,6 +331,15 @@ export class AgentRunClient {
 
   listRuns(query: { agent?: string; status?: string; label?: string; cursor?: string; limit?: number } = {}, signal?: AbortSignal): Promise<AgentRunList> {
     return this.request('GET', '/runs', undefined, { query, signal });
+  }
+
+  agentRevisions(agentId: string, cursor?: string, signal?: AbortSignal): Promise<{
+    revisions: Array<{ revision: string; definition: { name?: string; harness?: string; model?: string } }>;
+    next_cursor: string | null;
+  }> {
+    return this.request('GET', `/agents/${encodeURIComponent(agentId)}/revisions`, undefined, {
+      query: { limit: 100, cursor }, signal,
+    });
   }
 
   getRun(runId: string, signal?: AbortSignal): Promise<AgentRunRun> {

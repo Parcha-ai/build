@@ -3,8 +3,10 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { X, Search, Loader2, GitBranch, Lock, Globe, Folder, Github, Zap, ChevronDown, AlertTriangle, Edit3, Eye, FileText, Terminal as TerminalIcon, Server } from 'lucide-react';
 import { useAuthStore } from '../../stores/auth.store';
 import { useUIStore } from '../../stores/ui.store';
+import { useWorkspaceStore } from '../../stores/workspace.store';
 import { cloneSupplementalMessages, useSessionStore } from '../../stores/session.store';
 import SSHConfigForm from './SSHConfigForm';
+import { AgentRunMachineChoice } from '../projects/AgentRunPicker';
 import type { GitHubRepo, SSHConfig, RemoteWorktreeConfig } from '../../../shared/types';
 import { APP_NAME } from '../../../shared/constants/brand';
 
@@ -108,6 +110,7 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
   const { createSession, setActiveSession, addSession } = useSessionStore();
 
   const [step, setStep] = useState<'source' | 'repo' | 'folder' | 'config' | 'teleport' | 'ssh-config' | 'ssh-worktree' | 'openclaw-config'>('source');
+  const machines = useWorkspaceStore(s => step === 'ssh-config' ? s.snapshot?.machines : undefined);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRepo, setSelectedRepo] = useState<GitHubRepo | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<string>('');
@@ -800,14 +803,17 @@ export default function NewSessionDialog({ isOpen, onClose, initialPath, initial
                 </div>
               </>
             ) : step === 'ssh-config' || step === 'ssh-worktree' ? (
-              <SSHConfigForm
-                key={step}
-                mode={step === 'ssh-worktree' ? 'worktree' : 'session'}
-                onBack={() => setStep('source')}
-                onConnect={handleSSHConnect}
-                onManageRemotes={() => { handleClose(); useUIStore.getState().openSettings('remotes'); }}
-                onBusyChange={setIsCreating}
-              />
+              <>
+                {step === 'ssh-config' && <AgentRunMachineChoice machines={machines} onClose={handleClose} disabled={isCreating} />}
+                <SSHConfigForm
+                  key={step}
+                  mode={step === 'ssh-worktree' ? 'worktree' : 'session'}
+                  onBack={() => setStep('source')}
+                  onConnect={handleSSHConnect}
+                  onManageRemotes={() => { handleClose(); useUIStore.getState().openSettings('remotes'); }}
+                  onBusyChange={setIsCreating}
+                />
+              </>
             ) : step === 'openclaw-config' ? (
               <>
                 {/* Hermes manager config */}
